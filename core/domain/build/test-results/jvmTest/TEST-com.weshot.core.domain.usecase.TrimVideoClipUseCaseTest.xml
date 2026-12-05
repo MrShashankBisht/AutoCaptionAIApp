@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.weshot.core.domain.usecase.TrimVideoClipUseCaseTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-05T16:04:25" hostname="shashanks-MacBook-Air.local" time="0.001">
+  <properties/>
+  <testcase name="trimming clamps to source duration bounds and fails on unknown clip[jvm]" classname="com.weshot.core.domain.usecase.TrimVideoClipUseCaseTest" time="0.001"/>
+  <testcase name="trimming clip clamps minimum 200ms duration and updates downstream offsets[jvm]" classname="com.weshot.core.domain.usecase.TrimVideoClipUseCaseTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

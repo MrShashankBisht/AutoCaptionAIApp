@@ -1,0 +1,437 @@
+# WESHOT Offline KMP Video Editor — Architecture Contract
+
+> **Source of Truth:** This document governs all module boundaries, Kotlin Multiplatform `Port` contracts, bundled offline assets, and pixel-accurate Figma design tokens for Phases 2–6.
+> **Official Figma Design:** `Video-editor-app--Community-` (`fileKey = yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, Page `0:1 UI screens`, reference viewport `428 × 928 dp`).
+
+---
+
+## 1. Non-Negotiable Architectural Mandates
+
+1. **100% Offline-First & Zero Network Access:**
+   - Zero `INTERNET` or `ACCESS_NETWORK_STATE` permissions in `AndroidManifest.xml` or `Info.plist`.
+   - Zero HTTP clients, analytics SDKs, cloud auth, or remote media URLs.
+   - All fonts (OFL), icons (Lucide Apache 2.0), `.cube` 3D LUTs (CC0), and audio/SFX tracks (CC0/Pixabay) are bundled locally in `composeResources`.
+2. **SOLID & KISS Architecture:**
+   - **SRP:** UI composables render state and emit intents; state holders/use-cases compute timeline math; hardware engines (`Media3` / `AVFoundation`) only execute playback, frame extraction, and export.
+   - **OCP:** Editor tools (`Canvas`, `Filter`, `Speed`, `Text`, `Audio`) plug into a sealed `EditorTool` hierarchy without altering the core timeline engine.
+   - **DIP:** `commonMain` never imports Android (`android.*`, `androidx.media3.*`) or iOS (`platform.*`, `AVFoundation.*`, `CoreImage.*`) APIs. All platform capabilities sit behind `:core:domain` `Port` interfaces.
+   - **KISS:** One single immutable `@Serializable` `VideoProject` state tree drives the editor, Room KMP persistence, and the bounded `ArrayDeque(30)` Undo/Redo stack (`ProjectHistoryStore`).
+3. **Isolated Preview Catalog:**
+   - Every atomic component, dialog, slider, timeline track, speed curve, and text gesture overlay MUST have standalone `@Preview` functions inside `:preview-catalog` backed by fake ports—never mixed into production feature screens or `:composeApp` release/debug hot paths.
+
+---
+
+## 2. Gradle Multi-Module Dependency Graph
+
+### 2.1 Target Toolchain & Versions (`gradle/libs.versions.toml`)
+- **Kotlin:** `2.1.x` (KMP targeting `androidTarget` + `iosArm64` / `iosSimulatorArm64`)
+- **Compose Multiplatform:** `1.7.x` (`composeResources`, Material3 base primitives only where wrapped by `:core:designsystem`)
+- **DI:** Koin `4.x` (`koin-core`, `koin-compose`, `koin-compose-viewmodel`)
+- **Database:** Room KMP (`androidx.room:room-runtime`, `androidx.sqlite:sqlite-bundled`)
+- **Serialization & Async:** `kotlinx-serialization-json`, `kotlinx-coroutines-core`, `kotlinx-datetime`
+- **Icons:** Lucide Compose Icons (Apache 2.0)
+- **Android Engine:** Jetpack Media3 (`media3-exoplayer`, `media3-transformer`, `media3-effect`, `media3-common`)
+- **iOS Engine:** Native `AVFoundation`, `CoreImage` (`CIFilter.colorCubeWithColorSpace`), `Photos` (`PHPhotoLibrary` / `PHAsset`)
+
+### 2.2 Module Dependency DAG
+
+```
+                      ┌──────────────┐
+                      │ :composeApp  │  (App Entry, Koin Root, Type-Safe Navigation)
+                      └──────┬───────┘
+          ┌──────────────────┼──────────────────┬──────────────────┐
+          ▼                  ▼                  ▼                  ▼
+  ┌───────────────┐  ┌───────────────┐  ┌──────────────┐  ┌─────────────────┐
+  │:feature:editor│  │:feature:      │  │:core:        │  │:preview-catalog │
+  │               │  │ projects      │  │ media-engine │  │ (Debug/Catalog) │
+  └───────┬───────┘  └───────┬───────┘  └──────┬───────┘  └────────┬────────┘
+          │                  │                 │                   │
+          ├──────────┬───────┴─────────┐       │                   │
+          ▼          ▼                 ▼       ▼                   ▼
+  ┌──────────────┐ ┌───────────────────────────┐         ┌──────────────────┐
+  │:core:        │ │       :core:database      │         │:core:designsystem│
+  │ designsystem │ └─────────────┬─────────────┘         └────────┬─────────┘
+  └──────┬───────┘               │                                │
+         │                       ▼                                │
+         │               ┌───────────────┐                        │
+         └──────────────►│ :core:domain  │◄───────────────────────┘
+                         └───────────────┘
+```
+
+### 2.3 Strict Dependency Rules
+
+| Module | Allowed Internal Dependencies | Forbidden Dependencies (Enforced) |
+| :--- | :--- | :--- |
+| `:core:domain` | **None** (Pure Kotlin `commonMain`: stdlib, `coroutines`, `serialization`, `datetime`) | Compose, Material, Android SDK, iOS Foundation/UIKit, Room, Media3 |
+| `:core:designsystem` | `:core:domain` (only if pure UI enums/models are shared; prefer self-contained UI models), Compose Multiplatform, `composeResources`, Lucide Icons | `:core:database`, `:core:media-engine`, `:feature:*`, platform video SDKs |
+| `:core:database` | `:core:domain`, Room KMP, SQLite Bundled | `:core:designsystem`, `:core:media-engine`, `:feature:*` |
+| `:core:media-engine` | `:core:domain` (+ `expect/actual` Media3 on Android, AVFoundation/CoreImage on iOS) | `:core:database`, `:core:designsystem`, `:feature:*` |
+| `:feature:projects` | `:core:domain`, `:core:designsystem`, `:core:database` (via repository interfaces) | `:feature:editor`, `:core:media-engine` implementation classes |
+| `:feature:editor` | `:core:domain`, `:core:designsystem`, `:core:database` (via repository interfaces) | `:feature:projects`, `:core:media-engine` implementation classes |
+| `:preview-catalog` | `:core:domain`, `:core:designsystem`, `:feature:editor`, `:feature:projects` (composables only via fake ports) | `:core:media-engine`, `:core:database` |
+| `:composeApp` | All modules (Koin assembly & navigation wiring) | Direct platform video rendering logic outside `:core:media-engine` |
+
+---
+
+## 3. Canonical Port Interfaces & Domain Contracts (`:core:domain`)
+
+All platform and storage capabilities live in `com.weshot.core.domain.port` and `com.weshot.core.domain.repository` as pure Kotlin interfaces.
+
+### 3.1 `VideoPlayerPort`
+
+```kotlin
+package com.weshot.core.domain.port
+
+import com.weshot.core.domain.model.VideoProject
+import kotlinx.coroutines.flow.StateFlow
+
+data class PlaybackState(
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val totalDurationMs: Long = 0L,
+    val isBuffering: Boolean = false,
+    val activeClipId: String? = null
+)
+
+interface VideoPlayerPort {
+    val playbackState: StateFlow<PlaybackState>
+
+    /** Binds or updates the playback timeline from the immutable VideoProject snapshot. */
+    suspend fun loadProject(project: VideoProject)
+
+    /** Applies live non-destructive preview updates (LUT intensity, text transforms, volume) without full reload when possible. */
+    suspend fun updateLiveParameters(project: VideoProject)
+
+    fun play()
+    fun pause()
+    fun seekTo(positionMs: Long)
+    fun setMuted(muted: Boolean)
+    fun release()
+}
+```
+
+### 3.2 `VideoExporterPort`
+
+```kotlin
+package com.weshot.core.domain.port
+
+import com.weshot.core.domain.model.VideoProject
+import kotlinx.coroutines.flow.Flow
+
+enum class ExportResolution(val label: String, val width: Int, val height: Int) {
+    HD_720P("720p", 720, 1280),
+    FHD_1080P("1080p", 1080, 1920),
+    UHD_4K("4K", 2160, 3840)
+}
+
+enum class ExportFps(val value: Int) {
+    FPS_24(24),
+    FPS_30(30),
+    FPS_60(60)
+}
+
+data class ExportConfig(
+    val resolution: ExportResolution = ExportResolution.FHD_1080P,
+    val fps: ExportFps = ExportFps.FPS_30,
+    val outputFileName: String
+)
+
+sealed interface ExportProgress {
+    data object Idle : ExportProgress
+    data class Preparing(val step: String) : ExportProgress
+    data class Rendering(val progress: Float) : ExportProgress // 0.0f..1.0f
+    data class Completed(val outputUri: String, val durationMs: Long) : ExportProgress
+    data class Failed(val reason: String, val cause: Throwable? = null) : ExportProgress
+    data object Cancelled : ExportProgress
+}
+
+interface VideoExporterPort {
+    /**
+     * Renders the multi-clip project (trims, speed ramps, .cube 3D LUTs,
+     * rasterized text layers, and mixed music/SFX audio) offline to local gallery storage.
+     */
+    fun exportProject(project: VideoProject, config: ExportConfig): Flow<ExportProgress>
+    fun cancelExport()
+}
+```
+
+### 3.3 `FrameExtractorPort`
+
+```kotlin
+package com.weshot.core.domain.port
+
+/**
+ * Platform-backed thumbnail frame extractor for timeline filmstrips and project cover cards.
+ * Returns encoded PNG/JPEG bytes or platform-decoded image handles keyed by (sourceUri, timestampMs).
+ */
+data class ExtractedFrame(
+    val sourceUri: String,
+    val timestampMs: Long,
+    val widthPx: Int,
+    val heightPx: Int,
+    val imageBytes: ByteArray
+)
+
+interface FrameExtractorPort {
+    /** Extracts a single frame near [timestampMs] scaled to [targetWidthPx] x [targetHeightPx]. */
+    suspend fun extractFrame(
+        sourceUri: String,
+        timestampMs: Long,
+        targetWidthPx: Int = 120,
+        targetHeightPx: Int = 160
+    ): Result<ExtractedFrame>
+
+    /** Batch-extracts evenly spaced filmstrip frames for a timeline clip. */
+    suspend fun extractFilmstrip(
+        sourceUri: String,
+        startMs: Long,
+        endMs: Long,
+        frameCount: Int,
+        targetWidthPx: Int = 96,
+        targetHeightPx: Int = 128
+    ): List<ExtractedFrame>
+
+    fun clearCache()
+}
+```
+
+### 3.4 `MediaPickerPort`
+
+```kotlin
+package com.weshot.core.domain.port
+
+import kotlinx.coroutines.flow.Flow
+
+enum class MediaType { VIDEO, IMAGE }
+
+data class LocalMediaAlbum(
+    val id: String,
+    val name: String,
+    val itemCount: Int,
+    val coverUri: String?
+)
+
+data class LocalMediaItem(
+    val id: String,
+    val uri: String,
+    val type: MediaType,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val dateAddedEpochSec: Long,
+    val albumId: String,
+    val albumName: String
+)
+
+interface MediaPickerPort {
+    /** Queries local device albums offline via ContentResolver (Android) / PHAssetCollection (iOS). */
+    fun observeAlbums(): Flow<List<LocalMediaAlbum>>
+
+    /** Queries local device videos/photos offline, optionally filtered by [albumId] (null = Recents). */
+    fun observeMedia(albumId: String? = null): Flow<List<LocalMediaItem>>
+
+    /** Ensures read media permissions are granted before querying local gallery. */
+    suspend fun hasMediaPermission(): Boolean
+}
+```
+
+### 3.5 `ProjectRepository` (`:core:domain/repository`)
+
+```kotlin
+package com.weshot.core.domain.repository
+
+import com.weshot.core.domain.model.VideoProject
+import kotlinx.coroutines.flow.Flow
+
+interface ProjectRepository {
+    fun observeAllProjects(): Flow<List<VideoProject>>
+    suspend fun getProjectById(id: String): VideoProject?
+    suspend fun saveProject(project: VideoProject)
+    suspend fun duplicateProject(id: String): VideoProject?
+    suspend fun renameProject(id: String, newTitle: String)
+    suspend fun deleteProject(id: String)
+    suspend fun seedDemoProjectIfEmpty()
+}
+```
+
+---
+
+## 4. Extracted Figma Design System Contract (`:core:designsystem`)
+
+All tokens below were extracted directly from the official WESHOT Figma file (`yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, frames `1..15`) and serve as the **pixel-exact specification** for Phase 3 (`:core:designsystem`).
+
+### 4.1 Color Palette (`WeshotColors.kt`)
+
+| Token Name | Hex / ARGB | Opacity | Figma Source & Role |
+| :--- | :--- | :--- | :--- |
+| `BackgroundPrimary` | `#000000` | 100% | Primary canvas background across all 15 frames (`bg-black`) |
+| `BackgroundScrimDark` | `#0B0B0B` | 100% | Project card bottom gradient scrim end (Frame 4 `1:2786`) |
+| `BackgroundFadeEdge` | `#121317` | 100% | Dashboard bottom scroll fade overlay (Frame 4 `1:2787`) |
+| `SurfaceDarkest` | `#030303` | 100% | Selected plan/option card fill (Frame 2 `1:1805`) |
+| `SurfaceElevated` | `#1C1C1E` | 100% | `Crop \| Fit` toggle track, Music/Audio inactive control containers (Frames 8, 11) |
+| `SurfaceCard` | `#272729` | 100% | Speed Curve canvas box, Alignment buttons, Color tool buttons, Music player card base (Frames 10, 11, 12, 15) |
+| `SurfaceTimelineTrack` | `#25242C` | 100% | Audio waveform track background & inactive text track pill (Frame 6) |
+| `SurfaceSegmentedActive` | `#303033` | 100% | Active segment fill (`Recents` / `Music`) (Frames 3 `1:2752`, 11) |
+| `SurfaceControlPill` | `#433F4D` | 100% | Subtle raised pill / confirm circle neutral surface (Frame 6) |
+| `SurfaceFloatingDock` | `#000000` | 30% | Floating bottom dashboard dock (`backdrop-blur 20.dp`, Frame 4 `1:2823`) |
+| `SurfaceLightModal` | `#FFFFFF` | 100% | Confirmation modal card, context menu popover, light CTA pills, floating text action pill (Frames 1, 4, 5, 10, 14) |
+| `BorderSubtle` | `#343437` | 100% | Segmented control outer `1.dp` stroke (Frame 3 `1:2751`) |
+| `BorderMuted` | `#6A6A6A` | 100% | Unselected card `1.dp` border (Frame 2 `1:1806`) |
+| `BorderLightMuted` | `#7A7A7A` | 50% | Modal secondary `Cancel` pill `1.dp` stroke (Frame 5 `1:940`) |
+| `BorderWhite` | `#FFFFFF` | 100% | Selected filter/music card `2.dp` border, crop frame & rule-of-thirds grid, outline CTA (Frames 1, 7, 8, 11) |
+| `GridLineSubtle` | `#FFFFFF` | 14% | Speed curve dashed horizontal gridlines (Frame 12) |
+| `AccentPurple` | `#7A78FF` | 100% | **Primary brand accent:** `Create` CTA, `+` FABs, selection badges, active tool icons & indicator dots, active timeline clip/text borders, active aspect ratio, active font (`Oswald`), curve/slider start (Frames 2–14) |
+| `AccentPurpleGlow` | `#7A78FF` | 60% | `24.dp` ambient glow on selected focus cards (Frame 2 `1:1805`) |
+| `AccentMagenta` | `#E478FF` | 100% | Active slider track gradient end & slider thumb (Frame 10) |
+| `AccentPink` | `#DC4CBD` | 100% | Speed curve trailing gradient end & trailing control node (Frame 12; gradient ramp `#7A78FF → #956CEE → #AC62DF → #C158CF → #DC4CBD`) |
+| `SliderTrackInactive` | `#191919` | 100% | Unfilled track portion of labeled sliders (Frame 10) |
+| `TextPrimary` | `#FFFFFF` | 100% | Headers, active tab text, timestamps, project titles, primary labels |
+| `TextOnLight` | `#000000` | 100% | Text/icons inside `#FFFFFF` modals, pills, and context menus |
+| `TextSecondary` | `#7A7A7A` | 100% | Modal body text & `Cancel` label (Frame 5 `1:937`, `1:942`) |
+| `TextMuted` | `#6A6A6A` | 100% | Context menu labels (`Edit`, `Duplicate`, `Delete`), secondary descriptions (Frames 2, 4) |
+| `TextDisabled` | `#666666` | 100% | Inactive segmented tab text (Frame 3 `1:2754`) |
+| `DestructiveRed` | `#FF0000` | 100% | Trash icon inside confirmation modal (Frame 5) |
+| `DestructiveTint` | `#FFE5E5` | 100% | `46.dp` circular badge behind destructive trash icon (Frame 5) |
+| `BadgeScrim` | `#000000` | 50% | Duration badge pill (`00:50`) on media grid thumbnails (Frame 3 `1:2761`) |
+| `StatusIndicatorGreen` | `#34C759` | 100% | `6.dp` status dot beside top-left profile badge (Frame 4 `1:2843`) |
+| `TextColorSwatches` | List | 100% | Frame 15 swatch strip: `#FFFFFF`, `#C8C8C8`, `#777777`, `#404040`, `#1E1E1E`, `#FFDF36`, `#FBD301`, `#FB9600`, `#FB4B00`, `#FE0000`, `#F5C6E8` |
+
+> **Design Note vs. Phase 3 Brief:** The official Figma file specifies `#000000` (pure black), `#1C1C1E`/`#272729` (surfaces), `#7A78FF` (primary accent purple), `#E478FF`/`#DC4CBD` (magenta/pink gradient stops), and `#FF0000`/`#FFE5E5` (destructive). Phase 3 MUST implement these exact Figma hex codes in `WeshotColors.kt`.
+
+### 4.2 Typography Scale (`WeshotTypography.kt`)
+
+**Primary UI Typeface:** `Inter` (Light `300`, Regular `400`, Medium `500`, Bold `700`).
+**Brand Wordmark Typeface:** `Medula One` (Regular `400`).
+
+| Token Name | Font Family & Weight | Size (`sp`) | Line Height (`sp`) | Figma Reference |
+| :--- | :--- | :--- | :--- | :--- |
+| `brandSplash` | `Medula One` Regular | `68.56.sp` | `52.56.sp` | Frame 1 `WESHOT` (`1:2891`) |
+| `brandHeader` | `Medula One` Regular | `33.91.sp` | `26.sp` | Frame 4 `WESHOT` (`1:2835`) |
+| `projectCardTitle` | `Inter` Bold (700) | `30.sp` | `23.sp` | Frame 4 `LIGHTHOUSE` (`1:2795`) |
+| `heroTitle` | `Inter` Medium (500) | `24.sp` | `32.sp` | Frame 2 headline (`1:1802`) |
+| `heroSubtitle` | `Inter` Medium (500) | `20.sp` | `26.5.sp` | Frame 1 headline (`1:2904`) |
+| `dialogTitle` | `Inter` Bold (700) | `18.sp` | `23.sp` | Frame 5 `Are you sure?` (`1:936`) |
+| `ctaButton` | `Inter` Medium (500) | `18.sp` | `23.sp` | Frames 1, 2, 3 `Create` (`1:2757`) |
+| `screenTitle` | `Inter` Bold (700) | `16.sp` | `23.sp` | Top bar titles `Media`, `Edit`, `Canvas`, `Filter`, `Speed`, `Text`, `Music`, `Align`, `Color`, `Style` |
+| `bodyMedium` | `Inter` Medium (500) | `14.sp` | `23.sp` | Frame 4 date `11 Dec 2022` (`1:2796`), Frame 5 buttons (`1:941`) |
+| `bodyRegular` | `Inter` Regular (400) | `14.sp` | `23.sp` | Frame 5 modal body (`1:937`) |
+| `labelMedium` | `Inter` Medium (500) | `12.sp` | `16.sp` | Tool labels, slider readouts (`15.7`), context menu (`29.5.sp` line height `1:2816`) |
+| `labelRegular` | `Inter` Regular (400) | `12.sp` | `16.sp` | Segmented tabs `Recents` / `Albums`, filter names (`Cinematic`), audio subtitle |
+| `microBadge` | `Inter` Regular (400) | `10.sp` | `10.sp` | Clip duration pill `00:50` (`1:2762`), card duration `08:15` (`1:2797`), timeline ruler `0s`/`1s`, curve bounds `8x`/`1/8x` |
+
+**Video Text-Layer Font Picker Scale (Frame 14):**
+1. *Bebas Neue* (`BEBAS NEUE` — Condensed All-Caps Display)
+2. *Oswald* (`Oswald` — Condensed Bold Sans; shown active in `#7A78FF`)
+3. *Poppins* / *Inter* (Clean Geometric/Grotesque Sans; replaces proprietary *Helvetica Neue* in Figma Frame 14)
+4. *Lobster* (`Lobster` — Bold Brush Script; also powers *Origin* style card)
+5. *Playfair Display* (`Playfair` — High-Contrast Serif; also powers *LAST SHOT* template)
+6. *Raleway* (`Raleway` — Thin/Light Geometric Sans)
+7. *Medula One* (WESHOT Brand Display)
+
+### 4.3 Corner Radii Tokens (`WeshotShapes.kt`)
+
+| Token Name | Value (`dp`) | Figma Usage |
+| :--- | :--- | :--- |
+| `RadiusXs` | `2.dp` | Tiny icon accents (`1:2837`) |
+| `RadiusSm` | `8.dp` | Media grid thumbnails (`1:2730`), Segmented control & active tab (`1:2751`), Context menu popover (`1:2815`), Timeline clips & text pills, Aspect ratio buttons, Alignment/Color tool buttons, Speed preset chips, Text Style cards |
+| `RadiusMd` | `12.dp` | Audio track player card (Frame 11), Speed Curve coordinate container (Frame 12), Color swatch bar container (Frame 15) |
+| `RadiusLg` | `15.dp` | Dashboard project cards (`1:2783`, `1:2785`), Filter cards, Duration badge pill (`1:2761`) |
+| `RadiusDialog` | `18.dp` | Exit confirmation modal card (`1:935`) |
+| `RadiusPill` | `30.5.dp` | Primary `Create` CTA (`1:2756`), Modal buttons (`1:939`), Floating text action pill, Selection badge circle (`CircleShape`), Speed `2x` active pill |
+| `RadiusDock` | `43.5.dp` | Floating bottom dashboard dock (`1:2823`) |
+
+### 4.4 Spacing & Component Dimension Tokens (`WeshotSpacing.kt`)
+
+- **Base Grid:** `4.dp` (`xs = 4.dp`, `sm = 8.dp`, `md = 12.dp`, `lg = 16.dp`, `xl = 24.dp`, `xxl = 32.dp`)
+- **Screen Horizontal Padding:** `31.dp` (Dashboard cards & Media Grid `31.dp`, Modal horizontal inset `38.dp`, Full-width CTA horizontal inset `48.dp`)
+- **Grid Gutter:** `8.dp` horizontal & vertical in 3-column Media Picker (`116.7 × 114.dp` aspect ~1:1 tiles)
+- **Component Sizing:**
+  - `TopBarHeight = 56.dp` (Sub-panel header with `X`, bold `16.sp` centered title, `36.dp` circular `✓` commit button)
+  - `PrimaryCtaHeight = 61.dp` (Radius `30.5.dp`)
+  - `CompactPillHeight = 35.dp` (Modal buttons width `94.dp`, Segmented control width `208.dp`)
+  - `FloatingDockSize = 269.dp × 87.dp` (Center `+` FAB `60.dp`, side action icons `24.dp`)
+  - `ModalCardSize = 351.dp × 245.dp` (Warning icon circle `46.dp`)
+  - `SelectionBadgeSize = 22.dp` (Top-right offset `6.dp`)
+  - `SpeedAddFabSize = 48.dp` (`+` Add point circle)
+  - `SliderTrackHeight = 3.dp`, `SliderThumbSize = 14.dp`, `SliderLabelWidth = 44.dp`
+  - `TimelineVideoTrackHeight = 56.dp`, `TimelineTextTrackHeight = 32.dp`, `TimelineAudioTrackHeight = 48.dp`, `TimelinePlayheadWidth = 2.dp`
+  - `MagneticSnapThreshold = 8.dp` (Purple center alignment guidelines in `TextOverlayCanvas`)
+
+---
+
+## 5. Screen-by-Screen Figma Component Inventory
+
+| Frame | Screen / Modal | Components & Layout Inventory | Target Module |
+| :--- | :--- | :--- | :--- |
+| **Frame 1** (`1:2863`) | Onboarding / Splash *(Reference)* | Full-bleed video cover, `WESHOT` `Medula One` `68.56.sp`, `61.dp` center play circle, tagline, 4-dot pager, dual `30.5.dp`-radius pills. *(Skipped in offline flow per ADR-001; tokens reused).* | `:core:designsystem` |
+| **Frame 2** (`1:1800`) | Go Pro *(Reference)* | Top bar (`X`, `Go pro`), 2-col `#030303` cards (`15.dp` radius, `#7A78FF` border + `24.dp` glow, `21.dp` check badge), `#7A78FF` `61.dp` CTA. *(Omitted per offline/free ADR-001; glow/pill tokens reused).* | `:core:designsystem` |
+| **Frame 3** (`1:2728`) | Offline Media Picker (`Media`) | `SubPanelHeader` (`X`, `Media`), `WeshotSegmentedControl` (`Recents` \| `Albums` — adapted from Figma `Cloud`), 3-col thumbnail grid (`8.dp` radius, `8.dp` gap, `00:50` `#000000/50%` duration pill, `22.dp` `#7A78FF` numbered order badge), sticky `#7A78FF` `Create` CTA (`61.dp` height). | `:feature:projects` |
+| **Frame 4** (`1:2782`) | Projects Dashboard (`WESHOT`) | Top bar (`40.dp` avatar + `6.dp` green dot, `WESHOT` `33.91.sp`, quick tools), vertical project cards (`15.dp` radius, `42.dp` play icon, `#0B0B0B` gradient scrim, `30.sp` title `LIGHTHOUSE`, `14.sp` date, `10.sp` duration, `27.dp` `...` menu button -> `95×96.dp` white `8.dp`-radius popover with `Edit`/`Duplicate`/`Delete`), floating blurred dock (`269×87.dp`, `43.5.dp` radius, `60.dp` `#7A78FF` `+` FAB, Video & Photo buttons). | `:feature:projects` |
+| **Frame 5** (`1:931`) | Exit Confirmation Modal | `50.dp` blurred 50% backdrop, centered `351×245.dp` white `18.dp`-radius dialog, `46.dp` `#FFE5E5` circle + `#FF0000` trash icon, `Are you sure?` (`18.sp` bold), `#7A7A7A` `14.sp` body, dual `94×35.dp` pills (`I'm sure` `#000000` fill / `#FFFFFF` text; `Cancel` `#7A7A7A/50%` stroke). | `:core:designsystem` (`WeshotConfirmDialog`) |
+| **Frame 6** (`1:2270`) | Main Editor Workspace (`Edit`) | Top bar (Export button, `Edit` title, `✓` save/commit circle), Video Preview Canvas (`Settings` safe-zone toggle, `00:15 01:24` readout, Play/Pause, Fullscreen), Multi-Track Timeline (time ruler `0s/1s/5s/10s`, fixed center `2.dp` white playhead, `T` Text track pills with `#7A78FF` active border + trim ears, `+` clip insert circle, thumbnail filmstrip clips + `⇄` transition/split icon, `#25242C` Audio waveform track), 7-icon Bottom Action Bar (`Split`, `Filters`, `Audio`, `Canvas`, `Speed`, `Duplicate`, `Delete`). | `:feature:editor` |
+| **Frame 7** (`1:2427`) | Filters Sub-Panel (`Filter`) | `WeshotSubPanelHeader` (`X`, `Filter`, `✓`), Video Preview, mini scrub bar (`00:12`–`00:25`), active clip filmstrip with `#7A78FF` trim border, horizontal `.cube` LUT strip (`None`, `Cinematic`, `Film`, `SL Kodak`, `SL Blue`, `8.dp` radius, `2.dp` white active border), tick-ruler intensity slider (`0–100%`) with center dot & `#7A78FF` indicator needle, bottom mode switcher dock with `#7A78FF` dot. | `:feature:editor` |
+| **Frame 8** (`1:2212`) | Canvas Sub-Panel (`Canvas`) | `WeshotSubPanelHeader`, Video Preview with white crop frame, thick corner L-brackets, and `1.dp` dashed rule-of-thirds grid, inline Play + scrub bar, `Crop \| Fit` (adapted from `Crop \| Skew`) `#1C1C1E` toggle pill (`8.dp` radius), horizontal aspect ratio cards (`Free`, `1:1`, `4:5` active `#7A78FF`, `16:9`, `3:4`, `9:16`). | `:feature:editor` |
+| **Frame 9** (`1:1971`) | Text Style Presets (`Style`) | `WeshotSubPanelHeader`, Video Preview with rendered text + subtitle + Fullscreen button, 5-tab Text Sub-Toolbar (`Text`, `Align`, `Color`, `Easing`, `Style` active `#7A78FF`), 2-column grid of cinematic title preset cards (`8.dp` radius). | `:feature:editor` |
+| **Frame 10** (`1:2008`) | Text Align & Spacing (`Align`) | `WeshotSubPanelHeader`, Video Preview with `TextOverlayCanvas` selection box (white `1.dp` border, 4 pill handles, floating white `30.5.dp` Trash/Duplicate action pill), 5-tab Text Sub-Toolbar (`Align` active `#7A78FF`), 3 alignment buttons (`#272729`, `8.dp` radius), 3 gradient sliders (`#7A78FF → #E478FF`, `#191919` track, numeric readout) for Size (`TT`), Letter Spacing (`Aa↔`), Line Height (`↕≡`). | `:feature:editor` |
+| **Frame 11** (`1:949`) | Audio / Music Sub-Panel (`Music`) | `WeshotSubPanelHeader`, Video Preview, floating `#272729` `12.dp`-radius Now Playing track card (`#7A78FF` icon tile, track title, `Original sound` subtitle, circular Play/Pause), `Music \| Effect` segmented pill (`8.dp` radius), `#7A78FF` `+` add button + horizontal mood category cards (`Mood` active `2.dp` white border, `Harmony`, `Travel`), bottom mode switcher dock. | `:feature:editor` |
+| **Frame 12** (`1:2632`) | Speed Curve Editor (`Speed`) | `WeshotSubPanelHeader`, Video Preview, `Delete` / `#7A78FF` `48.dp` `+ Add` / `Preset` action row, horizontal preset curve chips (`8.dp` radius `#272729`, `#7A78FF` active border; *Montage*, *Hero*, *Bullet*, etc.), `SpeedCurveCanvas` (`#272729` `12.dp`-radius grid, `8x`..`1/8x`, dashed lines, center white playhead, `#7A78FF → #DC4CBD` Bezier spline + draggable nodes), clip filmstrip underneath. | `:feature:editor` |
+| **Frame 13** (`1:2103`) | Speed Presets (`Speed`) | `WeshotSubPanelHeader`, Video Preview, `Delete` / `+ Add` / `Preset` row, `Undo | Pause | Redo` bar, clip filmstrip with `#7A78FF` speed-zone highlight + `1/4x`, `2x`, `1x` speed tags above dense/sparse vertical ticks, horizontal speed pill selector (`1/8x`..`8x`, active `#FFFFFF` pill with `#000000` text). | `:feature:editor` |
+| **Frame 14** (`1:1482`) | Text Font Picker (`Text`) | `WeshotSubPanelHeader`, Video Preview with `TextOverlayCanvas` bounding box + floating white action pill, 5-tab Text Sub-Toolbar (`Text` active `#7A78FF`), vertical centered font-wheel selector (*Bebas Neue*, *Oswald* active `#7A78FF`, *Poppins*, *Lobster*, *Playfair*, *Raleway* with top/bottom alpha fade). | `:feature:editor` |
+| **Frame 15** (`1:1404`) | Text Color & Effects (`Color`) | `WeshotSubPanelHeader`, Video Preview with colored text bounding box, 5-tab Text Sub-Toolbar (`Color` active rainbow ring), 3 source buttons (Spectrum, Eyedropper, Swatches `#272729` `8.dp` radius), contiguous horizontal color swatch strip (`12.dp` radius), 4 property rows (`Text` color pill, `Border` toggle pill, `Shadow` icon toggle, `Opacity` `%` readout). | `:feature:editor` |
+
+---
+
+## 6. Bundled Offline Asset Layout (`composeResources`)
+
+Located under `:core:designsystem/src/commonMain/composeResources/` (shared across Android & iOS via Compose Multiplatform Resources):
+
+```
+composeResources/
+├── font/
+│   ├── inter_light.ttf            # OFL - Inter 300
+│   ├── inter_regular.ttf          # OFL - Inter 400
+│   ├── inter_medium.ttf           # OFL - Inter 500
+│   ├── inter_bold.ttf             # OFL - Inter 700
+│   ├── medula_one_regular.ttf     # OFL - WESHOT wordmark
+│   ├── bebas_neue_regular.ttf     # OFL - Video overlay font
+│   ├── oswald_medium.ttf          # OFL - Video overlay font
+│   ├── poppins_semibold.ttf       # OFL - Video overlay font
+│   ├── playfair_display_bold.ttf  # OFL - Video overlay font
+│   ├── lobster_regular.ttf        # OFL - Video overlay font & "Origin" style
+│   └── raleway_regular.ttf        # OFL - Video overlay font
+├── files/
+│   ├── luts/
+│   │   ├── cinematic.cube         # CC0 3D LUT (17x17x17 or 33x33x33)
+│   │   ├── film.cube              # CC0 3D LUT
+│   │   ├── sl_kodak.cube          # CC0 3D LUT
+│   │   ├── sl_blue.cube           # CC0 3D LUT
+│   │   └── moody_bw.cube          # CC0 3D LUT
+│   ├── audio/
+│   │   ├── music_mood_liquid_honey.mp3    # CC0 bundled music track
+│   │   ├── music_harmony_horizon.mp3      # CC0 bundled music track
+│   │   ├── music_travel_drift.mp3         # CC0 bundled music track
+│   │   ├── sfx_whoosh.wav                 # CC0 SFX
+│   │   ├── sfx_shutter_click.wav          # CC0 SFX
+│   │   └── sfx_cinematic_boom.wav         # CC0 SFX
+│   └── demo/
+│       └── lighthouse_sample.mp4          # Offline CC0 first-launch demo clip
+└── drawable/
+    └── (vector icons via Lucide Compose + sample filter/mood thumbnails)
+```
+
+---
+
+## 7. Persistence & State Snapshot Architecture
+
+- **Single Source of Truth:** `VideoProject` (`@Serializable`) contains:
+  - `id: String`, `title: String`, `createdAtEpochMs: Long`, `updatedAtEpochMs: Long`
+  - `aspectRatio: AspectRatio` (`FREE`, `RATIO_1_1`, `RATIO_4_5`, `RATIO_16_9`, `RATIO_3_4`, `RATIO_9_16`), `cropMode: CropMode` (`CROP`, `FIT`)
+  - `clips: List<VideoClip>` (each with `id`, `sourceUri`, `sourceDurationMs`, `trimStartMs`, `trimEndMs`, `lutFilter: LutFilter`, `lutIntensity: Float`, `speedCurve: List<SpeedPoint>`)
+  - `textLayers: List<TextLayer>` (id, text, startMs, endMs, fontId, fontSizeSp, letterSpacingEm, lineHeightMultiplier, alignment, textColorArgb, borderColorArgb, hasShadow, opacity, offsetXNorm, offsetYNorm, scale, rotationDeg)
+  - `audioClips: List<AudioClip>` (id, assetPath, title, category, startMs, endMs, volume, fadeInMs, fadeOutMs, isSfx)
+- **Undo/Redo Stack (`ProjectHistoryStore`):**
+  - Pure Kotlin in `:core:domain` backed by `ArrayDeque<VideoProject>` capped at **30 snapshots** (`maxHistorySize = 30`).
+  - Every committed tool action (`✓` or discrete timeline mutation) pushes a new snapshot and clears the redo stack; continuous slider/drag gestures emit live preview updates and commit once on gesture end (`onDragStopped`).
+- **Auto-Save (`:core:database`):**
+  - `ProjectEntity` stores indexed metadata (`id`, `title`, `updatedAtEpochMs`, `durationMs`, `coverUri`) + serialized JSON blob of `VideoProject` in Room KMP (`sqlite-bundled`).
+  - `EditorViewModel` debounces `VideoProject` persistence every `800ms` and flushes immediately on `✓` commit or export.

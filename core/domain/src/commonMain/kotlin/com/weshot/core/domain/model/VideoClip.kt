@@ -1,0 +1,48 @@
+package com.weshot.core.domain.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Immutable video clip node inside [VideoProject.clips].
+ */
+@Serializable
+data class VideoClip(
+    val id: String,
+    val sourceUri: String,
+    val sourceDurationMs: Long,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = sourceDurationMs,
+    val timelineStartMs: Long = 0L,
+    val lutFilter: LutFilter = LutFilter.NONE,
+    val lutIntensity: Float = 1.0f,
+    val speedCurve: List<SpeedPoint> = SpeedPoint.defaultCurve(),
+    val volume: Float = 1.0f,
+    val isMuted: Boolean = false
+) {
+    init {
+        require(id.isNotBlank()) { "VideoClip id must not be blank" }
+        require(sourceUri.isNotBlank()) { "VideoClip sourceUri must not be blank" }
+        require(sourceDurationMs >= MIN_CLIP_DURATION_MS) {
+            "sourceDurationMs must be >= $MIN_CLIP_DURATION_MS ms, was $sourceDurationMs"
+        }
+        require(trimStartMs >= 0L) { "trimStartMs must be >= 0, was $trimStartMs" }
+        require(trimEndMs <= sourceDurationMs) {
+            "trimEndMs ($trimEndMs) must be <= sourceDurationMs ($sourceDurationMs)"
+        }
+        require((trimEndMs - trimStartMs) >= MIN_CLIP_DURATION_MS) {
+            "Trimmed clip duration must be >= $MIN_CLIP_DURATION_MS ms, was ${trimEndMs - trimStartMs}"
+        }
+        require(timelineStartMs >= 0L) { "timelineStartMs must be >= 0, was $timelineStartMs" }
+        require(lutIntensity in 0f..1f) { "lutIntensity must be in 0..1, was $lutIntensity" }
+        require(volume in 0f..1f) { "volume must be in 0..1, was $volume" }
+        require(speedCurve.isNotEmpty()) { "speedCurve must not be empty" }
+    }
+
+    /** Source-space trimmed duration in milliseconds before speed curve warping. */
+    val sourceTrimmedDurationMs: Long
+        get() = trimEndMs - trimStartMs
+
+    companion object {
+        const val MIN_CLIP_DURATION_MS = 200L
+    }
+}

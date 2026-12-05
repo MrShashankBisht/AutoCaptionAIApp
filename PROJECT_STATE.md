@@ -1,0 +1,95 @@
+# WESHOT KMP — Project State & Orchestration Ledger
+
+> **Current Phase:** Phase 2 Complete (JVM tests & iOS `.klib` compilation green; iOS Simulator test linking requires host Xcode license) → Ready for `/phase-3-designsystem`
+> **Last Updated:** 2026-12-05
+
+---
+
+## 1. Phase Orchestration Status Board
+
+| Phase | Workflow | Status | Verification Gate | Exit Code |
+| :--- | :--- | :--- | :--- | :--- |
+| **Phase 1** | `/phase-1-blueprint` — Figma Inspection, `ARCHITECTURE_CONTRACT.md` & `PROJECT_STATE.md` | **DONE** | Figma tokens & 15-screen inventory extracted; contracts authored | `N/A` |
+| **Phase 2** | `/phase-2-domain` — Gradle Multi-Module Scaffold & Pure Kotlin `:core:domain` + Unit Tests | **DONE (JVM + iOS Klib)** | `./gradlew :core:domain:jvmTest` (18/18 passed); `allTests` blocked at `linkDebugTestIosSimulatorArm64` (`xcrun` exit 69: Xcode license) | `0` (`jvmTest`) |
+| **Phase 3** | `/phase-3-designsystem` — `:core:designsystem` Dark UI Kit & `:preview-catalog` | **PENDING** | `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` | `—` |
+| **Phase 4** | `/phase-4-canvases` — Timeline, Bezier Speed Curve & Text Gesture Canvases | **PENDING** | `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug` | `—` |
+| **Phase 5** | `/phase-5-engine` — Room KMP (`:core:database`) & Media3/AVFoundation (`:core:media-engine`) | **PENDING** | `./gradlew :core:database:assembleDebug :core:media-engine:assembleDebug` | `—` |
+| **Phase 6** | `/phase-6-assembly` — Full Screen Assembly, Koin DI & Senior Security Audit | **PENDING** | `./gradlew check assembleDebug` | `—` |
+
+---
+
+## 2. Phase Checklist Breakdown
+
+### Phase 1: Deep Project Understanding & Blueprint Generation
+- [x] Inspect official WESHOT Figma design (`yl2nm92sudT1xJxSOIo9Gx`, node `502:10`, 15 frames) via Figma MCP (`get_metadata`, `get_variable_defs`, `get_design_context`, `get_screenshot`).
+- [x] Extract exact color palette hex codes, typography scale, corner radii, spacing tokens, and screen-by-screen component inventory.
+- [x] Author `ARCHITECTURE_CONTRACT.md` with module dependency DAG, strict module boundaries, exact Kotlin `Port` signatures, Figma design tokens, and `composeResources` offline asset layout.
+- [x] Author `PROJECT_STATE.md` with phase gates and Architectural Decision Records (ADRs).
+
+### Phase 2: Gradle Scaffolding, Domain Engine & Undo/Redo Core (`/phase-2-domain`)
+- [x] Configure `gradle/libs.versions.toml`, `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, Gradle 8.11.1 wrapper, and build scaffolds for all 8 modules (`:core:domain`, `:core:designsystem`, `:core:database`, `:core:media-engine`, `:feature:projects`, `:feature:editor`, `:preview-catalog`, `:composeApp`).
+- [x] Implement `:core:domain` immutable `@Serializable` models (`VideoProject`, `VideoClip`, `SpeedPoint`, `SpeedPreset`, `TextLayer`, `TextAlignment`, `TextStylePreset`, `AudioClip`, `AudioCategory`, `AspectRatio`, `CropMode`, `LutFilter`, `EditorTool`, `TextSubTab`).
+- [x] Implement `:core:domain` Port & Repository contracts (`VideoPlayerPort`, `VideoExporterPort`, `FrameExtractorPort`, `MediaPickerPort`, `ProjectRepository`).
+- [x] Implement `ProjectHistoryStore` (`StateFlow<EditorSnapshot>`, bounded `ArrayDeque(30)` undo/redo stack, transient `preview()` / `discardPreview()` vs `commit()`).
+- [x] Implement UseCases (`SplitVideoClipUseCase`, `TrimVideoClipUseCase`, `EvaluateSpeedCurveUseCase`, `UpdateTextLayerUseCase`, `ReorderClipsUseCase`).
+- [x] Write and pass 18 unit tests in `:core:domain/src/commonTest` on `jvmTest` and compile `iosArm64` / `iosSimulatorArm64` / `iosX64` `.klib` targets (`iosSimulatorArm64Test` linking requires host `sudo xcodebuild -license accept`).
+
+#### Exposed `:core:domain` APIs (Phase 2)
+- `com.weshot.core.domain.model.*`: `VideoProject`, `VideoClip`, `SpeedPoint`, `SpeedPreset`, `TextLayer`, `TextAlignment`, `TextStylePreset`, `AudioClip`, `AudioCategory`, `AspectRatio`, `CropMode`, `LutFilter`, `EditorTool`, `TextSubTab`.
+- `com.weshot.core.domain.port.*`: `VideoPlayerPort`, `PlaybackState`, `VideoExporterPort`, `ExportConfig`, `ExportResolution`, `ExportFps`, `ExportProgress`, `FrameExtractorPort`, `ExtractedFrame`, `MediaPickerPort`, `LocalMediaAlbum`, `LocalMediaItem`, `MediaType`.
+- `com.weshot.core.domain.repository.ProjectRepository`
+- `com.weshot.core.domain.history`: `ProjectHistoryStore`, `EditorSnapshot`
+- `com.weshot.core.domain.usecase`: `EvaluateSpeedCurveUseCase`, `SplitVideoClipUseCase`, `TrimVideoClipUseCase`, `UpdateTextLayerUseCase`, `CenterSnapResult`, `ReorderClipsUseCase`
+
+### Phase 3: Atomic Design System & Isolated Preview Catalog (`/phase-3-designsystem`)
+- [ ] Wire `composeResources/font/` OFL fonts (`Inter`, `Medula One`, `Bebas Neue`, `Oswald`, `Poppins`, `Playfair Display`, `Lobster`, `Raleway`).
+- [ ] Implement `WeshotColors`, `WeshotTypography`, `WeshotShapes`, `WeshotSpacing` matching extracted Figma tokens pixel-for-pixel.
+- [ ] Build atomic components (`WeshotPillButton`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotConfirmDialog`, `WeshotSafeAreaOverlay`).
+- [ ] Implement `:preview-catalog` with `FakeVideoPlayerPort`, `FakeFrameExtractorPort`, `FakeMediaPickerPort`, mock `VideoProject` fixtures, `@Preview` files, and `PreviewCatalogScreen`.
+- [ ] Pass `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug`.
+
+### Phase 4: Interactive Timeline, Speed Curve & Text Gesture Canvases (`/phase-4-canvases`)
+- [ ] Build `TimelineCanvas.kt` (center playhead, pinch-to-zoom `pixelsPerMs`, filmstrip clips, trim handles with haptic ticks, `T` text track, audio waveform track).
+- [ ] Build `SpeedCurveCanvas.kt` (`1/8x`–`8x` / `0.25x`–`4x` grid, cubic spline `#7A78FF → #DC4CBD`, draggable nodes, `+ Add`, `Delete`, `Preset` chips).
+- [ ] Build `TextOverlayCanvas.kt` (pinch-to-scale, rotate, drag, `8.dp` purple center snapping guides, white bounding box + floating Trash/Duplicate pill).
+- [ ] Register isolated previews (`TimelinePreview.kt`, `SpeedCurvePreview.kt`, `TextOverlayPreview.kt`) in `:preview-catalog`.
+- [ ] Pass `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug`.
+
+### Phase 5: Hardware Video Engine & Room KMP Persistence (`/phase-5-engine`)
+- [ ] Implement `:core:database` Room KMP (`ProjectEntity`, `ProjectDao`, `ProjectRepositoryImpl`, `FirstLaunchSeeder` for offline *LIGHTHOUSE* demo).
+- [ ] Implement `:core:media-engine/androidMain` (`AndroidVideoPlayer`, `AndroidFrameExtractor`, `AndroidVideoExporter`, `AndroidMediaPicker` via Media3 & `ContentResolver`).
+- [ ] Implement `:core:media-engine/iosMain` (`IosVideoPlayer`, `IosFrameExtractor`, `IosVideoExporter`, `IosMediaPicker` via `AVFoundation`, `CoreImage`, `Photos`).
+- [ ] Pass `./gradlew :core:database:assembleDebug :core:media-engine:assembleDebug`.
+
+### Phase 6: Full Screen Assembly, Koin DI & Final Audit (`/phase-6-assembly`)
+- [ ] Assemble `:feature:projects` (`ProjectsDashboardScreen`, `MediaPickerScreen`).
+- [ ] Assemble `:feature:editor` (`EditorViewModel`, `EditorScreen`, `CanvasPanel`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`, `ExportSheet`, exit `WeshotConfirmDialog`).
+- [ ] Wire `:composeApp` Koin DI modules & type-safe navigation.
+- [ ] Audit zero `INTERNET` permissions, player/bitmap lifecycle cleanup, and pass `./gradlew check assembleDebug`.
+
+---
+
+## 3. Architectural Decision Records (ADRs)
+
+### ADR-001: Adaptation of Figma Template Auth, Paywall, and Cloud Tab to 100% Offline Scope
+- **Context:** The Figma community template includes Frame 1 (`Login` / `Sign in`), Frame 2 (`Go pro` `$25,99/year` / `$11,99/week` paywall), and Frame 3's `Recents | Cloud` tab.
+- **Decision:** Per `weshot-architect.md` and `phase-1-blueprint.md`, WESHOT is strictly 100% offline-first with zero network access, zero `INTERNET` permissions, and 100% free bundled assets. Therefore:
+  1. The app launches directly into `ProjectsDashboardScreen` (Frame 4) without Login/Sign-in gates or Pro paywall screens.
+  2. Frame 3's `Recents | Cloud` segmented pill maps directly to `Recents | Albums` querying local device storage offline via `MediaPickerPort`.
+  3. Frame 4's context menu `Share` item maps to offline project `Duplicate` (while exported `.mp4` files are saved locally to gallery via `Movies/WESHOT` / `PHPhotoLibrary`).
+- **Consequences:** All visual tokens (glow borders, pill radii, typography, dark surfaces) from Frames 1–2 are preserved in `:core:designsystem`, while zero network or IAP code enters the codebase.
+
+### ADR-002: Canonical Figma Color Palette Overrides Placeholder Brief Colors
+- **Context:** `phase-3-designsystem.md` listed illustrative hex values (`#0D0D0F`, `#1A1A1F`, `#26262E`, `#6C63FF`, `#FF4D6A`). Direct inspection of the official Figma file (`yl2nm92sudT1xJxSOIo9Gx`) revealed exact production colors: `#000000` background, `#1C1C1E`/`#272729`/`#25242C` elevated surfaces, `#343437` borders, `#7A78FF` primary purple, `#E478FF`/`#DC4CBD` gradient accents, and `#FF0000`/`#FFE5E5` destructive accents.
+- **Decision:** `WeshotColors.kt` in Phase 3 will use the exact hex codes extracted from Figma (`#000000`, `#7A78FF`, `#272729`, `#1C1C1E`, `#E478FF`, `#DC4CBD`, `#FF0000`, `#FFE5E5`, `#FFFFFF`).
+- **Consequences:** Pixel-accurate fidelity against all 15 Figma frames.
+
+### ADR-003: Substitution of Proprietary Font (`Helvetica Neue`) with Bundled OFL Font
+- **Context:** Figma Frame 14 (`Text` font wheel) displays `Helvetica Neue` alongside Google Fonts (`Bebas Neue`, `Oswald`, `Lobster`, `Poppins`, `Playfair`, `Raleway`). `Helvetica Neue` is proprietary and cannot be redistributed in `composeResources/font/`.
+- **Decision:** Bundle 100% free OFL fonts only (`Inter` for UI & neo-grotesque text option, plus `Medula One`, `Bebas Neue`, `Oswald`, `Poppins`, `Playfair Display`, `Lobster`, `Raleway`).
+- **Consequences:** Full legal compliance with the 100% free offline assets mandate on both Android and iOS.
+
+### ADR-004: Speed Curve Range Alignment (`1/8x`–`8x` Visual Scale with `0.25x`–`4.0x` Safe Clamping Option)
+- **Context:** Figma Frames 12 & 13 depict `1/8x` (`0.125x`) through `8x` labels, while Phase 2 & 4 specs mention `0.25x`–`4.0x` presets.
+- **Decision:** `EvaluateSpeedCurveUseCase` in `:core:domain` will support the full `0.125f..8.0f` (`1/8x`–`8x`) domain range with `0.25f..4.0f` standard quick presets and `Montage` / `Hero` / `Bullet` curve presets, rendering `1/8x`–`8x` bounds in `SpeedCurveCanvas` to match Figma Frame 12 & 13 cleanly while keeping audio pitch/export stable.
+- **Consequences:** Both the Figma visual ticks (`1/8x, 1/4x, 1/2x, 1x, 2x, 4x, 8x`) and Phase 2/4 math specs work seamlessly without schema changes.

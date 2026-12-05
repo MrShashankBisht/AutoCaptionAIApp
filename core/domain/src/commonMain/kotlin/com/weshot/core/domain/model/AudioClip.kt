@@ -1,0 +1,45 @@
+package com.weshot.core.domain.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Bundled offline audio / SFX categories (Figma Frame 11).
+ */
+@Serializable
+enum class AudioCategory(val label: String) {
+    MOOD("Mood"),
+    HARMONY("Harmony"),
+    TRAVEL("Travel"),
+    SFX("Effect")
+}
+
+/**
+ * Immutable audio or sound-effect clip placed on the timeline audio track.
+ */
+@Serializable
+data class AudioClip(
+    val id: String,
+    val assetPath: String,
+    val title: String,
+    val category: AudioCategory = AudioCategory.MOOD,
+    val startMs: Long,
+    val endMs: Long,
+    val volume: Float = 0.8f,
+    val fadeInMs: Long = 0L,
+    val fadeOutMs: Long = 0L,
+    val isSfx: Boolean = false
+) {
+    init {
+        require(id.isNotBlank()) { "AudioClip id must not be blank" }
+        require(assetPath.isNotBlank()) { "assetPath must not be blank" }
+        require(title.isNotBlank()) { "title must not be blank" }
+        require(startMs >= 0L) { "startMs must be >= 0, was $startMs" }
+        require(endMs > startMs) { "endMs ($endMs) must be > startMs ($startMs)" }
+        require(volume in 0f..1f) { "volume must be in 0..1, was $volume" }
+        require(fadeInMs >= 0L) { "fadeInMs must be >= 0, was $fadeInMs" }
+        require(fadeOutMs >= 0L) { "fadeOutMs must be >= 0, was $fadeOutMs" }
+    }
+
+    val durationMs: Long
+        get() = endMs - startMs
+}
