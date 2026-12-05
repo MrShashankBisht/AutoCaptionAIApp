@@ -1,0 +1,38 @@
+# Gradle & Kotlin Multiplatform
+.gradle/
+.kotlin/
+build/
+**/build/
+*.hprof
+
+# Local machine configuration & signing secrets
+local.properties
+*.jks
+*.keystore
+.env
+.env.*
+
+# JetBrains IDEs / Android Studio / VS Code
+.idea/
+*.iml
+.vscode/
+
+# Xcode / iOS
+**/xcuserdata/
+**/DerivedData/
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+Pods/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# OS & editor swap files
+.DS_Store
+**/.DS_Store
+*.swp
+*.swo
+*~

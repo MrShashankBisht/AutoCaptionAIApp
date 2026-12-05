@@ -1,8 +1,0 @@
-{
-  "buildPath": ":",
-  "projectPath": ":core:database",
-  "moduleId": {
-    "groupId": "WESHOT.core",
-    "moduleId": "database"
-  }
-}
