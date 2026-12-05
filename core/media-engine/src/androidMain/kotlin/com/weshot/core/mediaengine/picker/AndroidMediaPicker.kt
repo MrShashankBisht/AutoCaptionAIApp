@@ -1,0 +1,211 @@
+package com.weshot.core.mediaengine.picker
+
+import android.Manifest
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import com.weshot.core.domain.port.LocalMediaAlbum
+import com.weshot.core.domain.port.LocalMediaItem
+import com.weshot.core.domain.port.MediaPickerPort
+import com.weshot.core.domain.port.MediaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+
+/**
+ * 100% offline device gallery query backed by Android [MediaStore] and [ContentResolver].
+ */
+class AndroidMediaPicker(
+    private val context: Context
+) : MediaPickerPort {
+
+    private val contentResolver: ContentResolver = context.contentResolver
+
+    override suspend fun hasMediaPermission(): Boolean {
+        val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_IMAGES
+            )
+        } else {
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        return permissions.any { permission ->
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    override fun observeAlbums(): Flow<List<LocalMediaAlbum>> = callbackFlow {
+        fun emitSnapshot() {
+            launch(Dispatchers.IO) {
+                trySend(queryAlbums())
+            }
+        }
+
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                emitSnapshot()
+            }
+        }
+
+        contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        contentResolver.registerContentObserver(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        emitSnapshot()
+
+        awaitClose {
+            contentResolver.unregisterContentObserver(observer)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    override fun observeMedia(albumId: String?): Flow<List<LocalMediaItem>> = callbackFlow {
+        fun emitSnapshot() {
+            launch(Dispatchers.IO) {
+                trySend(queryMedia(albumId))
+            }
+        }
+
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                emitSnapshot()
+            }
+        }
+
+        contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        contentResolver.registerContentObserver(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        emitSnapshot()
+
+        awaitClose {
+            contentResolver.unregisterContentObserver(observer)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun queryAlbums(): List<LocalMediaAlbum> {
+        val allItems = queryMedia(albumId = null)
+        if (allItems.isEmpty()) return emptyList()
+
+        val grouped = allItems.groupBy { it.albumId to it.albumName }
+        return grouped.map { (key, items) ->
+            LocalMediaAlbum(
+                id = key.first,
+                name = key.second,
+                itemCount = items.size,
+                coverUri = items.firstOrNull()?.uri
+            )
+        }.sortedByDescending { it.itemCount }
+    }
+
+    private fun queryMedia(albumId: String?): List<LocalMediaItem> {
+        val items = ArrayList<LocalMediaItem>()
+        val filesUri: Uri = MediaStore.Files.getContentUri("external")
+
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.DURATION,
+            MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.BUCKET_ID,
+            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
+        )
+
+        val selectionBuilder = StringBuilder(
+            "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?)"
+        )
+        val args = ArrayList<String>().apply {
+            add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())
+            add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
+        }
+
+        if (albumId != null) {
+            selectionBuilder.append(" AND ${MediaStore.MediaColumns.BUCKET_ID} = ?")
+            args.add(albumId)
+        }
+
+        val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+
+        runCatching {
+            contentResolver.query(
+                filesUri,
+                projection,
+                selectionBuilder.toString(),
+                args.toTypedArray(),
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val durationCol = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val bucketIdCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                val bucketNameCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val mediaTypeInt = cursor.getInt(typeCol)
+                    val type = if (mediaTypeInt == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                        MediaType.VIDEO
+                    } else {
+                        MediaType.IMAGE
+                    }
+                    val contentUri = ContentUris.withAppendedId(
+                        if (type == MediaType.VIDEO) {
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        } else {
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                        },
+                        id
+                    )
+                    val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                    val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                    val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                    val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                    val bucketId = if (bucketIdCol >= 0) cursor.getString(bucketIdCol) ?: "recents" else "recents"
+                    val bucketName = if (bucketNameCol >= 0) cursor.getString(bucketNameCol) ?: "Camera" else "Camera"
+
+                    items.add(
+                        LocalMediaItem(
+                            id = id.toString(),
+                            uri = contentUri.toString(),
+                            type = type,
+                            durationMs = if (type == MediaType.IMAGE && durationMs <= 0L) 3_000L else durationMs,
+                            width = width,
+                            height = height,
+                            dateAddedEpochSec = dateAdded,
+                            albumId = bucketId,
+                            albumName = bucketName
+                        )
+                    )
+                }
+            }
+        }
+        return items
+    }
+}

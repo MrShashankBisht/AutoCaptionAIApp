@@ -1,6 +1,6 @@
 # WESHOT KMP — Project State & Orchestration Ledger
 
-> **Current Phase:** Phase 2 Complete (JVM tests & iOS `.klib` compilation green; iOS Simulator test linking requires host Xcode license) → Ready for `/phase-3-designsystem`
+> **Current Phase:** Phase 3 Complete (`:core:designsystem` & `:preview-catalog` Android Debug + `iosSimulatorArm64` compilation green, zero compiler warnings) → Ready for `/phase-4-canvases`
 > **Last Updated:** 2026-12-05
 
 ---
@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** | `/phase-1-blueprint` — Figma Inspection, `ARCHITECTURE_CONTRACT.md` & `PROJECT_STATE.md` | **DONE** | Figma tokens & 15-screen inventory extracted; contracts authored | `N/A` |
 | **Phase 2** | `/phase-2-domain` — Gradle Multi-Module Scaffold & Pure Kotlin `:core:domain` + Unit Tests | **DONE (JVM + iOS Klib)** | `./gradlew :core:domain:jvmTest` (18/18 passed); `allTests` blocked at `linkDebugTestIosSimulatorArm64` (`xcrun` exit 69: Xcode license) | `0` (`jvmTest`) |
-| **Phase 3** | `/phase-3-designsystem` — `:core:designsystem` Dark UI Kit & `:preview-catalog` | **PENDING** | `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` | `—` |
+| **Phase 3** | `/phase-3-designsystem` — `:core:designsystem` Dark UI Kit & `:preview-catalog` | **DONE** | `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` + `compileKotlinIosSimulatorArm64` (zero warnings) | `0` |
 | **Phase 4** | `/phase-4-canvases` — Timeline, Bezier Speed Curve & Text Gesture Canvases | **PENDING** | `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug` | `—` |
 | **Phase 5** | `/phase-5-engine` — Room KMP (`:core:database`) & Media3/AVFoundation (`:core:media-engine`) | **PENDING** | `./gradlew :core:database:assembleDebug :core:media-engine:assembleDebug` | `—` |
 | **Phase 6** | `/phase-6-assembly` — Full Screen Assembly, Koin DI & Senior Security Audit | **PENDING** | `./gradlew check assembleDebug` | `—` |
@@ -42,11 +42,16 @@
 - `com.weshot.core.domain.usecase`: `EvaluateSpeedCurveUseCase`, `SplitVideoClipUseCase`, `TrimVideoClipUseCase`, `UpdateTextLayerUseCase`, `CenterSnapResult`, `ReorderClipsUseCase`
 
 ### Phase 3: Atomic Design System & Isolated Preview Catalog (`/phase-3-designsystem`)
-- [ ] Wire `composeResources/font/` OFL fonts (`Inter`, `Medula One`, `Bebas Neue`, `Oswald`, `Poppins`, `Playfair Display`, `Lobster`, `Raleway`).
-- [ ] Implement `WeshotColors`, `WeshotTypography`, `WeshotShapes`, `WeshotSpacing` matching extracted Figma tokens pixel-for-pixel.
-- [ ] Build atomic components (`WeshotPillButton`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotConfirmDialog`, `WeshotSafeAreaOverlay`).
-- [ ] Implement `:preview-catalog` with `FakeVideoPlayerPort`, `FakeFrameExtractorPort`, `FakeMediaPickerPort`, mock `VideoProject` fixtures, `@Preview` files, and `PreviewCatalogScreen`.
-- [ ] Pass `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug`.
+- [x] Wire `composeResources/font/` OFL fonts (`Inter`, `Medula One`, `Bebas Neue`, `Oswald`, `Poppins`, `Playfair Display`, `Lobster`, `Raleway`).
+- [x] Implement `WeshotColors`, `WeshotTypography`, `WeshotShapes`, `WeshotSpacing`, and `WeshotTheme` matching extracted Figma tokens pixel-for-pixel.
+- [x] Build atomic components (`WeshotPillButton`, `WeshotPrimaryCta`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotBottomToolBar`, `WeshotConfirmDialog`, `WeshotSafeAreaOverlay`).
+- [x] Implement `:preview-catalog` with `FakeVideoPlayerPort`, `FakeFrameExtractorPort`, `FakeMediaPickerPort`, `VideoProjectFixtures`, `@Preview` files (`DesignSystemPreview.kt`, `DialogsAndSlidersPreview.kt`), and `PreviewCatalogScreen`.
+- [x] Pass `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` and `compileKotlinIosSimulatorArm64` with exit code `0` and zero warnings.
+
+#### Exposed `:core:designsystem` & `:preview-catalog` APIs (Phase 3)
+- `com.weshot.core.designsystem.theme`: `WeshotTheme`, `WeshotColors`, `WeshotColorScheme`, `WeshotShapes`, `WeshotSpacing`, `WeshotTypographySet`, `WeshotOverlayFonts`, `OverlayFontOption`, `rememberWeshotTypography`, `rememberOverlayFontFamily`.
+- `com.weshot.core.designsystem.component`: `WeshotPillButton`, `WeshotPrimaryCta`, `WeshotPillVariant`, `WeshotPillSize`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotBottomToolBar`, `WeshotConfirmDialog`, `weshotModalBlurBackdrop`, `WeshotSafeAreaOverlay`, `SafeAreaPlatform`.
+- `com.weshot.previewcatalog`: `PreviewCatalogScreen`, `fake.FakeVideoPlayerPort`, `fake.FakeFrameExtractorPort`, `fake.FakeMediaPickerPort`, `fixture.VideoProjectFixtures`.
 
 ### Phase 4: Interactive Timeline, Speed Curve & Text Gesture Canvases (`/phase-4-canvases`)
 - [ ] Build `TimelineCanvas.kt` (center playhead, pinch-to-zoom `pixelsPerMs`, filmstrip clips, trim handles with haptic ticks, `T` text track, audio waveform track).
