@@ -1,6 +1,6 @@
 # WESHOT KMP — Project State & Orchestration Ledger
 
-> **Current Phase:** Phase 3 Complete (`:core:designsystem` & `:preview-catalog` Android Debug + `iosSimulatorArm64` compilation green, zero compiler warnings) → Ready for `/phase-4-canvases`
+> **Current Phase:** Phase 4 Complete (`:feature:editor` & `:preview-catalog` Android Debug + `iosSimulatorArm64` compilation green, zero compiler warnings) → Ready for `/phase-5-engine`
 > **Last Updated:** 2026-12-05
 
 ---
@@ -12,7 +12,7 @@
 | **Phase 1** | `/phase-1-blueprint` — Figma Inspection, `ARCHITECTURE_CONTRACT.md` & `PROJECT_STATE.md` | **DONE** | Figma tokens & 15-screen inventory extracted; contracts authored | `N/A` |
 | **Phase 2** | `/phase-2-domain` — Gradle Multi-Module Scaffold & Pure Kotlin `:core:domain` + Unit Tests | **DONE (JVM + iOS Klib)** | `./gradlew :core:domain:jvmTest` (18/18 passed); `allTests` blocked at `linkDebugTestIosSimulatorArm64` (`xcrun` exit 69: Xcode license) | `0` (`jvmTest`) |
 | **Phase 3** | `/phase-3-designsystem` — `:core:designsystem` Dark UI Kit & `:preview-catalog` | **DONE** | `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` + `compileKotlinIosSimulatorArm64` (zero warnings) | `0` |
-| **Phase 4** | `/phase-4-canvases` — Timeline, Bezier Speed Curve & Text Gesture Canvases | **PENDING** | `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug` | `—` |
+| **Phase 4** | `/phase-4-canvases` — Timeline, Bezier Speed Curve & Text Gesture Canvases | **DONE** | `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug` + `compileKotlinIosSimulatorArm64` (zero warnings) | `0` |
 | **Phase 5** | `/phase-5-engine` — Room KMP (`:core:database`) & Media3/AVFoundation (`:core:media-engine`) | **PENDING** | `./gradlew :core:database:assembleDebug :core:media-engine:assembleDebug` | `—` |
 | **Phase 6** | `/phase-6-assembly` — Full Screen Assembly, Koin DI & Senior Security Audit | **PENDING** | `./gradlew check assembleDebug` | `—` |
 
@@ -54,11 +54,16 @@
 - `com.weshot.previewcatalog`: `PreviewCatalogScreen`, `fake.FakeVideoPlayerPort`, `fake.FakeFrameExtractorPort`, `fake.FakeMediaPickerPort`, `fixture.VideoProjectFixtures`.
 
 ### Phase 4: Interactive Timeline, Speed Curve & Text Gesture Canvases (`/phase-4-canvases`)
-- [ ] Build `TimelineCanvas.kt` (center playhead, pinch-to-zoom `pixelsPerMs`, filmstrip clips, trim handles with haptic ticks, `T` text track, audio waveform track).
-- [ ] Build `SpeedCurveCanvas.kt` (`1/8x`–`8x` / `0.25x`–`4x` grid, cubic spline `#7A78FF → #DC4CBD`, draggable nodes, `+ Add`, `Delete`, `Preset` chips).
-- [ ] Build `TextOverlayCanvas.kt` (pinch-to-scale, rotate, drag, `8.dp` purple center snapping guides, white bounding box + floating Trash/Duplicate pill).
-- [ ] Register isolated previews (`TimelinePreview.kt`, `SpeedCurvePreview.kt`, `TextOverlayPreview.kt`) in `:preview-catalog`.
-- [ ] Pass `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug`.
+- [x] Build `TimelineCanvas.kt` (center playhead, pinch-to-zoom `pixelsPerMs`, filmstrip clips, trim handles with haptic ticks, `T` text track, audio waveform track).
+- [x] Build `SpeedCurveCanvas.kt` (`1/8x`–`8x` / `0.25x`–`4x` grid, cubic spline `#7A78FF → #DC4CBD`, draggable nodes, `+ Add`, `Delete`, `Preset` chips).
+- [x] Build `TextOverlayCanvas.kt` (pinch-to-scale, rotate, drag, `8.dp` purple center snapping guides, white bounding box + floating Trash/Duplicate pill).
+- [x] Register isolated previews (`TimelinePreview.kt`, `SpeedCurvePreview.kt`, `TextOverlayPreview.kt`) in `:preview-catalog`.
+- [x] Pass `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug`.
+
+#### Exposed `:feature:editor` & `:preview-catalog` APIs (Phase 4)
+- `com.weshot.feature.editor.canvas`: `TimelineCanvas`, `TimelineDefaults`, `SpeedCurveCanvas`, `SpeedCurveEditorPanel`, `TextOverlayCanvas`
+- `com.weshot.feature.editor.util`: `ByteArray.toImageBitmapOrNull`
+- `com.weshot.previewcatalog.preview`: `InteractiveTimelineShowcase`, `TimelineCanvasPreview`, `InteractiveSpeedCurveShowcase`, `SpeedCurveCanvasPreview`, `SpeedCurveHeroPresetPreview`, `InteractiveTextOverlayShowcase`, `TextOverlayCanvasPreview`
 
 ### Phase 5: Hardware Video Engine & Room KMP Persistence (`/phase-5-engine`)
 - [ ] Implement `:core:database` Room KMP (`ProjectEntity`, `ProjectDao`, `ProjectRepositoryImpl`, `FirstLaunchSeeder` for offline *LIGHTHOUSE* demo).

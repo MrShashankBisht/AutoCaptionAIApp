@@ -66,6 +66,9 @@ import com.weshot.core.domain.model.TextSubTab
 import com.weshot.previewcatalog.fake.FakeMediaPickerPort
 import com.weshot.previewcatalog.fake.FakeVideoPlayerPort
 import com.weshot.previewcatalog.fixture.VideoProjectFixtures
+import com.weshot.previewcatalog.preview.InteractiveSpeedCurveShowcase
+import com.weshot.previewcatalog.preview.InteractiveTextOverlayShowcase
+import com.weshot.previewcatalog.preview.InteractiveTimelineShowcase
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import kotlin.math.roundToInt
 
@@ -368,6 +371,19 @@ fun PreviewCatalogScreen(
                             )
                         }
                     }
+                }
+
+                // Phase 4 Interactive Canvases
+                CatalogSection("Multi-Track Timeline Canvas") {
+                    InteractiveTimelineShowcase()
+                }
+
+                CatalogSection("Bezier Speed Curve Canvas") {
+                    InteractiveSpeedCurveShowcase()
+                }
+
+                CatalogSection("Text Gesture & Snapping Overlay") {
+                    InteractiveTextOverlayShowcase()
                 }
 
                 Spacer(modifier = Modifier.height(spacing.xxl))
