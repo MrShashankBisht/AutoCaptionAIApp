@@ -1,0 +1,8 @@
+{
+  "buildPath": ":",
+  "projectPath": ":feature:projects",
+  "moduleId": {
+    "groupId": "WESHOT.feature",
+    "moduleId": "projects"
+  }
+}
