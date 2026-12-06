@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.weshot.feature.projects.ProjectsAndMediaPickerViewModelTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-05T18:13:05" hostname="shashanks-MacBook-Air.local" time="0.063">
-  <properties/>
-  <testcase name="projectsViewModel_seedsDemoAndSupportsRenameDuplicateDelete" classname="com.weshot.feature.projects.ProjectsAndMediaPickerViewModelTest" time="0.057"/>
-  <testcase name="mediaPickerViewModel_ordersSelectionAndCreatesProject" classname="com.weshot.feature.projects.ProjectsAndMediaPickerViewModelTest" time="0.006"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

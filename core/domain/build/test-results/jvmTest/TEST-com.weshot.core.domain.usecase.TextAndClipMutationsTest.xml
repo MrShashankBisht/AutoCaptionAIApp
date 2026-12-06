@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.weshot.core.domain.usecase.TextAndClipMutationsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-05T16:04:25" hostname="shashanks-MacBook-Air.local" time="0.012">
-  <properties/>
-  <testcase name="reorder duplicate and delete clips maintain downstream timeline offsets[jvm]" classname="com.weshot.core.domain.usecase.TextAndClipMutationsTest" time="0.002"/>
-  <testcase name="text layer add update duplicate delete and center snap behave cleanly[jvm]" classname="com.weshot.core.domain.usecase.TextAndClipMutationsTest" time="0.0"/>
-  <testcase name="VideoProject round-trips cleanly through kotlinx serialization[jvm]" classname="com.weshot.core.domain.usecase.TextAndClipMutationsTest" time="0.01"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>
