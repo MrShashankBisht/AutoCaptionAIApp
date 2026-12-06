@@ -1,0 +1,2 @@
+
+<WESHOT.core:domain>:com.weshot.core.domain.history:com.weshot.core.domain.model:com.weshot.core.domain.port:!com.weshot.core.domain.repository:com.weshot.core.domain.usecase

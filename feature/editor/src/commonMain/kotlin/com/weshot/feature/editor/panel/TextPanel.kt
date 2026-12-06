@@ -1,0 +1,571 @@
+package com.weshot.feature.editor.panel
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.ALargeSmall
+import com.composables.icons.lucide.AlignCenter
+import com.composables.icons.lucide.AlignLeft
+import com.composables.icons.lucide.AlignRight
+import com.composables.icons.lucide.Clock
+import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.MoveHorizontal
+import com.composables.icons.lucide.MoveVertical
+import com.composables.icons.lucide.Palette
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Type
+import com.weshot.core.designsystem.component.WeshotBottomToolBar
+import com.weshot.core.designsystem.component.WeshotLabeledSlider
+import com.weshot.core.designsystem.component.WeshotPillButton
+import com.weshot.core.designsystem.component.WeshotPillSize
+import com.weshot.core.designsystem.component.WeshotPillVariant
+import com.weshot.core.designsystem.component.WeshotToolItem
+import com.weshot.core.designsystem.theme.WeshotColors
+import com.weshot.core.designsystem.theme.WeshotOverlayFonts
+import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.designsystem.theme.rememberOverlayFontFamily
+import com.weshot.core.domain.model.TextAlignment
+import com.weshot.core.domain.model.TextLayer
+import com.weshot.core.domain.model.TextStylePreset
+import com.weshot.core.domain.model.TextSubTab
+import kotlin.math.roundToInt
+
+/**
+ * Multi-tab Text Overlay editor matching Figma Frames 9 (`Style`), 10 (`Align`),
+ * 14 (`Text` font wheel), and 15 (`Color`).
+ */
+@Composable
+fun TextPanel(
+    selectedLayer: TextLayer?,
+    activeSubTab: TextSubTab,
+    totalDurationMs: Long,
+    onSelectSubTab: (TextSubTab) -> Unit,
+    onAddTextLayer: () -> Unit,
+    onEditTextContent: (String) -> Unit,
+    onPreviewLayer: ((TextLayer) -> TextLayer) -> Unit,
+    onCommitLayer: ((TextLayer) -> TextLayer) -> Unit,
+    onApplyStylePreset: (TextStylePreset) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(spacing.md),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.backgroundPrimary)
+            .padding(top = spacing.sm)
+    ) {
+        if (selectedLayer == null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.lg, vertical = spacing.lg)
+            ) {
+                WeshotPillButton(
+                    text = "Add Text Layer",
+                    leadingIcon = Lucide.Plus,
+                    onClick = onAddTextLayer
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.lg)
+            ) {
+                when (activeSubTab) {
+                    TextSubTab.TEXT -> TextFontTabContent(
+                        layer = selectedLayer,
+                        onEditText = { onEditTextContent(selectedLayer.id) },
+                        onAddLayer = onAddTextLayer,
+                        onSelectFont = { fontId -> onCommitLayer { it.copy(fontId = fontId) } }
+                    )
+                    TextSubTab.ALIGN -> TextAlignTabContent(
+                        layer = selectedLayer,
+                        onSelectAlignment = { align -> onCommitLayer { it.copy(alignment = align) } },
+                        onPreviewLayer = onPreviewLayer,
+                        onCommitLayer = { onCommitLayer { it } }
+                    )
+                    TextSubTab.COLOR -> TextColorTabContent(
+                        layer = selectedLayer,
+                        onSelectColor = { argb -> onCommitLayer { it.copy(textColorArgb = argb) } },
+                        onToggleBorder = {
+                            onCommitLayer { layer ->
+                                val nextBorder = if (layer.borderColorArgb == null) 0xFF000000L else null
+                                layer.copy(borderColorArgb = nextBorder)
+                            }
+                        },
+                        onToggleShadow = {
+                            onCommitLayer { layer -> layer.copy(hasShadow = !layer.hasShadow) }
+                        },
+                        onPreviewOpacity = { opacity -> onPreviewLayer { it.copy(opacity = opacity) } },
+                        onCommitOpacity = { onCommitLayer { it } }
+                    )
+                    TextSubTab.EASING -> TextTimingTabContent(
+                        layer = selectedLayer,
+                        totalDurationMs = totalDurationMs,
+                        onSetDuration = { durationMs ->
+                            onCommitLayer { layer ->
+                                val maxEnd = totalDurationMs.coerceAtLeast(layer.startMs + TextLayer.MIN_DURATION_MS)
+                                val targetEnd = (layer.startMs + durationMs)
+                                    .coerceIn(layer.startMs + TextLayer.MIN_DURATION_MS, maxEnd)
+                                layer.copy(endMs = targetEnd)
+                            }
+                        },
+                        onSpanFullVideo = {
+                            onCommitLayer { layer ->
+                                layer.copy(
+                                    startMs = 0L,
+                                    endMs = totalDurationMs.coerceAtLeast(TextLayer.MIN_DURATION_MS)
+                                )
+                            }
+                        }
+                    )
+                    TextSubTab.STYLE -> TextStyleTabContent(
+                        layer = selectedLayer,
+                        onApplyPreset = onApplyStylePreset
+                    )
+                }
+            }
+        }
+
+        // 5-tab Text Sub-Toolbar (Text | Align | Color | Easing | Style)
+        WeshotBottomToolBar {
+            TextSubTab.entries.forEach { tab ->
+                val icon = when (tab) {
+                    TextSubTab.TEXT -> Lucide.Type
+                    TextSubTab.ALIGN -> Lucide.AlignCenter
+                    TextSubTab.COLOR -> Lucide.Palette
+                    TextSubTab.EASING -> Lucide.Clock
+                    TextSubTab.STYLE -> Lucide.Sparkles
+                }
+                WeshotToolItem(
+                    icon = icon,
+                    label = tab.label,
+                    isSelected = activeSubTab == tab,
+                    useRainbowRing = tab == TextSubTab.COLOR,
+                    onClick = { onSelectSubTab(tab) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextFontTabContent(
+    layer: TextLayer,
+    onEditText: () -> Unit,
+    onAddLayer: () -> Unit,
+    onSelectFont: (String) -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(shapes.sm)
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.borderSubtle, shapes.sm)
+                    .clickable(onClick = onEditText)
+                    .padding(horizontal = spacing.md, vertical = 10.dp)
+            ) {
+                Text(
+                    text = layer.text,
+                    style = typography.bodyMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(spacing.sm))
+                Icon(
+                    imageVector = Lucide.Pencil,
+                    contentDescription = "Edit text",
+                    tint = colors.accentPurple,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            WeshotPillButton(
+                text = "New",
+                leadingIcon = Lucide.Plus,
+                variant = WeshotPillVariant.Primary,
+                size = WeshotPillSize.Compact,
+                onClick = onAddLayer
+            )
+        }
+
+        // Bundled OFL font picker wheel strip (Figma Frame 14)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            WeshotOverlayFonts.All.forEach { option ->
+                val isSelected = layer.fontId == option.id
+                val family = rememberOverlayFontFamily(option.id)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(shapes.sm)
+                        .background(if (isSelected) colors.surfaceSegmentedActive else colors.surfaceCard)
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.sm
+                        )
+                        .clickable { onSelectFont(option.id) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = option.displayName,
+                        style = typography.bodyMedium.copy(fontFamily = family),
+                        color = if (isSelected) colors.accentPurple else colors.textPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextAlignTabContent(
+    layer: TextLayer,
+    onSelectAlignment: (TextAlignment) -> Unit,
+    onPreviewLayer: ((TextLayer) -> TextLayer) -> Unit,
+    onCommitLayer: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf(
+                TextAlignment.START to Lucide.AlignLeft,
+                TextAlignment.CENTER to Lucide.AlignCenter,
+                TextAlignment.END to Lucide.AlignRight
+            ).forEach { (alignment, icon) ->
+                val isSelected = layer.alignment == alignment
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(shapes.sm)
+                        .background(if (isSelected) colors.surfaceSegmentedActive else colors.surfaceCard)
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.sm
+                        )
+                        .clickable { onSelectAlignment(alignment) }
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = alignment.name,
+                        tint = if (isSelected) colors.accentPurple else colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        WeshotLabeledSlider(
+            value = layer.fontSizeSp,
+            onValueChange = { sizeSp -> onPreviewLayer { it.copy(fontSizeSp = sizeSp) } },
+            onValueChangeFinished = onCommitLayer,
+            valueRange = 14f..64f,
+            defaultValue = TextLayer.DEFAULT_FONT_SIZE_SP,
+            leadingIcon = Lucide.ALargeSmall,
+            valueFormatter = { "${it.roundToInt()}sp" }
+        )
+
+        WeshotLabeledSlider(
+            value = layer.letterSpacingEm,
+            onValueChange = { ls -> onPreviewLayer { it.copy(letterSpacingEm = ls) } },
+            onValueChangeFinished = onCommitLayer,
+            valueRange = -0.05f..0.40f,
+            defaultValue = 0f,
+            leadingIcon = Lucide.MoveHorizontal,
+            valueFormatter = { "${(it * 100f).roundToInt()}" }
+        )
+
+        WeshotLabeledSlider(
+            value = layer.lineHeightMultiplier,
+            onValueChange = { lh -> onPreviewLayer { it.copy(lineHeightMultiplier = lh) } },
+            onValueChangeFinished = onCommitLayer,
+            valueRange = 0.8f..2.2f,
+            defaultValue = 1.2f,
+            leadingIcon = Lucide.MoveVertical
+        )
+    }
+}
+
+@Composable
+private fun TextColorTabContent(
+    layer: TextLayer,
+    onSelectColor: (Long) -> Unit,
+    onToggleBorder: () -> Unit,
+    onToggleShadow: () -> Unit,
+    onPreviewOpacity: (Float) -> Unit,
+    onCommitOpacity: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
+        // Contiguous Frame 15 swatch strip (12dp radius)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shapes.md)
+                .background(colors.surfaceCard)
+                .padding(spacing.sm)
+        ) {
+            WeshotColors.TextColorSwatches.forEach { swatch ->
+                val swatchArgb = swatch.toArgb().toLong() and 0xFFFFFFFFL
+                val isSelected = (layer.textColorArgb and 0xFFFFFFFFL) == swatchArgb
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(shapes.xs)
+                        .background(swatch)
+                        .then(
+                            if (isSelected) Modifier.border(2.dp, colors.accentPurple, shapes.xs)
+                            else Modifier
+                        )
+                        .clickable { onSelectColor(swatchArgb) }
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val hasBorder = layer.borderColorArgb != null
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(shapes.sm)
+                    .background(if (hasBorder) colors.surfaceSegmentedActive else colors.surfaceCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (hasBorder) colors.accentPurple else colors.borderSubtle,
+                        shape = shapes.sm
+                    )
+                    .clickable(onClick = onToggleBorder)
+            ) {
+                Text(
+                    text = if (hasBorder) "Border: On" else "Border: Off",
+                    style = typography.labelMedium,
+                    color = if (hasBorder) colors.accentPurple else colors.textPrimary
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(shapes.sm)
+                    .background(if (layer.hasShadow) colors.surfaceSegmentedActive else colors.surfaceCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (layer.hasShadow) colors.accentPurple else colors.borderSubtle,
+                        shape = shapes.sm
+                    )
+                    .clickable(onClick = onToggleShadow)
+            ) {
+                Text(
+                    text = if (layer.hasShadow) "Shadow: On" else "Shadow: Off",
+                    style = typography.labelMedium,
+                    color = if (layer.hasShadow) colors.accentPurple else colors.textPrimary
+                )
+            }
+        }
+
+        WeshotLabeledSlider(
+            value = layer.opacity,
+            onValueChange = onPreviewOpacity,
+            onValueChangeFinished = onCommitOpacity,
+            valueRange = 0.1f..1f,
+            defaultValue = 1.0f,
+            leadingIcon = Lucide.Eye,
+            valueFormatter = { "${(it * 100f).roundToInt()}%" }
+        )
+    }
+}
+
+@Composable
+private fun TextTimingTabContent(
+    layer: TextLayer,
+    totalDurationMs: Long,
+    onSetDuration: (Long) -> Unit,
+    onSpanFullVideo: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    val currentDurSec = ((layer.endMs - layer.startMs) / 100f).roundToInt() / 10f
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
+        Text(
+            text = "Layer duration: ${currentDurSec}s • Drag purple handles on timeline for exact timing",
+            style = typography.labelRegular,
+            color = colors.textSecondary
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf(
+                "1.5s" to 1_500L,
+                "3.0s" to 3_000L,
+                "5.0s" to 5_000L
+            ).forEach { (label, durMs) ->
+                val isSelected = kotlin.math.abs((layer.endMs - layer.startMs) - durMs) < 150L
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(shapes.sm)
+                        .background(if (isSelected) colors.surfaceSegmentedActive else colors.surfaceCard)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.sm
+                        )
+                        .clickable { onSetDuration(durMs) }
+                ) {
+                    Text(
+                        text = label,
+                        style = typography.labelMedium,
+                        color = if (isSelected) colors.accentPurple else colors.textPrimary
+                    )
+                }
+            }
+            val isFull = layer.startMs == 0L && layer.endMs >= totalDurationMs
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1.2f)
+                    .height(36.dp)
+                    .clip(shapes.sm)
+                    .background(if (isFull) colors.surfaceSegmentedActive else colors.surfaceCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (isFull) colors.accentPurple else colors.borderSubtle,
+                        shape = shapes.sm
+                    )
+                    .clickable(onClick = onSpanFullVideo)
+            ) {
+                Text(
+                    text = "Full Clip",
+                    style = typography.labelMedium,
+                    color = if (isFull) colors.accentPurple else colors.textPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextStyleTabContent(
+    layer: TextLayer,
+    onApplyPreset: (TextStylePreset) -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+    ) {
+        TextStylePreset.entries.forEach { preset ->
+            val family = rememberOverlayFontFamily(preset.fontId)
+            val isSelected = layer.fontId == preset.fontId &&
+                (layer.textColorArgb and 0xFFFFFFFFL) == (preset.textColorArgb and 0xFFFFFFFFL)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .width(108.dp)
+                    .height(62.dp)
+                    .clip(shapes.sm)
+                    .background(colors.surfaceCard)
+                    .border(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                        shape = shapes.sm
+                    )
+                    .clickable { onApplyPreset(preset) }
+                    .padding(horizontal = spacing.sm)
+            ) {
+                Text(
+                    text = preset.displayName,
+                    style = typography.bodyMedium.copy(fontFamily = family),
+                    color = Color(preset.textColorArgb),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

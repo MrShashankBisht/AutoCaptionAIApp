@@ -1,9 +1,9 @@
 package com.weshot.feature.editor.util
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.weshot.core.designsystem.util.toImageBitmapOrNull as decodeDesignSystemImageBitmap
 
 /**
- * Decodes encoded PNG/JPEG bytes (e.g. from [com.weshot.core.domain.port.ExtractedFrame])
- * into a Compose [ImageBitmap], returning `null` if decoding fails.
+ * Decodes encoded PNG/JPEG bytes into a Compose [ImageBitmap], returning `null` if decoding fails.
  */
-expect fun ByteArray.toImageBitmapOrNull(): ImageBitmap?
+fun ByteArray.toImageBitmapOrNull(): ImageBitmap? = decodeDesignSystemImageBitmap()

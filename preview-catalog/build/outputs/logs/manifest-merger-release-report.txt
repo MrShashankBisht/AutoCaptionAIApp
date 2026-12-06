@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml:2:13-83
+INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml:2:13-83
+	package
+		INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml
+	xmlns:android
+		ADDED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml:2:23-81
+uses-sdk
+INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml reason: use-sdk injection requested
+INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml
+INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml
+	android:targetSdkVersion
+		INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml
+	android:minSdkVersion
+		INJECTED from /Users/shashank/Antigravity/AutoCaptionAIApp/preview-catalog/build/intermediates/tmp/ProcessLibraryManifest/debug/tempAndroidManifest7196474527975214118.xml

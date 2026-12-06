@@ -1,0 +1,474 @@
+package com.weshot.feature.projects
+
+import androidx.compose.foundation.Image as ComposeImage
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.FolderOpen
+import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Sparkles
+import com.weshot.core.designsystem.component.WeshotPillButton
+import com.weshot.core.designsystem.component.WeshotPillSize
+import com.weshot.core.designsystem.component.WeshotPillVariant
+import com.weshot.core.designsystem.component.WeshotPrimaryCta
+import com.weshot.core.designsystem.component.WeshotSegmentedControl
+import com.weshot.core.designsystem.component.WeshotSubPanelHeader
+import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.designsystem.util.toImageBitmapOrNull
+import com.weshot.core.domain.port.LocalMediaItem
+import com.weshot.core.domain.port.MediaType
+import com.weshot.feature.projects.util.formatDurationMmSs
+import com.weshot.feature.projects.util.rememberMediaPermissionRequester
+import org.koin.compose.viewmodel.koinViewModel
+
+/**
+ * 100% Offline Media Picker matching Figma Frame 3.
+ *
+ * Queries device local storage (`Recents | Albums`), displays a 3-column grid with
+ * duration pills (`00:50`), numbered multi-select badges (`1, 2, 3...`), and a sticky
+ * `#7A78FF` `Create` pill CTA.
+ */
+@Composable
+fun MediaPickerScreen(
+    onBack: () -> Unit,
+    onProjectCreated: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: MediaPickerViewModel = koinViewModel()
+) {
+    val state by viewModel.uiState.collectAsState()
+    val requestPermission = rememberMediaPermissionRequester { granted ->
+        viewModel.onPermissionResult(granted)
+    }
+
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            WeshotSubPanelHeader(
+                title = "Media",
+                onCancel = onBack
+            )
+
+            // Recents | Albums segmented pill (ADR-001)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.sm)
+            ) {
+                WeshotSegmentedControl(
+                    options = MediaPickerTab.entries,
+                    selectedOption = state.activeTab,
+                    onOptionSelected = viewModel::selectTab,
+                    labelProvider = { it.label }
+                )
+            }
+
+            if (state.hasPermission && state.activeTab == MediaPickerTab.ALBUMS && state.albums.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = spacing.lg, vertical = spacing.sm)
+                ) {
+                    AlbumChip(
+                        label = "All",
+                        count = null,
+                        selected = state.selectedAlbumId == null,
+                        onClick = { viewModel.selectAlbum(null) }
+                    )
+                    state.albums.forEach { album ->
+                        AlbumChip(
+                            label = album.name,
+                            count = album.itemCount,
+                            selected = state.selectedAlbumId == album.id,
+                            onClick = { viewModel.selectAlbum(album.id) }
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
+                    !state.hasPermission -> {
+                        MediaPermissionEmptyState(
+                            onGrantPermission = requestPermission,
+                            onUseDemoClip = { viewModel.createProjectWithBundledDemoClip(onProjectCreated) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = spacing.screenHorizontal)
+                        )
+                    }
+                    state.isLoading -> {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            CircularProgressIndicator(color = colors.accentPurple)
+                        }
+                    }
+                    state.mediaItems.isEmpty() -> {
+                        EmptyGalleryState(
+                            onUseDemoClip = { viewModel.createProjectWithBundledDemoClip(onProjectCreated) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = spacing.screenHorizontal)
+                        )
+                    }
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(
+                                start = spacing.lg,
+                                end = spacing.lg,
+                                top = spacing.sm,
+                                bottom = 120.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.gridGutter),
+                            verticalArrangement = Arrangement.spacedBy(spacing.gridGutter),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(
+                                items = state.mediaItems,
+                                key = { it.id }
+                            ) { item ->
+                                val thumbBytes = state.thumbnails[item.id]
+                                val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                                MediaGridTile(
+                                    item = item,
+                                    thumbnail = bitmap,
+                                    selectionOrder = state.selectionOrderOf(item.id),
+                                    onClick = { viewModel.toggleSelection(item.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sticky #7A78FF Create CTA pill (Figma Frame 3)
+        if (state.hasPermission && state.mediaItems.isNotEmpty()) {
+            val count = state.selectedItemIds.size
+            val ctaText = when {
+                state.isCreatingProject -> "Creating..."
+                count > 0 -> "Create ($count)"
+                else -> "Create"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                colors.backgroundPrimary.copy(alpha = 0.92f),
+                                colors.backgroundPrimary
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = spacing.ctaHorizontal, vertical = spacing.lg)
+            ) {
+                WeshotPrimaryCta(
+                    text = ctaText,
+                    enabled = count > 0 && !state.isCreatingProject,
+                    onClick = { viewModel.createProjectFromSelection(onProjectCreated) }
+                )
+            }
+        }
+
+        state.errorMessage?.let { message ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp, start = spacing.lg, end = spacing.lg)
+                    .clip(shapes.md)
+                    .background(colors.destructiveTint)
+                    .clickable { viewModel.clearError() }
+                    .padding(horizontal = spacing.md, vertical = spacing.sm)
+            ) {
+                Text(
+                    text = message,
+                    style = typography.labelMedium,
+                    color = colors.destructiveRed
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumChip(
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(shapes.sm)
+            .background(if (selected) colors.surfaceSegmentedActive else colors.surfaceCard)
+            .border(
+                width = 1.dp,
+                color = if (selected) colors.accentPurple else colors.borderSubtle,
+                shape = shapes.sm
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = if (count != null) "$label ($count)" else label,
+            style = if (selected) typography.labelMedium else typography.labelRegular,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MediaGridTile(
+    item: LocalMediaItem,
+    thumbnail: androidx.compose.ui.graphics.ImageBitmap?,
+    selectionOrder: Int?,
+    onClick: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    val isSelected = selectionOrder != null
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(shapes.sm)
+            .background(colors.surfaceCard)
+            .border(
+                width = if (isSelected) 2.dp else 0.5.dp,
+                color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                shape = shapes.sm
+            )
+            .clickable(onClick = onClick)
+    ) {
+        if (thumbnail != null) {
+            ComposeImage(
+                bitmap = thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Icon(
+                    imageVector = if (item.type == MediaType.VIDEO) Lucide.Film else Lucide.Image,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        // Top-right 22dp #7A78FF numbered order badge
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(spacing.selectionBadgeOffset)
+                .size(spacing.selectionBadgeSize)
+                .clip(CircleShape)
+                .background(if (isSelected) colors.accentPurple else colors.badgeScrim)
+                .border(
+                    width = 1.5.dp,
+                    color = if (isSelected) colors.accentPurple else colors.borderWhite.copy(alpha = 0.8f),
+                    shape = CircleShape
+                )
+        ) {
+            if (selectionOrder != null) {
+                Text(
+                    text = selectionOrder.toString(),
+                    style = typography.microBadge,
+                    color = colors.textPrimary
+                )
+            }
+        }
+
+        // Bottom-left duration badge (#000000 50% pill) for videos
+        if (item.type == MediaType.VIDEO) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(spacing.selectionBadgeOffset)
+                    .clip(shapes.lg)
+                    .background(colors.badgeScrim)
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = formatDurationMmSs(item.durationMs),
+                    style = typography.microBadge,
+                    color = colors.textPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPermissionEmptyState(
+    onGrantPermission: () -> Unit,
+    onUseDemoClip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(shapes.circle)
+                .background(colors.surfaceCard)
+        ) {
+            Icon(
+                imageVector = Lucide.FolderOpen,
+                contentDescription = null,
+                tint = colors.accentPurple,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(spacing.lg))
+        Text(
+            text = "Access Local Media",
+            style = typography.heroTitle,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(spacing.sm))
+        Text(
+            text = "WESHOT reads videos and photos directly from your device storage. Nothing ever leaves your device.",
+            style = typography.bodyRegular,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(spacing.xl))
+        WeshotPrimaryCta(
+            text = "Allow Gallery Access",
+            onClick = onGrantPermission
+        )
+        Spacer(modifier = Modifier.height(spacing.md))
+        WeshotPillButton(
+            text = "Start with Offline Demo Clip",
+            leadingIcon = Lucide.Sparkles,
+            variant = WeshotPillVariant.Outline,
+            size = WeshotPillSize.Compact,
+            onClick = onUseDemoClip
+        )
+    }
+}
+
+@Composable
+private fun EmptyGalleryState(
+    onUseDemoClip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val typography = WeshotTheme.typography
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+    ) {
+        Text(
+            text = "No Local Videos Found",
+            style = typography.heroTitle,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(spacing.sm))
+        Text(
+            text = "Add videos to this device or launch a fresh project with the bundled LIGHTHOUSE clip.",
+            style = typography.bodyRegular,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(spacing.xl))
+        WeshotPrimaryCta(
+            text = "Use Bundled Demo Clip",
+            leadingIcon = Lucide.Sparkles,
+            onClick = onUseDemoClip
+        )
+    }
+}

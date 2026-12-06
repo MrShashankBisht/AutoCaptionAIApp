@@ -1,0 +1,8 @@
+{
+  "buildPath": ":",
+  "projectPath": ":feature:editor",
+  "moduleId": {
+    "groupId": "WESHOT.feature",
+    "moduleId": "editor"
+  }
+}
