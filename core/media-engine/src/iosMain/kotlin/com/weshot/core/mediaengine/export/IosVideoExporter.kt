@@ -1,13 +1,16 @@
 package com.weshot.core.mediaengine.export
 
+import com.weshot.core.domain.model.EvaluatedTransform
 import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportProgress
 import com.weshot.core.domain.port.ExportResolution
 import com.weshot.core.domain.port.VideoExporterPort
+import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.mediaengine.asset.OfflineAssetResolver
 import com.weshot.core.mediaengine.lut.IosCubeLutBuilder
@@ -15,6 +18,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.interpretObjCPointer
 import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.readValue
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -33,6 +37,7 @@ import platform.AVFoundation.AVAssetExportSession
 import platform.AVFoundation.AVAssetExportSessionStatusCancelled
 import platform.AVFoundation.AVAssetExportSessionStatusCompleted
 import platform.AVFoundation.AVAssetExportSessionStatusFailed
+import platform.AVFoundation.AVAssetImageGenerator
 import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVFileTypeMPEG4
 import platform.AVFoundation.AVMediaTypeAudio
@@ -55,9 +60,12 @@ import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.CoreImage.CIFilter
 import platform.CoreImage.CIImage
+import platform.CoreImage.CIVector
+import platform.CoreImage.filterWithName
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
 import platform.CoreMedia.CMTimeRangeMake
+import platform.CoreMedia.kCMTimeZero
 import platform.Foundation.NSAttributedString
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNumber
@@ -99,7 +107,8 @@ import kotlin.math.roundToLong
 class IosVideoExporter(
     private val assetResolver: OfflineAssetResolver,
     private val lutBuilder: IosCubeLutBuilder,
-    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
+    private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase()
 ) : VideoExporterPort {
 
     private var activeExportSession: AVAssetExportSession? = null
@@ -159,27 +168,28 @@ class IosVideoExporter(
                 ?: continue
             val track = composition.addMutableTrackWithMediaType(AVMediaTypeAudio, preferredTrackID = 0)
                 ?: continue
-            val range = CMTimeRangeMake(CMTimeMake(0, 1000), CMTimeMake(audioClip.durationMs, 1000))
+            val range = CMTimeRangeMake(CMTimeMake(audioClip.sourceStartMs, 1000), CMTimeMake(audioClip.durationMs, 1000))
             track.insertTimeRange(range, ofTrack = srcAudioTrack, atTime = CMTimeMake(audioClip.startMs, 1000), error = null)
 
+            val effectiveVol = if (audioClip.isMuted) 0f else audioClip.volume
             val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(track)
             if (audioClip.fadeInMs > 0L) {
                 params.setVolumeRampFromStartVolume(
                     startVolume = 0f,
-                    toEndVolume = audioClip.volume,
+                    toEndVolume = effectiveVol,
                     timeRange = CMTimeRangeMake(
                         CMTimeMake(audioClip.startMs, 1000),
                         CMTimeMake(audioClip.fadeInMs.coerceAtMost(audioClip.durationMs), 1000)
                     )
                 )
             } else {
-                params.setVolume(audioClip.volume, atTime = CMTimeMake(audioClip.startMs, 1000))
+                params.setVolume(effectiveVol, atTime = CMTimeMake(audioClip.startMs, 1000))
             }
             if (audioClip.fadeOutMs > 0L) {
                 val fadeOutDuration = audioClip.fadeOutMs.coerceAtMost(audioClip.durationMs)
                 val fadeOutStart = (audioClip.endMs - fadeOutDuration).coerceAtLeast(audioClip.startMs)
                 params.setVolumeRampFromStartVolume(
-                    startVolume = audioClip.volume,
+                    startVolume = effectiveVol,
                     toEndVolume = 0f,
                     timeRange = CMTimeRangeMake(
                         CMTimeMake(fadeOutStart, 1000),
@@ -190,8 +200,65 @@ class IosVideoExporter(
             audioMixParams.add(params)
         }
 
+        val sortedVideoOverlays = project.videoOverlays.sortedBy { it.zIndex }
+        val preparedVideoOverlays = sortedVideoOverlays.mapNotNull { overlay ->
+            val ovAsset = assetResolver.resolveAvAsset(overlay.sourceUri) ?: return@mapNotNull null
+            if (!overlay.isMuted && overlay.volume > 0.001f) {
+                val srcOvAudio = ovAsset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
+                if (srcOvAudio != null) {
+                    val track = composition.addMutableTrackWithMediaType(AVMediaTypeAudio, preferredTrackID = 0)
+                    if (track != null) {
+                        val range = CMTimeRangeMake(
+                            CMTimeMake(overlay.trimStartMs, 1000),
+                            CMTimeMake(overlay.trimmedDurationMs, 1000)
+                        )
+                        track.insertTimeRange(
+                            range,
+                            ofTrack = srcOvAudio,
+                            atTime = CMTimeMake(overlay.timelineStartMs, 1000),
+                            error = null
+                        )
+                        val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(track)
+                        if (overlay.fadeInMs > 0L) {
+                            params.setVolumeRampFromStartVolume(
+                                startVolume = 0f,
+                                toEndVolume = overlay.volume,
+                                timeRange = CMTimeRangeMake(
+                                    CMTimeMake(overlay.timelineStartMs, 1000),
+                                    CMTimeMake(overlay.fadeInMs.coerceAtMost(overlay.trimmedDurationMs), 1000)
+                                )
+                            )
+                        } else {
+                            params.setVolume(overlay.volume, atTime = CMTimeMake(overlay.timelineStartMs, 1000))
+                        }
+                        if (overlay.fadeOutMs > 0L) {
+                            val fadeOutDur = overlay.fadeOutMs.coerceAtMost(overlay.trimmedDurationMs)
+                            val fadeOutStart = (overlay.timelineEndMs - fadeOutDur).coerceAtLeast(overlay.timelineStartMs)
+                            params.setVolumeRampFromStartVolume(
+                                startVolume = overlay.volume,
+                                toEndVolume = 0f,
+                                timeRange = CMTimeRangeMake(
+                                    CMTimeMake(fadeOutStart, 1000),
+                                    CMTimeMake(fadeOutDur, 1000)
+                                )
+                            )
+                        }
+                        audioMixParams.add(params)
+                    }
+                }
+            }
+            val generator = AVAssetImageGenerator(asset = ovAsset).apply {
+                appliesPreferredTrackTransform = true
+                requestedTimeToleranceBefore = kCMTimeZero.readValue()
+                requestedTimeToleranceAfter = kCMTimeZero.readValue()
+                maximumSize = CGSizeMake(720.0, 720.0)
+            }
+            val ovFilter = lutBuilder.createColorCubeFilter(overlay.lutFilter, overlay.lutIntensity)
+            PreparedVideoOverlay(overlay = overlay, generator = generator, lutFilter = ovFilter)
+        }
+
         val textOverlays = project.textLayers.map { layer ->
-            layer to rasterizeTextLayerToCIImage(layer, config.resolution.width)
+            layer to rasterizeTextLayerToCIImage(layer.copy(opacity = 1.0f), config.resolution.width)
         }
 
         val videoComposition = AVVideoComposition.videoCompositionWithAsset(composition) { request ->
@@ -210,9 +277,37 @@ class IosVideoExporter(
             val frameW = frameExtent.useContents { size.width }
             val frameH = frameExtent.useContents { size.height }
 
+            for (prepared in preparedVideoOverlays) {
+                val ov = prepared.overlay
+                if (timeMs in ov.timelineStartMs..ov.timelineEndMs) {
+                    val offsetMs = (timeMs - ov.timelineStartMs).coerceIn(0L, ov.trimmedDurationMs)
+                    val srcTime = CMTimeMake(ov.trimStartMs + offsetMs, 1000)
+                    val cgImg = prepared.generator.copyCGImageAtTime(srcTime, actualTime = null, error = null)
+                    if (cgImg != null) {
+                        var ovCi = CIImage.imageWithCGImage(cgImg)
+                        prepared.lutFilter?.let { filter ->
+                            filter.setValue(ovCi, forKey = "inputImage")
+                            filter.outputImage?.let { ovCi = it }
+                        }
+                        val evaluated = evaluateKeyframes.evaluate(ov.keyframes, offsetMs, ov.baseTransform())
+                        val ovWidth = ovCi.extent.useContents { size.width }.coerceAtLeast(1.0)
+                        val desiredScale = (evaluated.scale * frameW) / ovWidth
+                        val placed = positionOverlayImage(
+                            overlay = ovCi,
+                            transform = evaluated.copy(scale = desiredScale.toFloat()),
+                            frameW = frameW,
+                            frameH = frameH
+                        )
+                        image = placed.imageByCompositingOverImage(image)
+                    }
+                }
+            }
+
             for ((layer, overlayCi) in textOverlays) {
                 if (timeMs in layer.startMs..layer.endMs && overlayCi != null) {
-                    val placed = positionOverlayImage(overlayCi, layer, frameW, frameH)
+                    val offsetMs = (timeMs - layer.startMs).coerceAtLeast(0L)
+                    val evaluated = evaluateKeyframes.evaluate(layer.keyframes, offsetMs, layer.baseTransform())
+                    val placed = positionOverlayImage(overlayCi, evaluated, frameW, frameH)
                     image = placed.imageByCompositingOverImage(image)
                 }
             }
@@ -229,7 +324,7 @@ class IosVideoExporter(
             ExportResolution.UHD_4K -> AVAssetExportPreset3840x2160
         }
 
-        val sanitizedName = config.outputFileName.removeSuffix(".mp4").ifBlank { "WESHOT_Export" }
+        val sanitizedName = config.outputFileName.removeSuffix(".mp4").ifBlank { "Video_Export" }
         val outputPath = "${NSTemporaryDirectory()}$sanitizedName.mp4"
         NSFileManager.defaultManager.removeItemAtPath(outputPath, error = null)
         val outputUrl = NSURL.fileURLWithPath(outputPath)
@@ -409,28 +504,47 @@ class IosVideoExporter(
         }
     }
 
+    private data class PreparedVideoOverlay(
+        val overlay: VideoOverlay,
+        val generator: AVAssetImageGenerator,
+        val lutFilter: CIFilter?
+    )
+
     private fun positionOverlayImage(
         overlay: CIImage,
-        layer: TextLayer,
+        transform: EvaluatedTransform,
         frameW: Double,
         frameH: Double
     ): CIImage {
         val ext = overlay.extent
         val w = ext.useContents { size.width }
         val h = ext.useContents { size.height }
-        val targetX = layer.offsetXNorm * frameW
-        val targetY = (1.0 - layer.offsetYNorm) * frameH
+        val targetX = transform.offsetXNorm * frameW
+        val targetY = (1.0 - transform.offsetYNorm) * frameH
 
-        var transformed = overlay.imageByApplyingTransform(
+        var working = overlay
+        if (transform.opacity < 0.999f) {
+            val matrix = CIFilter.filterWithName("CIColorMatrix")
+            if (matrix != null) {
+                matrix.setValue(working, forKey = "inputImage")
+                matrix.setValue(
+                    CIVector.vectorWithX(0.0, Y = 0.0, Z = 0.0, W = transform.opacity.toDouble()),
+                    forKey = "inputAVector"
+                )
+                matrix.outputImage?.let { working = it }
+            }
+        }
+
+        var transformed = working.imageByApplyingTransform(
             CGAffineTransformMakeTranslation(-w / 2.0, -h / 2.0)
         )
-        if (abs(layer.scale - 1f) > 0.001f) {
+        if (abs(transform.scale - 1f) > 0.001f) {
             transformed = transformed.imageByApplyingTransform(
-                CGAffineTransformMakeScale(layer.scale.toDouble(), layer.scale.toDouble())
+                CGAffineTransformMakeScale(transform.scale.toDouble(), transform.scale.toDouble())
             )
         }
-        if (abs(layer.rotationDeg) > 0.01f) {
-            val rad = -layer.rotationDeg * PI / 180.0
+        if (abs(transform.rotationDeg) > 0.01f) {
+            val rad = -transform.rotationDeg * PI / 180.0
             transformed = transformed.imageByApplyingTransform(CGAffineTransformMakeRotation(rad))
         }
         return transformed.imageByApplyingTransform(

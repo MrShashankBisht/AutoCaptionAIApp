@@ -22,6 +22,11 @@ enum class SafeAreaPlatform(val label: String) {
     SHORTS_AND_REELS("Shorts / Reels Safe Area")
 }
 
+@Composable
+fun previewWeshotSafeAreaOverlay() {
+
+}
+
 /**
  * Toggleable 9:16 social safe-zone overlay (YouTube Shorts & Instagram Reels)
  * rendered over the video preview canvas (Figma Frame 6 Settings toggle).

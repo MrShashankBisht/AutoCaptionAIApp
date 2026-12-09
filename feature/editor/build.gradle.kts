@@ -18,6 +18,9 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+        }
         commonMain.dependencies {
             implementation(projects.core.domain)
             implementation(projects.core.designsystem)

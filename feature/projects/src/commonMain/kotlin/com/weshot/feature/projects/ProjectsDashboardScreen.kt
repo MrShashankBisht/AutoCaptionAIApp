@@ -57,6 +57,7 @@ import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Video
+import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotConfirmDialog
 import com.weshot.core.designsystem.component.WeshotPillButton
 import com.weshot.core.designsystem.component.WeshotPillSize
@@ -206,7 +207,7 @@ fun ProjectsDashboardScreen(
             )
         }
 
-        // Delete confirmation modal (Figma Frame 5)
+        // Delete confirmation modal
         WeshotConfirmDialog(
             visible = state.pendingDeleteProject != null,
             title = "Are you sure?",
@@ -215,6 +216,11 @@ fun ProjectsDashboardScreen(
             cancelLabel = "Cancel",
             onConfirm = viewModel::confirmDelete,
             onDismiss = viewModel::dismissDelete
+        )
+
+        BlockingLoaderOverlay(
+            visible = state.isLoading,
+            message = "Loading projects..."
         )
     }
 }
@@ -269,9 +275,9 @@ private fun DashboardTopBar(
             }
         }
 
-        // Brand wordmark WESHOT (Medula One 33.91sp)
+        // Studio header title
         Text(
-            text = "WESHOT",
+            text = "Studio",
             style = typography.brandHeader,
             color = colors.textPrimary,
             modifier = Modifier.align(Alignment.Center)

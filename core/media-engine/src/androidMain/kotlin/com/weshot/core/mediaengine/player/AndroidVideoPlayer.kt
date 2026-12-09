@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.weshot.core.domain.model.AudioClip
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.PlaybackState
 import com.weshot.core.domain.port.VideoPlayerPort
@@ -46,6 +47,15 @@ class AndroidVideoPlayer(
 
     internal val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
     private val companionAudioPlayers = mutableMapOf<String, ExoPlayer>()
+    private val companionAudioSignatures = mutableMapOf<String, String>()
+    private val overlayVideoPlayers = mutableMapOf<String, ExoPlayer>()
+    private val overlaySignatures = mutableMapOf<String, String>()
+    private val overlayFilterKeys = mutableMapOf<String, String>()
+
+    private val _overlayRevision = MutableStateFlow(0)
+    internal val overlayRevision: StateFlow<Int> = _overlayRevision.asStateFlow()
+
+    internal fun getOverlayPlayer(overlayId: String): ExoPlayer? = overlayVideoPlayers[overlayId]
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
@@ -63,6 +73,7 @@ class AndroidVideoPlayer(
             } else {
                 stopTicker()
                 pauseCompanionAudio()
+                pauseOverlayVideos()
             }
             syncPlaybackSnapshot()
         }
@@ -70,6 +81,7 @@ class AndroidVideoPlayer(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 pauseCompanionAudio()
+                pauseOverlayVideos()
             }
             syncPlaybackSnapshot()
         }
@@ -95,6 +107,9 @@ class AndroidVideoPlayer(
         }
         val audioUris = project.audioClips.associate { audio ->
             audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
+        }
+        val overlayUris = project.videoOverlays.associate { overlay ->
+            overlay.id to (assetResolver.resolveLocalFileUri(overlay.sourceUri) ?: overlay.sourceUri)
         }
 
         withContext(Dispatchers.Main.immediate) {
@@ -125,6 +140,8 @@ class AndroidVideoPlayer(
             }
 
             syncCompanionAudioPlayers(project.audioClips, audioUris)
+            syncOverlayVideoPlayers(project.videoOverlays, overlayUris)
+            syncOverlayVideoState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
             syncPlaybackSnapshot()
         }
     }
@@ -133,6 +150,9 @@ class AndroidVideoPlayer(
         val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
         val audioUris = project.audioClips.associate { audio ->
             audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
+        }
+        val overlayUris = project.videoOverlays.associate { overlay ->
+            overlay.id to (assetResolver.resolveLocalFileUri(overlay.sourceUri) ?: overlay.sourceUri)
         }
 
         withContext(Dispatchers.Main.immediate) {
@@ -154,6 +174,8 @@ class AndroidVideoPlayer(
             applyEffectsForCurrentClip(force = false)
             applyClipAudioAndSpeed()
             syncCompanionAudioPlayers(project.audioClips, audioUris)
+            syncOverlayVideoPlayers(project.videoOverlays, overlayUris)
+            syncOverlayVideoState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
             syncPlaybackSnapshot()
         }
     }
@@ -165,7 +187,9 @@ class AndroidVideoPlayer(
             }
             exoPlayer.playWhenReady = true
             exoPlayer.play()
-            syncCompanionAudioState(timelinePositionMs(), shouldPlay = true)
+            val pos = timelinePositionMs()
+            syncCompanionAudioState(pos, shouldPlay = true)
+            syncOverlayVideoState(pos, shouldPlay = true)
             syncPlaybackSnapshot()
         }
     }
@@ -175,6 +199,7 @@ class AndroidVideoPlayer(
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
             pauseCompanionAudio()
+            pauseOverlayVideos()
             syncPlaybackSnapshot()
         }
     }
@@ -205,6 +230,7 @@ class AndroidVideoPlayer(
             exoPlayer.seekTo(targetIndex, sourceOffsetMs)
             applyEffectsForCurrentClip()
             syncCompanionAudioState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
+            syncOverlayVideoState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
             syncPlaybackSnapshot()
         }
     }
@@ -213,7 +239,9 @@ class AndroidVideoPlayer(
         scope.launch {
             isGloballyMuted = muted
             applyClipAudioAndSpeed()
-            syncCompanionAudioState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
+            val pos = timelinePositionMs()
+            syncCompanionAudioState(pos, shouldPlay = exoPlayer.isPlaying)
+            syncOverlayVideoState(pos, shouldPlay = exoPlayer.isPlaying)
         }
     }
 
@@ -223,6 +251,11 @@ class AndroidVideoPlayer(
         exoPlayer.release()
         companionAudioPlayers.values.forEach { it.release() }
         companionAudioPlayers.clear()
+        companionAudioSignatures.clear()
+        overlayVideoPlayers.values.forEach { it.release() }
+        overlayVideoPlayers.clear()
+        overlaySignatures.clear()
+        overlayFilterKeys.clear()
         scope.cancel()
     }
 
@@ -233,6 +266,7 @@ class AndroidVideoPlayer(
                 applyClipAudioAndSpeed()
                 val pos = timelinePositionMs()
                 syncCompanionAudioState(pos, shouldPlay = true)
+                syncOverlayVideoState(pos, shouldPlay = true)
                 syncPlaybackSnapshot()
                 delay(PLAYHEAD_POLL_INTERVAL_MS)
             }
@@ -284,6 +318,7 @@ class AndroidVideoPlayer(
         val removed = companionAudioPlayers.keys.filterNot { it in activeIds }
         removed.forEach { id ->
             companionAudioPlayers.remove(id)?.release()
+            companionAudioSignatures.remove(id)
         }
 
         audioClips.forEach { audioClip ->
@@ -291,12 +326,24 @@ class AndroidVideoPlayer(
                 ExoPlayer.Builder(context).build()
             }
             val uri = resolvedUris[audioClip.id] ?: audioClip.assetPath
-            val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
-            if (currentMediaUri != uri) {
-                player.setMediaItem(MediaItem.fromUri(uri))
+            val clipEnd = (audioClip.sourceStartMs + audioClip.durationMs)
+                .coerceAtLeast(audioClip.sourceStartMs + AudioClip.MIN_DURATION_MS)
+            val sig = "$uri|${audioClip.sourceStartMs}|$clipEnd"
+            if (companionAudioSignatures[audioClip.id] != sig) {
+                companionAudioSignatures[audioClip.id] = sig
+                val item = MediaItem.Builder()
+                    .setUri(uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(audioClip.sourceStartMs)
+                            .setEndPositionMs(clipEnd)
+                            .build()
+                    )
+                    .build()
+                player.setMediaItem(item)
                 player.prepare()
             }
-            player.volume = if (isGloballyMuted) 0f else audioClip.volume
+            player.volume = if (isGloballyMuted || audioClip.isMuted) 0f else audioClip.volume
         }
     }
 
@@ -310,7 +357,7 @@ class AndroidVideoPlayer(
                 if (kotlin.math.abs(player.currentPosition - offsetInClip) > AUDIO_DRIFT_TOLERANCE_MS) {
                     player.seekTo(offsetInClip)
                 }
-                player.volume = if (isGloballyMuted) 0f else computeAudioVolume(audio, offsetInClip)
+                player.volume = if (isGloballyMuted || audio.isMuted) 0f else computeAudioVolume(audio, offsetInClip)
                 if (!player.isPlaying) {
                     player.play()
                 }
@@ -326,6 +373,96 @@ class AndroidVideoPlayer(
         }
     }
 
+    private fun syncOverlayVideoPlayers(
+        overlays: List<VideoOverlay>,
+        resolvedUris: Map<String, String>
+    ) {
+        var revisionChanged = false
+        val activeIds = overlays.mapTo(mutableSetOf()) { it.id }
+        val removed = overlayVideoPlayers.keys.filterNot { it in activeIds }
+        removed.forEach { id ->
+            overlayVideoPlayers.remove(id)?.release()
+            overlaySignatures.remove(id)
+            overlayFilterKeys.remove(id)
+            revisionChanged = true
+        }
+
+        overlays.forEach { overlay ->
+            val isNew = !overlayVideoPlayers.containsKey(overlay.id)
+            val player = overlayVideoPlayers.getOrPut(overlay.id) {
+                revisionChanged = true
+                ExoPlayer.Builder(context).build()
+            }
+            if (isNew) revisionChanged = true
+            val uri = resolvedUris[overlay.id] ?: overlay.sourceUri
+            val sig = "$uri|${overlay.trimStartMs}|${overlay.trimEndMs}"
+            if (overlaySignatures[overlay.id] != sig) {
+                overlaySignatures[overlay.id] = sig
+                val item = MediaItem.Builder()
+                    .setMediaId(overlay.id)
+                    .setUri(uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(overlay.trimStartMs)
+                            .setEndPositionMs(overlay.trimEndMs)
+                            .build()
+                    )
+                    .build()
+                player.setMediaItem(item)
+                player.prepare()
+            }
+
+            val filterKey = "${overlay.lutFilter.name}_${overlay.lutIntensity}"
+            if (overlayFilterKeys[overlay.id] != filterKey) {
+                overlayFilterKeys[overlay.id] = filterKey
+                scope.launch {
+                    val effect = lutEffectFactory.createLutEffect(overlay.lutFilter, overlay.lutIntensity)
+                    player.setVideoEffects(listOfNotNull(effect))
+                }
+            }
+
+            player.volume = if (isGloballyMuted || overlay.isMuted) 0f else overlay.volume
+        }
+
+        if (revisionChanged) {
+            _overlayRevision.value += 1
+        }
+    }
+
+    private fun syncOverlayVideoState(timelineMs: Long, shouldPlay: Boolean) {
+        val overlays = currentProject?.videoOverlays ?: return
+        overlays.forEach { overlay ->
+            val player = overlayVideoPlayers[overlay.id] ?: return@forEach
+            val inWindow = timelineMs in overlay.timelineStartMs until overlay.timelineEndMs
+            if (inWindow) {
+                val offsetInOverlay = (timelineMs - overlay.timelineStartMs)
+                    .coerceIn(0L, overlay.trimmedDurationMs)
+                val tolerance = if (shouldPlay) AUDIO_DRIFT_TOLERANCE_MS else 40L
+                if (kotlin.math.abs(player.currentPosition - offsetInOverlay) > tolerance) {
+                    player.seekTo(offsetInOverlay)
+                }
+                player.volume = if (isGloballyMuted || overlay.isMuted) {
+                    0f
+                } else {
+                    computeOverlayVolume(overlay, offsetInOverlay)
+                }
+                if (shouldPlay && !player.isPlaying) {
+                    player.play()
+                } else if (!shouldPlay && player.isPlaying) {
+                    player.pause()
+                }
+            } else if (player.isPlaying) {
+                player.pause()
+            }
+        }
+    }
+
+    private fun pauseOverlayVideos() {
+        overlayVideoPlayers.values.forEach { player ->
+            if (player.isPlaying) player.pause()
+        }
+    }
+
     private fun computeAudioVolume(audio: AudioClip, offsetMs: Long): Float {
         var factor = 1f
         if (audio.fadeInMs > 0L && offsetMs < audio.fadeInMs) {
@@ -336,6 +473,18 @@ class AndroidVideoPlayer(
             factor = minOf(factor, (remaining.toFloat() / audio.fadeOutMs.toFloat()).coerceIn(0f, 1f))
         }
         return (audio.volume * factor).coerceIn(0f, 1f)
+    }
+
+    private fun computeOverlayVolume(overlay: VideoOverlay, offsetMs: Long): Float {
+        var factor = 1f
+        if (overlay.fadeInMs > 0L && offsetMs < overlay.fadeInMs) {
+            factor = (offsetMs.toFloat() / overlay.fadeInMs.toFloat()).coerceIn(0f, 1f)
+        }
+        val remaining = (overlay.trimmedDurationMs - offsetMs).coerceAtLeast(0L)
+        if (overlay.fadeOutMs > 0L && remaining < overlay.fadeOutMs) {
+            factor = minOf(factor, (remaining.toFloat() / overlay.fadeOutMs.toFloat()).coerceIn(0f, 1f))
+        }
+        return (overlay.volume * factor).coerceIn(0f, 1f)
     }
 
     private fun activeClip(): VideoClip? {

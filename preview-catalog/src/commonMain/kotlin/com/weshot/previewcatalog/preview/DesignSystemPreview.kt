@@ -62,7 +62,7 @@ fun DesignSystemColorsAndTypographyPreview() {
                 .padding(spacing.lg)
         ) {
             Text(
-                text = "WESHOT",
+                text = "Studio",
                 style = typography.brandHeader,
                 color = colors.textPrimary
             )

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import com.weshot.core.domain.port.LocalAudioItem
 import com.weshot.core.domain.port.LocalMediaAlbum
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.MediaPickerPort
@@ -35,7 +36,8 @@ class AndroidMediaPicker(
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             listOf(
                 Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_IMAGES
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_AUDIO
             )
         } else {
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -104,6 +106,85 @@ class AndroidMediaPicker(
             contentResolver.unregisterContentObserver(observer)
         }
     }.flowOn(Dispatchers.IO)
+
+    override fun observeAudioFiles(): Flow<List<LocalAudioItem>> = callbackFlow {
+        fun emitSnapshot() {
+            launch(Dispatchers.IO) {
+                trySend(queryAudioFiles())
+            }
+        }
+
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                emitSnapshot()
+            }
+        }
+
+        contentResolver.registerContentObserver(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        emitSnapshot()
+
+        awaitClose {
+            contentResolver.unregisterContentObserver(observer)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun queryAudioFiles(): List<LocalAudioItem> {
+        val items = ArrayList<LocalAudioItem>()
+        val audioUri: Uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.MIME_TYPE
+        )
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 200"
+        val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+
+        runCatching {
+            contentResolver.query(audioUri, projection, selection, null, sortOrder)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(audioUri, id)
+                    val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                    if (durationMs < 200L) continue
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                    val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                    val title = rawTitle?.takeIf { it.isNotBlank() }
+                        ?: displayName?.substringBeforeLast('.')
+                        ?: "Audio Track"
+                    val artist = (if (artistCol >= 0) cursor.getString(artistCol) else null)
+                        ?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                        ?: "Local Device"
+                    val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "audio/mpeg"
+
+                    items.add(
+                        LocalAudioItem(
+                            id = id.toString(),
+                            uri = contentUri.toString(),
+                            title = title,
+                            artist = artist,
+                            durationMs = durationMs,
+                            mimeType = mime
+                        )
+                    )
+                }
+            }
+        }
+        return items
+    }
 
     private fun queryAlbums(): List<LocalMediaAlbum> {
         val allItems = queryMedia(albumId = null)

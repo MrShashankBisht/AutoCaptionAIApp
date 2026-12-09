@@ -15,16 +15,19 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.TextLayer
+import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
  * Rasterizes [TextLayer] models into transparent [Bitmap]s and wraps them into
- * Media3 [BitmapOverlay] instances gated to each layer's `[startMs, endMs]` window.
+ * Media3 [BitmapOverlay] instances gated to each layer's `[startMs, endMs]` window
+ * with per-frame [EvaluateKeyframesUseCase] animation support.
  */
 @OptIn(UnstableApi::class)
 internal class AndroidTextOverlayRenderer(
-    private val context: Context
+    private val context: Context,
+    private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase()
 ) {
     private val transparentOneByOne: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
@@ -36,18 +39,7 @@ internal class AndroidTextOverlayRenderer(
         val textBitmap = rasterizeTextLayer(layer, canvasWidthPx)
         val startUs = layer.startMs * 1_000L
         val endUs = layer.endMs * 1_000L
-
-        // Media3 Normalized Device Coordinates span -1.0 (left/bottom) .. +1.0 (right/top)
-        val ndcX = (layer.offsetXNorm * 2f - 1f).coerceIn(-1f, 1f)
-        val ndcY = (1f - layer.offsetYNorm * 2f).coerceIn(-1f, 1f)
-
-        val activeSettings = OverlaySettings.Builder()
-            .setOverlayFrameAnchor(0f, 0f)
-            .setBackgroundFrameAnchor(ndcX, ndcY)
-            .setScale(layer.scale, layer.scale)
-            .setRotationDegrees(-layer.rotationDeg)
-            .setAlphaScale(layer.opacity)
-            .build()
+        val baseTransform = layer.baseTransform()
 
         val hiddenSettings = OverlaySettings.Builder()
             .setAlphaScale(0f)
@@ -57,8 +49,20 @@ internal class AndroidTextOverlayRenderer(
             override fun getBitmap(presentationTimeUs: Long): Bitmap =
                 if (presentationTimeUs in startUs..endUs) textBitmap else transparentOneByOne
 
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-                if (presentationTimeUs in startUs..endUs) activeSettings else hiddenSettings
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                if (presentationTimeUs !in startUs..endUs) return hiddenSettings
+                val timeOffsetMs = ((presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L)
+                val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, baseTransform)
+                val ndcX = (evaluated.offsetXNorm * 2f - 1f).coerceIn(-1f, 1f)
+                val ndcY = (1f - evaluated.offsetYNorm * 2f).coerceIn(-1f, 1f)
+                return OverlaySettings.Builder()
+                    .setOverlayFrameAnchor(0f, 0f)
+                    .setBackgroundFrameAnchor(ndcX, ndcY)
+                    .setScale(evaluated.scale, evaluated.scale)
+                    .setRotationDegrees(-evaluated.rotationDeg)
+                    .setAlphaScale(evaluated.opacity)
+                    .build()
+            }
 
             override fun release() {
                 super.release()

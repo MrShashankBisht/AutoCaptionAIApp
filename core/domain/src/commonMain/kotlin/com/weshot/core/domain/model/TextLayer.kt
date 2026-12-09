@@ -87,7 +87,8 @@ data class TextLayer(
     val offsetXNorm: Float = 0.5f,
     val offsetYNorm: Float = 0.5f,
     val scale: Float = 1.0f,
-    val rotationDeg: Float = 0.0f
+    val rotationDeg: Float = 0.0f,
+    val keyframes: List<LayerKeyframe> = emptyList()
 ) {
     init {
         require(id.isNotBlank()) { "TextLayer id must not be blank" }
@@ -101,6 +102,17 @@ data class TextLayer(
         require(opacity in 0f..1f) { "opacity must be in 0..1, was $opacity" }
         require(scale > 0f) { "scale must be > 0, was $scale" }
     }
+
+    val durationMs: Long
+        get() = endMs - startMs
+
+    fun baseTransform(): EvaluatedTransform = EvaluatedTransform(
+        offsetXNorm = offsetXNorm,
+        offsetYNorm = offsetYNorm,
+        scale = scale,
+        rotationDeg = rotationDeg,
+        opacity = opacity
+    )
 
     companion object {
         const val DEFAULT_FONT_ID = "oswald"

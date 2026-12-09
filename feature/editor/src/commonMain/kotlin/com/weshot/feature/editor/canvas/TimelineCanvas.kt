@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,15 +58,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowLeftRight
+import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Type
+import com.composables.icons.lucide.VolumeX
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.domain.model.AudioClip
+import com.weshot.core.domain.model.LayerKeyframe
 import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
@@ -103,15 +109,21 @@ fun TimelineCanvas(
     modifier: Modifier = Modifier,
     onScrubFinished: () -> Unit = {},
     selectedClipId: String? = null,
+    selectedOverlayId: String? = null,
     selectedTextLayerId: String? = null,
     selectedAudioClipId: String? = null,
     onSelectClip: (String?) -> Unit = {},
+    onSelectOverlay: (String?) -> Unit = {},
     onSelectTextLayer: (String?) -> Unit = {},
     onSelectAudioClip: (String?) -> Unit = {},
     onTrimClipPreview: (clipId: String, newTrimStartMs: Long?, newTrimEndMs: Long?) -> Unit = { _, _, _ -> },
     onTrimClipCommit: (clipId: String) -> Unit = {},
+    onTrimOverlayPreview: ((overlayId: String, newTrimStartMs: Long?, newTrimEndMs: Long?) -> Unit)? = null,
+    onTrimOverlayCommit: ((overlayId: String) -> Unit)? = null,
     onTrimTextLayerPreview: ((layerId: String, newStartMs: Long?, newEndMs: Long?) -> Unit)? = null,
     onTrimTextLayerCommit: ((layerId: String) -> Unit)? = null,
+    onTrimAudioPreview: ((audioId: String, newStartMs: Long?, newEndMs: Long?) -> Unit)? = null,
+    onTrimAudioCommit: ((audioId: String) -> Unit)? = null,
     onAddClipClick: (() -> Unit)? = null,
     onTransitionClick: ((leftClipId: String, rightClipId: String) -> Unit)? = null,
     onHapticTick: (() -> Unit)? = null,
@@ -218,6 +230,7 @@ fun TimelineCanvas(
             verticalArrangement = Arrangement.spacedBy(spacing.sm),
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = spacing.sm)
         ) {
             // 1. Dynamic time ruler aligned to playhead
@@ -259,7 +272,45 @@ fun TimelineCanvas(
                 }
             }
 
-            // 3. Video clip filmstrip track + transition badges + add slot
+            // 3. Video Overlays track (multi-lane if overlapping)
+            if (project.videoOverlays.isNotEmpty()) {
+                val overlayLanes = remember(project.videoOverlays) {
+                    packIntoLanes(project.videoOverlays) { it.timelineStartMs to it.timelineEndMs }
+                }
+                val minOverlayWidthPx = with(density) { 48.dp.toPx() }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    overlayLanes.forEach { lane ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .graphicsLayer { translationX = centerOffsetPx }
+                        ) {
+                            lane.forEach { overlay ->
+                                val xPx = (overlay.timelineStartMs * pixelsPerMs).roundToInt()
+                                val widthPx = (overlay.trimmedDurationMs * pixelsPerMs).coerceAtLeast(minOverlayWidthPx)
+                                val isSelected = overlay.id == selectedOverlayId
+                                TimelineVideoOverlayPill(
+                                    overlay = overlay,
+                                    widthDp = with(density) { widthPx.toDp() },
+                                    pixelsPerMs = pixelsPerMs,
+                                    isSelected = isSelected,
+                                    onClick = { onSelectOverlay(if (isSelected) null else overlay.id) },
+                                    onTrimPreview = onTrimOverlayPreview,
+                                    onTrimCommit = onTrimOverlayCommit,
+                                    onHapticTick = onHapticTick,
+                                    modifier = Modifier.offset { IntOffset(xPx, 0) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Video clip filmstrip track + transition badges + add slot
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -338,36 +389,50 @@ fun TimelineCanvas(
                 }
             }
 
-            // 4. Audio waveform track beneath video track
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(spacing.timelineAudioTrackHeight)
+            // 5. Multi-lane Audio waveform tracks beneath video track
+            val audioLanes = remember(project.audioClips) {
+                if (project.audioClips.isEmpty()) listOf(emptyList())
+                else packIntoLanes(project.audioClips) { it.startMs to it.endMs }
+            }
+            val minAudioWidthPx = with(density) { 48.dp.toPx() }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Subtle continuous track background lane
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.surfaceTimelineTrack.copy(alpha = 0.45f))
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { translationX = centerOffsetPx }
-                ) {
-                    val minAudioWidthPx = with(density) { 48.dp.toPx() }
-                    project.audioClips.forEach { audio ->
-                        val xPx = (audio.startMs * pixelsPerMs).roundToInt()
-                        val widthPx = (audio.durationMs * pixelsPerMs).coerceAtLeast(minAudioWidthPx)
-                        val isSelected = audio.id == selectedAudioClipId
-
-                        TimelineAudioClipItem(
-                            audioClip = audio,
-                            widthDp = with(density) { widthPx.toDp() },
-                            isSelected = isSelected,
-                            onClick = { onSelectAudioClip(if (isSelected) null else audio.id) },
-                            modifier = Modifier.offset { IntOffset(xPx, 0) }
+                audioLanes.forEach { lane ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(spacing.timelineAudioTrackHeight)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.surfaceTimelineTrack.copy(alpha = 0.45f))
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { translationX = centerOffsetPx }
+                        ) {
+                            lane.forEach { audio ->
+                                val xPx = (audio.startMs * pixelsPerMs).roundToInt()
+                                val widthPx = (audio.durationMs * pixelsPerMs).coerceAtLeast(minAudioWidthPx)
+                                val isSelected = audio.id == selectedAudioClipId
+
+                                TimelineAudioClipItem(
+                                    audioClip = audio,
+                                    widthDp = with(density) { widthPx.toDp() },
+                                    pixelsPerMs = pixelsPerMs,
+                                    isSelected = isSelected,
+                                    onClick = { onSelectAudioClip(if (isSelected) null else audio.id) },
+                                    onTrimPreview = onTrimAudioPreview,
+                                    onTrimCommit = onTrimAudioCommit,
+                                    onHapticTick = onHapticTick,
+                                    modifier = Modifier.offset { IntOffset(xPx, 0) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -521,6 +586,15 @@ private fun TimelineTextPill(
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (layer.keyframes.isNotEmpty()) {
+            KeyframeDiamondsOverlay(
+                keyframes = layer.keyframes,
+                pixelsPerMs = pixelsPerMs,
+                diamondColor = colors.accentMagenta,
+                modifier = Modifier.matchParentSize()
             )
         }
 
@@ -712,6 +786,16 @@ private fun TimelineVideoClipItem(
         }
 
         // Active selection border + left/right haptic trim handles
+        if (clip.keyframes.isNotEmpty()) {
+            val clipScale = effectiveDurationMs.toFloat() / clip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()
+            KeyframeDiamondsOverlay(
+                keyframes = clip.keyframes,
+                pixelsPerMs = pixelsPerMs * clipScale,
+                diamondColor = colors.accentMagenta,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
         if (isSelected) {
             Box(
                 modifier = Modifier
@@ -825,18 +909,172 @@ private fun TimelineTrimHandle(
 }
 
 @Composable
-private fun TimelineAudioClipItem(
-    audioClip: AudioClip,
+private fun TimelineVideoOverlayPill(
+    overlay: VideoOverlay,
     widthDp: androidx.compose.ui.unit.Dp,
+    pixelsPerMs: Float,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onTrimPreview: ((overlayId: String, newTrimStartMs: Long?, newTrimEndMs: Long?) -> Unit)?,
+    onTrimCommit: ((overlayId: String) -> Unit)?,
+    onHapticTick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val colors = WeshotTheme.colors
     val shapes = WeshotTheme.shapes
     val typography = WeshotTheme.typography
+    val haptic = LocalHapticFeedback.current
 
-    val barAccent = if (audioClip.isSfx) colors.accentMagenta else colors.accentPurple
+    val currentOverlay by rememberUpdatedState(overlay)
+    val currentPixelsPerMs by rememberUpdatedState(pixelsPerMs)
+    val currentOnTrimPreview by rememberUpdatedState(onTrimPreview)
+    val currentOnTrimCommit by rememberUpdatedState(onTrimCommit)
+    val currentOnHapticTick by rememberUpdatedState(onHapticTick)
+
+    Box(
+        modifier = modifier
+            .width(widthDp)
+            .fillMaxHeight()
+            .clip(shapes.sm)
+            .background(
+                if (isSelected) colors.accentPurple.copy(alpha = 0.28f)
+                else colors.surfaceCard
+            )
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                shape = shapes.sm
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isSelected && onTrimPreview != null) 14.dp else 8.dp)
+        ) {
+            Icon(
+                imageVector = if (overlay.isMuted) Lucide.VolumeX else Lucide.Film,
+                contentDescription = null,
+                tint = if (isSelected) colors.accentPurple else colors.textSecondary,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = overlay.title,
+                style = typography.microBadge,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (overlay.keyframes.isNotEmpty()) {
+            KeyframeDiamondsOverlay(
+                keyframes = overlay.keyframes,
+                pixelsPerMs = pixelsPerMs,
+                diamondColor = colors.accentMagenta,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        if (isSelected && onTrimPreview != null) {
+            TimelineTrimHandle(
+                isLeading = true,
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHapticTick?.invoke()
+                },
+                onDeltaPx = { totalDeltaPx ->
+                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
+                    val candidateStart = (currentOverlay.trimStartMs + deltaMs)
+                        .coerceIn(0L, currentOverlay.trimEndMs - VideoOverlay.MIN_DURATION_MS)
+                    currentOnTrimPreview?.invoke(currentOverlay.id, candidateStart, null)
+                    candidateStart
+                },
+                onDragEnd = { currentOnTrimCommit?.invoke(currentOverlay.id) },
+                onHapticStep = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnHapticTick?.invoke()
+                },
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+            TimelineTrimHandle(
+                isLeading = false,
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHapticTick?.invoke()
+                },
+                onDeltaPx = { totalDeltaPx ->
+                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
+                    val candidateEnd = (currentOverlay.trimEndMs + deltaMs)
+                        .coerceIn(currentOverlay.trimStartMs + VideoOverlay.MIN_DURATION_MS, currentOverlay.sourceDurationMs)
+                    currentOnTrimPreview?.invoke(currentOverlay.id, null, candidateEnd)
+                    candidateEnd
+                },
+                onDragEnd = { currentOnTrimCommit?.invoke(currentOverlay.id) },
+                onHapticStep = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnHapticTick?.invoke()
+                },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyframeDiamondsOverlay(
+    keyframes: List<LayerKeyframe>,
+    pixelsPerMs: Float,
+    diamondColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val radius = 3.5.dp.toPx()
+        val cy = size.height - 5.dp.toPx()
+        keyframes.forEach { kf ->
+            val cx = (kf.timeOffsetMs * pixelsPerMs).coerceIn(radius, (size.width - radius).coerceAtLeast(radius))
+            val path = Path().apply {
+                moveTo(cx, cy - radius)
+                lineTo(cx + radius, cy)
+                lineTo(cx, cy + radius)
+                lineTo(cx - radius, cy)
+                close()
+            }
+            drawPath(path = path, color = diamondColor)
+        }
+    }
+}
+
+@Composable
+private fun TimelineAudioClipItem(
+    audioClip: AudioClip,
+    widthDp: androidx.compose.ui.unit.Dp,
+    pixelsPerMs: Float,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onTrimPreview: ((audioId: String, newStartMs: Long?, newEndMs: Long?) -> Unit)? = null,
+    onTrimCommit: ((audioId: String) -> Unit)? = null,
+    onHapticTick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+    val haptic = LocalHapticFeedback.current
+
+    val currentAudio by rememberUpdatedState(audioClip)
+    val currentPixelsPerMs by rememberUpdatedState(pixelsPerMs)
+    val currentOnTrimPreview by rememberUpdatedState(onTrimPreview)
+    val currentOnTrimCommit by rememberUpdatedState(onTrimCommit)
+    val currentOnHapticTick by rememberUpdatedState(onHapticTick)
+
+    val barAccent = when {
+        audioClip.isMuted -> colors.textDisabled
+        audioClip.isSfx -> colors.accentMagenta
+        else -> colors.accentPurple
+    }
 
     Box(
         modifier = modifier
@@ -855,14 +1093,14 @@ private fun TimelineAudioClipItem(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = if (isSelected && onTrimPreview != null) 16.dp else 6.dp, vertical = 6.dp)
         ) {
             val barWidth = 2.dp.toPx()
             val barGap = 2.dp.toPx()
             val stride = barWidth + barGap
             val barCount = (size.width / stride).toInt().coerceAtLeast(1)
             val seedBase = audioClip.id.hashCode()
-            val volScale = audioClip.volume.coerceIn(0.15f, 1.0f)
+            val volScale = if (audioClip.isMuted) 0.12f else audioClip.volume.coerceIn(0.15f, 1.0f)
 
             for (i in 0 until barCount) {
                 val hash = abs((seedBase * 31 + i * 17) xor (i * 13))
@@ -884,13 +1122,17 @@ private fun TimelineAudioClipItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .padding(start = if (isSelected && onTrimPreview != null) 16.dp else 6.dp, top = 4.dp, end = 6.dp)
                 .clip(shapes.xs)
                 .background(colors.badgeScrim)
                 .padding(horizontal = 5.dp, vertical = 2.dp)
         ) {
             Icon(
-                imageVector = if (audioClip.isSfx) Lucide.Sparkles else Lucide.Music,
+                imageVector = when {
+                    audioClip.isMuted -> Lucide.VolumeX
+                    audioClip.isSfx -> Lucide.Sparkles
+                    else -> Lucide.Music
+                },
                 contentDescription = null,
                 tint = barAccent,
                 modifier = Modifier.size(10.dp)
@@ -904,7 +1146,79 @@ private fun TimelineAudioClipItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
+
+        if (isSelected && onTrimPreview != null) {
+            TimelineTrimHandle(
+                isLeading = true,
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHapticTick?.invoke()
+                },
+                onDeltaPx = { totalDeltaPx ->
+                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
+                    val candidateStart = (currentAudio.startMs + deltaMs)
+                        .coerceIn(0L, currentAudio.endMs - AudioClip.MIN_DURATION_MS)
+                    currentOnTrimPreview?.invoke(currentAudio.id, candidateStart, null)
+                    candidateStart
+                },
+                onDragEnd = { currentOnTrimCommit?.invoke(currentAudio.id) },
+                onHapticStep = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnHapticTick?.invoke()
+                },
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+            TimelineTrimHandle(
+                isLeading = false,
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHapticTick?.invoke()
+                },
+                onDeltaPx = { totalDeltaPx ->
+                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
+                    val maxEnd = currentAudio.startMs +
+                        (currentAudio.sourceDurationMs - currentAudio.sourceStartMs).coerceAtLeast(currentAudio.durationMs + 2_000L)
+                    val candidateEnd = (currentAudio.endMs + deltaMs)
+                        .coerceIn(currentAudio.startMs + AudioClip.MIN_DURATION_MS, maxEnd)
+                    currentOnTrimPreview?.invoke(currentAudio.id, null, candidateEnd)
+                    candidateEnd
+                },
+                onDragEnd = { currentOnTrimCommit?.invoke(currentAudio.id) },
+                onHapticStep = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnHapticTick?.invoke()
+                },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
     }
+}
+
+private fun <T> packIntoLanes(
+    items: List<T>,
+    rangeProvider: (T) -> Pair<Long, Long>
+): List<List<T>> {
+    if (items.isEmpty()) return emptyList()
+    val sorted = items.sortedBy { rangeProvider(it).first }
+    val lanes = ArrayList<MutableList<T>>()
+    val laneEnds = ArrayList<Long>()
+    for (item in sorted) {
+        val (start, end) = rangeProvider(item)
+        var placed = false
+        for (i in lanes.indices) {
+            if (start >= laneEnds[i]) {
+                lanes[i].add(item)
+                laneEnds[i] = end
+                placed = true
+                break
+            }
+        }
+        if (!placed) {
+            lanes.add(mutableListOf(item))
+            laneEnds.add(end)
+        }
+    }
+    return lanes
 }
 
 @Composable

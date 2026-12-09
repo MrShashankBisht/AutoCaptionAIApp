@@ -11,7 +11,7 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>WESHOT</string>
+    <string>$(PRODUCT_NAME)</string>
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleShortVersionString</key>
@@ -42,8 +42,8 @@
     </array>
     <!-- 100% Offline-First: Local Photo Library access only, zero network keys -->
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>WESHOT reads local videos and photos from your Photo Library so you can edit them completely offline.</string>
+    <string>This app reads local videos and photos from your Photo Library so you can edit them completely offline.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>WESHOT saves your exported videos directly to your local Photo Library.</string>
+    <string>This app saves your exported videos directly to your local Photo Library.</string>
 </dict>
 </plist>

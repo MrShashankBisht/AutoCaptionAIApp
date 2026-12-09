@@ -15,6 +15,7 @@ data class VideoProject(
     val aspectRatio: AspectRatio = AspectRatio.RATIO_9_16,
     val cropMode: CropMode = CropMode.CROP,
     val clips: List<VideoClip> = emptyList(),
+    val videoOverlays: List<VideoOverlay> = emptyList(),
     val textLayers: List<TextLayer> = emptyList(),
     val audioClips: List<AudioClip> = emptyList()
 ) {

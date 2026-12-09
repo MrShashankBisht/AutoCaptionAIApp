@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WESHOT — Code-by-Code Data Flow Board</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .board-grid {
+      background-image: radial-gradient(var(--border) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .node-card {
+      transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+    }
+    .node-card:hover {
+      transform: translateY(-1px);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="app" class="min-h-screen flex flex-col">
+    <!-- Top Header & Controls -->
+    <header class="border-b border-[var(--border)] bg-[var(--card)] px-4 py-3 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 class="text-base font-semibold text-[var(--foreground)] m-0">WESHOT App — Code-by-Code Data Flow Board</h1>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5 mb-0">Click any node or use Step Walkthrough to trace exact files, functions, and data flow.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="prevStepBtn" type="button" class="px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:opacity-85 disabled:opacity-40 cursor-pointer">
+            ← Prev Step
+          </button>
+          <span id="stepCounter" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] px-1">Step 1 / 18</span>
+          <button id="nextStepBtn" type="button" class="px-2.5 py-1.5 text-xs font-medium rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 disabled:opacity-40 cursor-pointer">
+            Next Step →
+          </button>
+        </div>
+      </div>
+
+      <!-- Phase Filter Strip -->
+      <div id="phaseTabs" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1" role="tablist" aria-label="Workflow Phases"></div>
+    </header>
+
+    <!-- Main Workspace: Board + Inspector -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+      <!-- Miro-Style Swimlane Board -->
+      <section class="lg:col-span-8 board-grid overflow-auto p-4 border-b lg:border-b-0 lg:border-r border-[var(--border)]" aria-label="Data Flow Board">
+        <div id="boardCanvas" class="min-w-[880px] space-y-4"></div>
+      </section>
+
+      <!-- Node Inspector Panel -->
+      <aside class="lg:col-span-4 bg-[var(--card)] p-4 flex flex-col gap-4 overflow-y-auto" aria-label="Step Details">
+        <div class="flex items-center justify-between border-b border-[var(--border)] pb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Node Inspector</span>
+          <span id="inspectorPhase" class="text-xs font-medium px-2 py-0.5 rounded-full bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]"></span>
+        </div>
+
+        <div id="inspectorBody" class="space-y-3"></div>
+
+        <!-- Connected Flow Links -->
+        <div class="border-t border-[var(--border)] pt-3 space-y-2">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)]">Data Connections</div>
+          <div id="inspectorLinks" class="space-y-2"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const PHASES = [
+      { id: 'all', label: 'All Phases (1–18)', accent: '--primary' },
+      { id: 'startup', label: '1. Startup & DI', accent: '--chart-1' },
+      { id: 'dashboard', label: '2. Dashboard & Seeding', accent: '--chart-2' },
+      { id: 'picker', label: '3. + Create Project', accent: '--chart-3' },
+      { id: 'editor', label: '4. Editor & Live Preview', accent: '--chart-4' },
+      { id: 'export', label: '5. Save & Offline Export', accent: '--chart-5' }
+    ];
+
+    const LANES = [
+      { id: 'entry', title: 'Platform Entry & Navigation', subtitle: 'Android / iOS / NavHost' },
+      { id: 'ui', title: 'Compose Screens', subtitle: ':feature:projects / :feature:editor' },
+      { id: 'vm', title: 'ViewModels & State', subtitle: 'StateFlow & Coroutines' },
+      { id: 'domain', title: 'Domain, History & Repo', subtitle: ':core:domain / :core:database' },
+      { id: 'media', title: 'Offline Media & SQLite', subtitle: ':core:media-engine / Room' }
+    ];
+
+    const NODES = [
+      {
+        id: 1,
+        phase: 'startup',
+        lane: 'entry',
+        title: '1. Process Launch & Koin DI',
+        symbol: 'WeshotApplication.onCreate() / MainViewController()',
+        file: 'composeApp/src/androidMain/kotlin/com/weshot/app/WeshotApplication.kt',
+        input: 'Android Application context (or iOS UIKit entry)',
+        action: 'Calls initWeshotKoin() once (guarded by koinInitialized), registering domainModule, bundledAssetsModule, databaseModule, mediaEngineModule, projectsModule, and editorModule.',
+        output: 'Koin container ready with Ports, Room DAO, and ViewModel factories.',
+        nextIds: [2]
+      },
+      {
+        id: 2,
+        phase: 'startup',
+        lane: 'entry',
+        title: '2. Root Compose & NavHost',
+        symbol: 'MainActivity.onCreate() -> WeshotApp()',
+        file: 'composeApp/src/commonMain/kotlin/com/weshot/app/navigation/WeshotNavHost.kt',
+        input: 'isDebugBuild flag',
+        action: 'Wraps UI in WeshotTheme, creates rememberNavController(), and mounts NavHost with startDestination = ProjectsDashboardRoute.',
+        output: 'Navigates immediately to ProjectsDashboardRoute.',
+        nextIds: [3]
+      },
+      {
+        id: 3,
+        phase: 'dashboard',
+        lane: 'ui',
+        title: '3. Render Projects Dashboard',
+        symbol: 'ProjectsDashboardScreen()',
+        file: 'feature/projects/src/commonMain/kotlin/com/weshot/feature/projects/ProjectsDashboardScreen.kt',
+        input: 'ProjectsUiState via collectAsState()',
+        action: 'Injects ProjectsViewModel using koinViewModel(). Renders top bar (+ icon), project card grid, and bottom dock.',
+        output: 'Triggers ProjectsViewModel.init & handles tap callbacks (onOpenProject, onCreateNewProject).',
+        nextIds: [4, 8]
+      },
+      {
+        id: 4,
+        phase: 'dashboard',
+        lane: 'vm',
+        title: '4. Seed & Observe Projects',
+        symbol: 'ProjectsViewModel.seedAndObserveProjects()',
+        file: 'feature/projects/src/commonMain/kotlin/com/weshot/feature/projects/ProjectsViewModel.kt',
+        input: 'ViewModel init on viewModelScope',
+        action: 'Calls seedDemoProjectIfEmpty(), then collects projectRepository.observeAllProjects(), maps VideoProject -> ProjectCardUiModel, and triggers extractMissingCovers().',
+        output: 'Emits ProjectsUiState(isLoading=false, projects, thumbnails).',
+        nextIds: [5, 7]
+      },
+      {
+        id: 5,
+        phase: 'dashboard',
+        lane: 'domain',
+        title: '5. First-Launch Seeding & Mapping',
+        symbol: 'ProjectRepositoryImpl.seedDemoProjectIfEmpty()',
+        file: 'core/database/src/commonMain/kotlin/com/weshot/core/database/repository/ProjectRepositoryImpl.kt',
+        input: 'Mutex lock + ProjectDao.count()',
+        action: 'If count == 0, builds demo "LIGHTHOUSE" VideoProject via FirstLaunchSeeder.createDemoProject(), serializes JSON via ProjectMapper.toEntity(), and upserts.',
+        output: 'Flow<List<VideoProject>> mapped from SQLite rows.',
+        nextIds: [6]
+      },
+      {
+        id: 6,
+        phase: 'dashboard',
+        lane: 'media',
+        title: '6. Room SQLite Storage',
+        symbol: 'WeshotDatabase / ProjectDao',
+        file: 'core/database/src/commonMain/kotlin/com/weshot/core/database/dao/ProjectDao.kt',
+        input: 'ProjectEntity (id, title, timestamps, durationMs, coverUri, projectJson)',
+        action: 'Executes @Query("SELECT * FROM projects ORDER BY updatedAtEpochMs DESC") on Dispatchers.IO via BundledSQLiteDriver.',
+        output: 'Reactive Flow<List<ProjectEntity>>.',
+        nextIds: [4]
+      },
+      {
+        id: 7,
+        phase: 'dashboard',
+        lane: 'media',
+        title: '7. Cover Thumbnail Extraction',
+        symbol: 'AndroidFrameExtractor.extractFrame()',
+        file: 'core/media-engine/src/androidMain/kotlin/com/weshot/core/mediaengine/frame/AndroidFrameExtractor.kt',
+        input: 'firstClip.sourceUri, timestamp = trimStartMs + 400ms (480x320)',
+        action: 'Checks LruCache -> weshot_frames disk cache -> MediaMetadataRetriever. Writes ByteArray into ProjectsUiState.thumbnails.',
+        output: 'Card cover ByteArray bitmap rendered on Dashboard.',
+        nextIds: [3]
+      },
+      {
+        id: 8,
+        phase: 'picker',
+        lane: 'entry',
+        title: '8. Tap + Button -> MediaPickerRoute',
+        symbol: 'onCreateNewProject() -> navController.navigate(MediaPickerRoute)',
+        file: 'composeApp/src/commonMain/kotlin/com/weshot/app/navigation/WeshotNavHost.kt',
+        input: 'User taps + in top bar or dock',
+        action: 'NavHost transitions to MediaPickerRoute and composes MediaPickerScreen.',
+        output: 'Presents offline Recents | Albums Media Picker.',
+        nextIds: [9]
+      },
+      {
+        id: 9,
+        phase: 'picker',
+        lane: 'ui',
+        title: '9. Compose MediaPickerScreen',
+        symbol: 'MediaPickerScreen()',
+        file: 'feature/projects/src/commonMain/kotlin/com/weshot/feature/projects/MediaPickerScreen.kt',
+        input: 'MediaPickerUiState via collectAsState()',
+        action: 'Resolves MediaPickerViewModel from Koin projectsModule (explicit viewModel { ... } factory). Handles permission prompt, 3-column grid, numbered badges, and Create CTA.',
+        output: 'User interactions forwarded to MediaPickerViewModel.',
+        nextIds: [10]
+      },
+      {
+        id: 10,
+        phase: 'picker',
+        lane: 'vm',
+        title: '10. Permission & Gallery Streams',
+        symbol: 'MediaPickerViewModel.refreshPermissionAndLoad()',
+        file: 'feature/projects/src/commonMain/kotlin/com/weshot/feature/projects/MediaPickerViewModel.kt',
+        input: 'hasMediaPermission() / onPermissionResult(granted)',
+        action: 'When granted, collects mediaPicker.observeAlbums() and observeMedia(albumId), then calls extractGridThumbnails() for the first 60 items (240x240).',
+        output: 'MediaPickerUiState(albums, mediaItems, thumbnails).',
+        nextIds: [11, 12]
+      },
+      {
+        id: 11,
+        phase: 'picker',
+        lane: 'media',
+        title: '11. MediaStore & ContentObserver',
+        symbol: 'AndroidMediaPicker.observeAlbums() / observeMedia()',
+        file: 'core/media-engine/src/androidMain/kotlin/com/weshot/core/mediaengine/picker/AndroidMediaPicker.kt',
+        input: 'READ_MEDIA_VIDEO / READ_MEDIA_IMAGES + optional albumId',
+        action: 'Registers ContentObserver on MediaStore Video & Images URIs and queries ContentResolver on Dispatchers.IO.',
+        output: 'Flow<List<LocalMediaAlbum>> and Flow<List<LocalMediaItem>>.',
+        nextIds: [10]
+      },
+      {
+        id: 12,
+        phase: 'picker',
+        lane: 'vm',
+        title: '12. Build & Save New VideoProject',
+        symbol: 'MediaPickerViewModel.createProjectFromSelection()',
+        file: 'feature/projects/src/commonMain/kotlin/com/weshot/feature/projects/MediaPickerViewModel.kt',
+        input: 'Ordered selectedItemIds (or Bundled Demo Clip)',
+        action: 'Maps chosen LocalMediaItems to VideoClips, runs EvaluateSpeedCurveUseCase.recalculateTimelineOffsets(), infers AspectRatio, saves VideoProject to Room, and calls onProjectCreated(id).',
+        output: 'Project persisted in Room; navigates to EditorRoute(projectId) popping MediaPickerRoute.',
+        nextIds: [13]
+      },
+      {
+        id: 13,
+        phase: 'editor',
+        lane: 'ui',
+        title: '13. Open EditorScreen',
+        symbol: 'EditorScreen(projectId)',
+        file: 'feature/editor/src/commonMain/kotlin/com/weshot/feature/editor/EditorScreen.kt',
+        input: 'route.projectId from EditorRoute',
+        action: 'Injects EditorViewModel via koinViewModel(key = projectId) { parametersOf(projectId) }. Renders VideoPlayerSurface, TextOverlayCanvas, TimelineCanvas, and bottom tool panels.',
+        output: 'Dispatches edit, playback, and export events to EditorViewModel.',
+        nextIds: [14]
+      },
+      {
+        id: 14,
+        phase: 'editor',
+        lane: 'vm',
+        title: '14. Load Project & Init History',
+        symbol: 'EditorViewModel.loadInitialProject()',
+        file: 'feature/editor/src/commonMain/kotlin/com/weshot/feature/editor/EditorViewModel.kt',
+        input: 'projectId',
+        action: 'Fetches VideoProject from ProjectRepository, recalculates timeline offsets, stores entryBaselineProject, creates ProjectHistoryStore, and calls videoPlayer.loadProject(normalized).',
+        output: 'EditorUiState ready; ExoPlayer prepared for playback.',
+        nextIds: [15, 16]
+      },
+      {
+        id: 15,
+        phase: 'editor',
+        lane: 'domain',
+        title: '15. Preview vs. Commit Undo Stack',
+        symbol: 'ProjectHistoryStore.preview() / commit() / undo() / redo()',
+        file: 'core/domain/src/commonMain/kotlin/com/weshot/core/domain/history/ProjectHistoryStore.kt',
+        input: 'Mutated VideoProject snapshot',
+        action: 'Continuous drags (trim, LUT slider, speed curve, text drag) call preview() without adding undo steps; releases and discrete tools (split, filter, audio) call commit() into an ArrayDeque(30).',
+        output: 'HistorySnapshot(project, canUndo, canRedo).',
+        nextIds: [16, 17]
+      },
+      {
+        id: 16,
+        phase: 'editor',
+        lane: 'media',
+        title: '16. Real-Time ExoPlayer Playback',
+        symbol: 'AndroidVideoPlayer.loadProject() / updateLiveParameters()',
+        file: 'core/media-engine/src/androidMain/kotlin/com/weshot/core/mediaengine/player/AndroidVideoPlayer.kt',
+        input: 'VideoProject (clips, LUTs, speed curves, audioClips)',
+        action: 'Updates Media3 ExoPlayer playlist, applies .cube 3D LUT effects, updates playback speed parameters, syncs companion audio ExoPlayers, and ticks PlaybackState.',
+        output: 'StateFlow<PlaybackState> driving playhead & preview surface.',
+        nextIds: [13]
+      },
+      {
+        id: 17,
+        phase: 'export',
+        lane: 'domain',
+        title: '17. 800ms Debounced Auto-Save',
+        symbol: 'EditorViewModel.scheduleDebouncedSave() / flushSave()',
+        file: 'feature/editor/src/commonMain/kotlin/com/weshot/feature/editor/EditorViewModel.kt',
+        input: 'Committed VideoProject',
+        action: 'Waits 800ms (AUTO_SAVE_DEBOUNCE_MS) before calling projectRepository.saveProject(project). Flushes immediately on Done, Save, or Export; Discard reverts to entryBaselineProject.',
+        output: 'Updated ProjectEntity persisted in WeshotDatabase.',
+        nextIds: [6, 18]
+      },
+      {
+        id: 18,
+        phase: 'export',
+        lane: 'media',
+        title: '18. Offline Media3 Export',
+        symbol: 'EditorViewModel.startExport() -> AndroidVideoExporter.exportProject()',
+        file: 'core/media-engine/src/androidMain/kotlin/com/weshot/core/mediaengine/export/AndroidVideoExporter.kt',
+        input: 'VideoProject + ExportConfig(resolution, fps, outputFileName)',
+        action: 'Flushes save, builds Media3 Transformer Composition (EditedMediaItemSequence, SpeedChangeEffect, .cube LUTs, rasterized OverlayEffect text, mixed audio), and renders to Movies/WESHOT.',
+        output: 'Flow<ExportProgress> (Preparing -> Rendering -> Completed / Failed).',
+        nextIds: [13]
+      }
+    ];
+
+    let activePhase = 'all';
+    let selectedNodeId = 1;
+
+    function getPhaseAccent(phaseId) {
+      const p = PHASES.find(x => x.id === phaseId);
+      return p ? `var(${p.accent})` : 'var(--primary)';
+    }
+
+    function getPhaseLabel(phaseId) {
+      const p = PHASES.find(x => x.id === phaseId);
+      return p ? p.label : phaseId;
+    }
+
+    function visibleNodes() {
+      return activePhase === 'all' ? NODES : NODES.filter(n => n.phase === activePhase);
+    }
+
+    function renderPhaseTabs() {
+      const container = document.getElementById('phaseTabs');
+      container.innerHTML = '';
+      PHASES.forEach(phase => {
+        const isActive = phase.id === activePhase;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.className = `px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer border transition-colors ${
+          isActive
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+            : 'bg-[var(--content)] text-[var(--foreground)] border-[var(--border)] hover:opacity-85'
+        }`;
+        btn.textContent = phase.label;
+        btn.addEventListener('click', () => {
+          activePhase = phase.id;
+          const visible = visibleNodes();
+          if (visible.length && !visible.some(n => n.id === selectedNodeId)) {
+            selectedNodeId = visible[0].id;
+          }
+          renderAll();
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function renderBoard() {
+      const canvas = document.getElementById('boardCanvas');
+      canvas.innerHTML = '';
+      const visible = visibleNodes();
+      const visibleSet = new Set(visible.map(n => n.id));
+
+      LANES.forEach(lane => {
+        const laneNodes = NODES.filter(n => n.lane === lane.id && visibleSet.has(n.id));
+        if (laneNodes.length === 0) return;
+
+        const laneEl = document.createElement('div');
+        laneEl.className = 'rounded-lg border border-[var(--border)] bg-[var(--content)]/85 p-3';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-baseline justify-between gap-2 mb-2.5';
+        header.innerHTML = `
+          <span class="text-xs font-semibold text-[var(--foreground)]">${lane.title}</span>
+          <span class="text-xs text-[var(--muted-foreground)]">${lane.subtitle}</span>
+        `;
+        laneEl.appendChild(header);
+
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap gap-3 items-stretch';
+
+        laneNodes.forEach((node, idx) => {
+          const isSelected = node.id === selectedNodeId;
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = `node-card text-left w-[250px] rounded-lg p-3 border cursor-pointer flex flex-col justify-between gap-2 ${
+            isSelected
+              ? 'bg-[var(--card)] border-[var(--primary)] ring-2 ring-[var(--primary)]/30'
+              : 'bg-[var(--card)] border-[var(--card-border)] hover:border-[var(--primary)]/60'
+          }`;
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-xs font-semibold text-[var(--foreground)] leading-snug">${node.title}</span>
+              <span class="shrink-0 w-2.5 h-2.5 rounded-full mt-1" style="background:${getPhaseAccent(node.phase)}"></span>
+            </div>
+            <div class="text-xs font-mono text-[var(--muted-foreground)] truncate" title="${node.symbol}">${node.symbol}</div>
+            <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">
+              <span>${getPhaseLabel(node.phase)}</span>
+              <span>→ ${node.nextIds.map(id => '#' + id).join(', ')}</span>
+            </div>
+          `;
+          card.addEventListener('click', () => {
+            selectedNodeId = node.id;
+            renderAll();
+          });
+          row.appendChild(card);
+
+          if (idx < laneNodes.length - 1) {
+            const arrow = document.createElement('div');
+            arrow.className = 'flex items-center text-xs text-[var(--muted-foreground)] select-none';
+            arrow.textContent = '→';
+            row.appendChild(arrow);
+          }
+        });
+
+        laneEl.appendChild(row);
+        canvas.appendChild(laneEl);
+      });
+    }
+
+    function renderInspector() {
+      const node = NODES.find(n => n.id === selectedNodeId) || NODES[0];
+      document.getElementById('inspectorPhase').textContent = getPhaseLabel(node.phase);
+      document.getElementById('stepCounter').textContent = `Step ${node.id} / ${NODES.length}`;
+
+      document.getElementById('prevStepBtn').disabled = node.id <= 1;
+      document.getElementById('nextStepBtn').disabled = node.id >= NODES.length;
+
+      const body = document.getElementById('inspectorBody');
+      body.innerHTML = `
+        <div>
+          <h2 class="text-sm font-semibold text-[var(--foreground)] m-0">${node.title}</h2>
+          <div class="mt-1 text-xs font-mono text-[var(--link)] break-all">${node.symbol}</div>
+        </div>
+        <div class="rounded-md bg-[var(--content)] border border-[var(--border)] p-2.5 space-y-1">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)]">Source File</div>
+          <div class="text-xs font-mono text-[var(--foreground)] break-all">${node.file}</div>
+        </div>
+        <div class="space-y-2.5 text-xs">
+          <div>
+            <div class="font-semibold text-[var(--muted-foreground)]">Input / Trigger</div>
+            <p class="text-[var(--foreground)] mt-0.5 mb-0 leading-relaxed">${node.input}</p>
+          </div>
+          <div>
+            <div class="font-semibold text-[var(--muted-foreground)]">What Happens in Code</div>
+            <p class="text-[var(--foreground)] mt-0.5 mb-0 leading-relaxed">${node.action}</p>
+          </div>
+          <div>
+            <div class="font-semibold text-[var(--muted-foreground)]">Output / Data Emitted</div>
+            <p class="text-[var(--foreground)] mt-0.5 mb-0 leading-relaxed">${node.output}</p>
+          </div>
+        </div>
+      `;
+
+      const links = document.getElementById('inspectorLinks');
+      links.innerHTML = '';
+
+      const prevNodes = NODES.filter(n => n.nextIds.includes(node.id));
+      if (prevNodes.length) {
+        const fromWrap = document.createElement('div');
+        fromWrap.className = 'flex flex-wrap items-center gap-1.5';
+        fromWrap.innerHTML = `<span class="text-xs text-[var(--muted-foreground)]">From:</span>`;
+        prevNodes.forEach(p => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'px-2 py-1 text-xs rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer';
+          b.textContent = p.title;
+          b.addEventListener('click', () => {
+            selectedNodeId = p.id;
+            if (activePhase !== 'all' && p.phase !== activePhase) activePhase = 'all';
+            renderAll();
+          });
+          fromWrap.appendChild(b);
+        });
+        links.appendChild(fromWrap);
+      }
+
+      const nextNodes = node.nextIds.map(id => NODES.find(n => n.id === id)).filter(Boolean);
+      if (nextNodes.length) {
+        const toWrap = document.createElement('div');
+        toWrap.className = 'flex flex-wrap items-center gap-1.5';
+        toWrap.innerHTML = `<span class="text-xs text-[var(--muted-foreground)]">Next:</span>`;
+        nextNodes.forEach(nx => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'px-2 py-1 text-xs rounded border border-[var(--primary)]/50 bg-[var(--content)] text-[var(--foreground)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] cursor-pointer';
+          b.textContent = nx.title;
+          b.addEventListener('click', () => {
+            selectedNodeId = nx.id;
+            if (activePhase !== 'all' && nx.phase !== activePhase) activePhase = 'all';
+            renderAll();
+          });
+          toWrap.appendChild(b);
+        });
+        links.appendChild(toWrap);
+      }
+    }
+
+    function renderAll() {
+      renderPhaseTabs();
+      renderBoard();
+      renderInspector();
+    }
+
+    document.getElementById('prevStepBtn').addEventListener('click', () => {
+      if (selectedNodeId > 1) {
+        selectedNodeId -= 1;
+        const n = NODES.find(x => x.id === selectedNodeId);
+        if (n && activePhase !== 'all' && n.phase !== activePhase) activePhase = 'all';
+        renderAll();
+      }
+    });
+
+    document.getElementById('nextStepBtn').addEventListener('click', () => {
+      if (selectedNodeId < NODES.length) {
+        selectedNodeId += 1;
+        const n = NODES.find(x => x.id === selectedNodeId);
+        if (n && activePhase !== 'all' && n.phase !== activePhase) activePhase = 'all';
+        renderAll();
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

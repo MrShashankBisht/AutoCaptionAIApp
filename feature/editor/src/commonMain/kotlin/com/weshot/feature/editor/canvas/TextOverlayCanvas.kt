@@ -54,8 +54,10 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Trash2
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.designsystem.theme.rememberOverlayFontFamily
+import com.weshot.core.domain.model.EvaluatedTransform
 import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.TextLayer
+import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.UpdateTextLayerUseCase
 import kotlin.math.PI
 import kotlin.math.abs
@@ -100,6 +102,7 @@ fun TextOverlayCanvas(
     showAllLayers: Boolean = false,
     snapThresholdDp: Dp = WeshotTheme.spacing.magneticSnapThreshold,
     updateTextLayerUseCase: UpdateTextLayerUseCase = remember { UpdateTextLayerUseCase() },
+    evaluateKeyframes: EvaluateKeyframesUseCase = remember { EvaluateKeyframesUseCase() },
     onSnapStateChange: ((snappedHorizontalCenter: Boolean, snappedVerticalCenter: Boolean) -> Unit)? = null
 ) {
     val colors = WeshotTheme.colors
@@ -124,6 +127,7 @@ fun TextOverlayCanvas(
     val currentVisibleLayers by rememberUpdatedState(visibleLayers)
     val currentSelectedId by rememberUpdatedState(selectedLayerId)
     val currentCanvasSize by rememberUpdatedState(canvasSize)
+    val currentPosition by rememberUpdatedState(currentPositionMs)
     val currentOnSelectLayer by rememberUpdatedState(onSelectLayer)
     val currentOnTransformPreview by rememberUpdatedState(onTransformPreview)
     val currentOnTransformCommit by rememberUpdatedState(onTransformCommit)
@@ -154,8 +158,13 @@ fun TextOverlayCanvas(
                         // 1. Check bottom-right corner resize handle on currently selected layer
                         if (selLayer != null) {
                             val boxSize = layerSizes[selLayer.id] ?: IntSize(120, 48)
+                            val eval = evaluateKeyframes.evaluate(
+                                selLayer.keyframes,
+                                (currentPosition - selLayer.startMs).coerceIn(0L, selLayer.durationMs),
+                                selLayer.baseTransform()
+                            )
                             val cornerPos = computeBottomRightHandleCanvasPos(
-                                layer = selLayer,
+                                transform = eval,
                                 boxSize = boxSize,
                                 canvasWidth = width,
                                 canvasHeight = height
@@ -171,9 +180,14 @@ fun TextOverlayCanvas(
                         if (mode == ActiveGestureMode.TAP_EMPTY) {
                             val hit = layers.asReversed().firstOrNull { layer ->
                                 val boxSize = layerSizes[layer.id] ?: IntSize(120, 48)
+                                val eval = evaluateKeyframes.evaluate(
+                                    layer.keyframes,
+                                    (currentPosition - layer.startMs).coerceIn(0L, layer.durationMs),
+                                    layer.baseTransform()
+                                )
                                 hitTestLayer(
                                     point = down.position,
-                                    layer = layer,
+                                    transform = eval,
                                     boxSize = boxSize,
                                     canvasWidth = width,
                                     canvasHeight = height,
@@ -189,10 +203,17 @@ fun TextOverlayCanvas(
                         var hasMoved = false
                         var totalPan = Offset.Zero
                         val initialLayer = targetLayer
-                        var rawXNorm = initialLayer?.offsetXNorm ?: 0.5f
-                        var rawYNorm = initialLayer?.offsetYNorm ?: 0.5f
-                        var workingScale = initialLayer?.scale ?: 1f
-                        var workingRotation = initialLayer?.rotationDeg ?: 0f
+                        val initialEval = initialLayer?.let { l ->
+                            evaluateKeyframes.evaluate(
+                                l.keyframes,
+                                (currentPosition - l.startMs).coerceIn(0L, l.durationMs),
+                                l.baseTransform()
+                            )
+                        }
+                        var rawXNorm = initialEval?.offsetXNorm ?: 0.5f
+                        var rawYNorm = initialEval?.offsetYNorm ?: 0.5f
+                        var workingScale = initialEval?.scale ?: 1f
+                        var workingRotation = initialEval?.rotationDeg ?: 0f
                         var prevSnappedX = false
                         var prevSnappedY = false
 
@@ -350,12 +371,14 @@ fun TextOverlayCanvas(
             }
         }
 
-        // 2. Render each visible text layer at normalized coordinates with transform + selection frame
+        // 2. Render each visible text layer at evaluated keyframe coordinates with transform + selection frame
         visibleLayers.forEach { layer ->
             val isSelected = layer.id == selectedLayerId
+            val timeOffsetMs = (currentPositionMs - layer.startMs).coerceIn(0L, layer.durationMs)
+            val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, layer.baseTransform())
             val boxSize = layerSizes[layer.id] ?: IntSize.Zero
-            val centerX = layer.offsetXNorm * canvasSize.width
-            val centerY = layer.offsetYNorm * canvasSize.height
+            val centerX = evaluated.offsetXNorm * canvasSize.width
+            val centerY = evaluated.offsetYNorm * canvasSize.height
 
             Box(
                 modifier = Modifier
@@ -369,13 +392,13 @@ fun TextOverlayCanvas(
                         layerSizes[layer.id] = measured
                     }
                     .graphicsLayer {
-                        scaleX = layer.scale
-                        scaleY = layer.scale
-                        rotationZ = layer.rotationDeg
+                        scaleX = evaluated.scale
+                        scaleY = evaluated.scale
+                        rotationZ = evaluated.rotationDeg
                     }
             ) {
                 StyledTextLayerContent(
-                    layer = layer,
+                    layer = layer.copy(opacity = evaluated.opacity),
                     isSelected = isSelected
                 )
             }
@@ -384,10 +407,12 @@ fun TextOverlayCanvas(
         // 3. Floating white quick-action pill (Edit / Duplicate / Delete) for selected layer
         val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
         if (selectedLayer != null && canvasSize != IntSize.Zero) {
+            val selOffsetMs = (currentPositionMs - selectedLayer.startMs).coerceIn(0L, selectedLayer.durationMs)
+            val selEval = evaluateKeyframes.evaluate(selectedLayer.keyframes, selOffsetMs, selectedLayer.baseTransform())
             val boxSize = layerSizes[selectedLayer.id] ?: IntSize(120, 48)
-            val centerX = selectedLayer.offsetXNorm * canvasSize.width
-            val centerY = selectedLayer.offsetYNorm * canvasSize.height
-            val halfScaledH = (boxSize.height * selectedLayer.scale) / 2f
+            val centerX = selEval.offsetXNorm * canvasSize.width
+            val centerY = selEval.offsetYNorm * canvasSize.height
+            val halfScaledH = (boxSize.height * selEval.scale) / 2f
             val pillWidthPx = with(density) { 120.dp.toPx() }
             val pillHeightPx = with(density) { 34.dp.toPx() }
             val pillGapPx = with(density) { 14.dp.toPx() }
@@ -562,16 +587,16 @@ private fun SelectionCornerDot(modifier: Modifier = Modifier) {
 }
 
 private fun computeBottomRightHandleCanvasPos(
-    layer: TextLayer,
+    transform: EvaluatedTransform,
     boxSize: IntSize,
     canvasWidth: Float,
     canvasHeight: Float
 ): Offset {
-    val cx = layer.offsetXNorm * canvasWidth
-    val cy = layer.offsetYNorm * canvasHeight
-    val hx = (boxSize.width * layer.scale) / 2f
-    val hy = (boxSize.height * layer.scale) / 2f
-    val rad = layer.rotationDeg * (PI / 180.0)
+    val cx = transform.offsetXNorm * canvasWidth
+    val cy = transform.offsetYNorm * canvasHeight
+    val hx = (boxSize.width * transform.scale) / 2f
+    val hy = (boxSize.height * transform.scale) / 2f
+    val rad = transform.rotationDeg * (PI / 180.0)
     val cosA = cos(rad).toFloat()
     val sinA = sin(rad).toFloat()
     val rx = hx * cosA - hy * sinA
@@ -581,23 +606,23 @@ private fun computeBottomRightHandleCanvasPos(
 
 private fun hitTestLayer(
     point: Offset,
-    layer: TextLayer,
+    transform: EvaluatedTransform,
     boxSize: IntSize,
     canvasWidth: Float,
     canvasHeight: Float,
     paddingPx: Float
 ): Boolean {
-    val cx = layer.offsetXNorm * canvasWidth
-    val cy = layer.offsetYNorm * canvasHeight
+    val cx = transform.offsetXNorm * canvasWidth
+    val cy = transform.offsetYNorm * canvasHeight
     val dx = point.x - cx
     val dy = point.y - cy
-    val rad = -layer.rotationDeg * (PI / 180.0)
+    val rad = -transform.rotationDeg * (PI / 180.0)
     val cosA = cos(rad).toFloat()
     val sinA = sin(rad).toFloat()
     val localX = dx * cosA - dy * sinA
     val localY = dx * sinA + dy * cosA
-    val hx = (boxSize.width * layer.scale) / 2f + paddingPx
-    val hy = (boxSize.height * layer.scale) / 2f + paddingPx
+    val hx = (boxSize.width * transform.scale) / 2f + paddingPx
+    val hy = (boxSize.height * transform.scale) / 2f + paddingPx
     return abs(localX) <= hx && abs(localY) <= hy
 }
 

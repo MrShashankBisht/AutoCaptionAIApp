@@ -12,6 +12,25 @@ enum class TextSubTab(val label: String) {
 }
 
 /**
+ * Sub-tabs inside the Video Overlay editor panel.
+ */
+enum class VideoOverlaySubTab(val label: String) {
+    SETTINGS("Settings"),
+    AUDIO("Audio"),
+    FILTER("Filter"),
+    ANIMATE("Animate")
+}
+
+/**
+ * Audio source browser tabs inside the Audio editor panel.
+ */
+enum class AudioPanelTab(val label: String) {
+    MUSIC("Music"),
+    EFFECT("Effect"),
+    DEVICE("Device")
+}
+
+/**
  * Open/Closed sealed hierarchy of active editor tool sub-panels.
  * Plugging a new tool leaves the core timeline math untouched.
  */
@@ -21,5 +40,10 @@ sealed interface EditorTool {
     data object Filter : EditorTool
     data object Speed : EditorTool
     data class Text(val activeSubTab: TextSubTab = TextSubTab.TEXT) : EditorTool
-    data class Audio(val isSfxMode: Boolean = false) : EditorTool
+    data class Audio(
+        val isSfxMode: Boolean = false,
+        val activeTab: AudioPanelTab = if (isSfxMode) AudioPanelTab.EFFECT else AudioPanelTab.MUSIC
+    ) : EditorTool
+    data class Overlay(val activeSubTab: VideoOverlaySubTab = VideoOverlaySubTab.SETTINGS) : EditorTool
+    data object Keyframe : EditorTool
 }

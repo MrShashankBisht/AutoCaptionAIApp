@@ -2,11 +2,13 @@ package com.weshot.app.di
 
 import com.weshot.core.database.di.databaseModule
 import com.weshot.core.designsystem.resources.WeshotBundledResources
+import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.ReorderClipsUseCase
 import com.weshot.core.domain.usecase.SplitVideoClipUseCase
 import com.weshot.core.domain.usecase.TrimVideoClipUseCase
 import com.weshot.core.domain.usecase.UpdateTextLayerUseCase
+import com.weshot.core.domain.usecase.UpdateVideoOverlayUseCase
 import com.weshot.core.mediaengine.asset.BundledAssetDelegate
 import com.weshot.core.mediaengine.di.mediaEngineModule
 import com.weshot.feature.editor.EditorViewModel
@@ -15,7 +17,6 @@ import com.weshot.feature.projects.ProjectsViewModel
 import org.koin.core.context.startKoin
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
-import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
 
@@ -25,6 +26,8 @@ val domainModule: Module = module {
     single { TrimVideoClipUseCase(evaluateSpeedCurve = get()) }
     single { UpdateTextLayerUseCase() }
     single { ReorderClipsUseCase(evaluateSpeedCurve = get()) }
+    single { EvaluateKeyframesUseCase() }
+    single { UpdateVideoOverlayUseCase() }
 }
 
 val bundledAssetsModule: Module = module {
@@ -40,8 +43,21 @@ val bundledAssetsModule: Module = module {
 }
 
 val projectsModule: Module = module {
-    viewModelOf(::ProjectsViewModel)
-    viewModelOf(::MediaPickerViewModel)
+    viewModel {
+        ProjectsViewModel(
+            projectRepository = get(),
+            frameExtractor = get(),
+            evaluateSpeedCurve = get()
+        )
+    }
+    viewModel {
+        MediaPickerViewModel(
+            mediaPicker = get(),
+            frameExtractor = get(),
+            projectRepository = get(),
+            evaluateSpeedCurve = get()
+        )
+    }
 }
 
 val editorModule: Module = module {
@@ -52,11 +68,14 @@ val editorModule: Module = module {
             videoPlayer = get(),
             videoExporter = get(),
             frameExtractor = get(),
+            mediaPicker = get(),
             splitVideoClip = get(),
             trimVideoClip = get(),
             evaluateSpeedCurve = get(),
             updateTextLayer = get(),
-            reorderClips = get()
+            reorderClips = get(),
+            evaluateKeyframes = get(),
+            updateVideoOverlay = get()
         )
     }
 }

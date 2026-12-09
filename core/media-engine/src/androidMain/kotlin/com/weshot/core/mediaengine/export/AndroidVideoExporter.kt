@@ -33,6 +33,7 @@ import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportProgress
 import com.weshot.core.domain.port.VideoExporterPort
+import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.mediaengine.asset.OfflineAssetResolver
 import com.weshot.core.mediaengine.lut.AndroidLutEffectFactory
@@ -52,18 +53,21 @@ import kotlin.math.abs
 
 /**
  * Offline Media3 [Transformer] exporter rendering multi-clip sequences, speed ramps,
- * `.cube` 3D LUTs, rasterized text overlays, and mixed audio into `Movies/WESHOT`.
+ * `.cube` 3D LUTs, video overlays, rasterized text overlays with keyframes, and mixed audio
+ * into `Movies/VideoEditor`.
  */
 @OptIn(UnstableApi::class)
 class AndroidVideoExporter(
     private val context: Context,
     private val assetResolver: OfflineAssetResolver,
     private val lutEffectFactory: AndroidLutEffectFactory,
-    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
+    private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase()
 ) : VideoExporterPort {
 
     private var activeTransformer: Transformer? = null
-    private val textOverlayRenderer = AndroidTextOverlayRenderer(context)
+    private val textOverlayRenderer = AndroidTextOverlayRenderer(context, evaluateKeyframes)
+    private val videoOverlayRenderer = AndroidVideoOverlayRenderer(context, evaluateKeyframes)
 
     override fun exportProject(project: VideoProject, config: ExportConfig): Flow<ExportProgress> = callbackFlow {
         if (project.clips.isEmpty()) {
@@ -74,8 +78,8 @@ class AndroidVideoExporter(
 
         trySend(ExportProgress.Preparing("Preparing timeline assets"))
 
-        val exportDir = File(context.cacheDir, "weshot_exports").apply { mkdirs() }
-        val sanitizedName = config.outputFileName.removeSuffix(".mp4").ifBlank { "WESHOT_Export" }
+        val exportDir = File(context.cacheDir, "editor_exports").apply { mkdirs() }
+        val sanitizedName = config.outputFileName.removeSuffix(".mp4").ifBlank { "Video_Export" }
         val tempOutputFile = File(exportDir, "${sanitizedName}_${System.currentTimeMillis()}.mp4")
 
         val composition = runCatching {
@@ -100,7 +104,7 @@ class AndroidVideoExporter(
                         if (savedUri != null) {
                             trySend(ExportProgress.Completed(savedUri, totalDurationMs))
                         } else {
-                            trySend(ExportProgress.Failed("Failed to save exported video to Movies/WESHOT"))
+                            trySend(ExportProgress.Failed("Failed to save exported video to Movies/VideoEditor"))
                         }
                         close()
                     }
@@ -214,18 +218,21 @@ class AndroidVideoExporter(
 
         for (audioClip in project.audioClips) {
             val audioUri = assetResolver.resolveLocalFileUri(audioClip.assetPath) ?: audioClip.assetPath
+            val clipEnd = (audioClip.sourceStartMs + audioClip.durationMs)
+                .coerceAtLeast(audioClip.sourceStartMs + 200L)
             val audioItem = MediaItem.Builder()
                 .setUri(audioUri)
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(0L)
-                        .setEndPositionMs(audioClip.durationMs)
+                        .setStartPositionMs(audioClip.sourceStartMs)
+                        .setEndPositionMs(clipEnd)
                         .build()
                 )
                 .build()
 
+            val effectiveVol = if (audioClip.isMuted) 0f else audioClip.volume
             val audioProcessor = GainAndFadeAudioProcessor(
-                baseVolume = audioClip.volume,
+                baseVolume = effectiveVol,
                 durationMs = audioClip.durationMs,
                 fadeInMs = audioClip.fadeInMs,
                 fadeOutMs = audioClip.fadeOutMs
@@ -244,11 +251,57 @@ class AndroidVideoExporter(
             sequences.add(audioSeqBuilder.build())
         }
 
-        val globalEffects = if (project.textLayers.isNotEmpty()) {
-            val overlays: List<TextureOverlay> = project.textLayers.map { layer ->
-                textOverlayRenderer.createOverlay(layer, targetShortEdge)
+        val sortedOverlays = project.videoOverlays.sortedBy { it.zIndex }
+        val resolvedOverlayUris = sortedOverlays.associate { overlay ->
+            overlay.id to (assetResolver.resolveLocalFileUri(overlay.sourceUri) ?: overlay.sourceUri)
+        }
+
+        for (overlay in sortedOverlays) {
+            if (!overlay.isMuted && overlay.volume > 0.001f) {
+                val overlayUri = resolvedOverlayUris[overlay.id] ?: overlay.sourceUri
+                val overlayAudioItem = MediaItem.Builder()
+                    .setUri(overlayUri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(overlay.trimStartMs)
+                            .setEndPositionMs(overlay.trimEndMs)
+                            .build()
+                    )
+                    .build()
+
+                val audioProcessor = GainAndFadeAudioProcessor(
+                    baseVolume = overlay.volume,
+                    durationMs = overlay.trimmedDurationMs,
+                    fadeInMs = overlay.fadeInMs,
+                    fadeOutMs = overlay.fadeOutMs
+                )
+
+                val editedOverlayAudio = EditedMediaItem.Builder(overlayAudioItem)
+                    .setRemoveVideo(true)
+                    .setEffects(Effects(listOf(audioProcessor), emptyList()))
+                    .build()
+
+                val overlayAudioSeq = EditedMediaItemSequence.Builder()
+                if (overlay.timelineStartMs > 0L) {
+                    overlayAudioSeq.addGap(overlay.timelineStartMs * 1_000L)
+                }
+                overlayAudioSeq.addItem(editedOverlayAudio)
+                sequences.add(overlayAudioSeq.build())
             }
-            Effects(emptyList(), listOf(OverlayEffect(overlays)))
+        }
+
+        val allOverlays = buildList<TextureOverlay> {
+            sortedOverlays.forEach { overlay ->
+                val uri = resolvedOverlayUris[overlay.id] ?: overlay.sourceUri
+                add(videoOverlayRenderer.createOverlay(overlay, uri, targetShortEdge))
+            }
+            project.textLayers.forEach { layer ->
+                add(textOverlayRenderer.createOverlay(layer, targetShortEdge))
+            }
+        }
+
+        val globalEffects = if (allOverlays.isNotEmpty()) {
+            Effects(emptyList(), listOf(OverlayEffect(allOverlays)))
         } else {
             Effects.EMPTY
         }
@@ -269,7 +322,7 @@ class AndroidVideoExporter(
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/WESHOT")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/VideoEditor")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -293,7 +346,7 @@ class AndroidVideoExporter(
             @Suppress("DEPRECATION")
             val moviesDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "WESHOT"
+                "VideoEditor"
             ).apply { mkdirs() }
             val destFile = File(moviesDir, displayName)
             val ok = runCatching {

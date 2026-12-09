@@ -99,7 +99,7 @@ fun ConfirmDialogPreview() {
                     .padding(24.dp)
             ) {
                 Text(
-                    text = "WESHOT",
+                    text = "Studio",
                     style = WeshotTheme.typography.brandHeader,
                     color = colors.textPrimary
                 )

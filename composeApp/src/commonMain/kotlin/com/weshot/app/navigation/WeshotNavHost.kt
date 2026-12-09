@@ -9,6 +9,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.mediaengine.player.VideoOverlaySurface
 import com.weshot.core.mediaengine.player.VideoPlayerSurface
 import com.weshot.feature.editor.EditorScreen
 import com.weshot.feature.projects.MediaPickerScreen
@@ -80,6 +81,9 @@ fun WeshotApp(
                     onExit = { navController.popBackStack() },
                     playerSurface = { player, surfaceModifier ->
                         VideoPlayerSurface(player = player, modifier = surfaceModifier)
+                    },
+                    overlaySurface = { player, overlayId, surfaceModifier ->
+                        VideoOverlaySurface(player = player, overlayId = overlayId, modifier = surfaceModifier)
                     },
                     onAddClipFromPicker = {
                         navController.navigate(MediaPickerRoute)

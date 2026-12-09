@@ -2,6 +2,8 @@ package com.weshot.feature.editor
 
 import com.weshot.core.domain.model.AspectRatio
 import com.weshot.core.domain.model.EditorTool
+import com.weshot.core.domain.model.KeyframeAnimationPreset
+import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.LutFilter
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
@@ -9,10 +11,14 @@ import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportProgress
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
+import com.weshot.core.domain.port.LocalAudioItem
+import com.weshot.core.domain.port.LocalMediaItem
+import com.weshot.core.domain.port.MediaType
 import com.weshot.core.domain.port.PlaybackState
 import com.weshot.core.domain.port.VideoExporterPort
 import com.weshot.core.domain.port.VideoPlayerPort
 import com.weshot.core.domain.repository.ProjectRepository
+import com.weshot.feature.editor.model.BundledAudioCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -125,6 +131,115 @@ class EditorViewModelTest {
 
         assertTrue(vm.uiState.value.exportProgress is ExportProgress.Completed)
         assertFalse(vm.uiState.value.hasUnconfirmedChanges)
+    }
+
+    @Test
+    fun editorViewModel_supportsMultipleVideoOverlaysMultipleAudioAndKeyframes() = runTest(testDispatcher) {
+        val repo = FakeProjectRepository()
+        val player = FakePlayerPort()
+        val exporter = FakeExporterPort()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = player,
+            videoExporter = exporter,
+            frameExtractor = FakeExtractorPort(),
+            nowEpochMs = { 10_000L }
+        )
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isBlockingBusy)
+
+        // 1. Add two video overlays and edit their audio & settings separately
+        vm.addVideoOverlayFromMedia(
+            LocalMediaItem(
+                id = "m1",
+                uri = "overlay1.mp4",
+                type = MediaType.VIDEO,
+                durationMs = 5_000L,
+                width = 1080,
+                height = 1920,
+                dateAddedEpochSec = 1L,
+                albumId = "a1",
+                albumName = "Camera"
+            )
+        )
+        advanceUntilIdle()
+        val ov1Id = vm.uiState.value.selectedOverlayId!!
+
+        vm.addVideoOverlayFromMedia(
+            LocalMediaItem(
+                id = "m2",
+                uri = "overlay2.mp4",
+                type = MediaType.VIDEO,
+                durationMs = 6_000L,
+                width = 1080,
+                height = 1920,
+                dateAddedEpochSec = 2L,
+                albumId = "a1",
+                albumName = "Camera"
+            )
+        )
+        advanceUntilIdle()
+        val ov2Id = vm.uiState.value.selectedOverlayId!!
+
+        vm.selectOverlay(ov1Id)
+        vm.commitSelectedOverlayProperties { it.copy(volume = 0.2f, scale = 0.75f, isMuted = true) }
+        vm.selectOverlay(ov2Id)
+        vm.commitSelectedOverlayProperties { it.copy(volume = 0.9f, opacity = 0.6f, isMuted = false) }
+        advanceUntilIdle()
+
+        val overlays = vm.uiState.value.project!!.videoOverlays
+        assertEquals(2, overlays.size)
+        assertEquals(0.2f, overlays[0].volume)
+        assertTrue(overlays[0].isMuted)
+        assertEquals(0.75f, overlays[0].scale)
+        assertEquals(0.9f, overlays[1].volume)
+        assertFalse(overlays[1].isMuted)
+        assertEquals(0.6f, overlays[1].opacity)
+
+        // 2. Add multiple audio files (bundled + device) and edit each separately
+        vm.addBundledAudio(BundledAudioCatalog.MusicTracks.first())
+        advanceUntilIdle()
+        val audio1Id = vm.uiState.value.selectedAudioClipId!!
+
+        vm.addDeviceAudioItem(
+            LocalAudioItem(
+                id = "dev_a1",
+                uri = "content://media/external/audio/1",
+                title = "Voiceover",
+                artist = "Mic",
+                durationMs = 4_000L
+            )
+        )
+        advanceUntilIdle()
+        val audio2Id = vm.uiState.value.selectedAudioClipId!!
+
+        vm.commitAudioProperties(audio1Id) { it.copy(volume = 0.35f, isMuted = true) }
+        vm.commitAudioProperties(audio2Id) { it.copy(volume = 0.95f, fadeInMs = 1_000L) }
+        advanceUntilIdle()
+
+        val audios = vm.uiState.value.project!!.audioClips
+        assertEquals(2, audios.size)
+        assertEquals(0.35f, audios[0].volume)
+        assertTrue(audios[0].isMuted)
+        assertEquals(0.95f, audios[1].volume)
+        assertEquals(1_000L, audios[1].fadeInMs)
+
+        // 3. Keyframes on TextLayer (and verify neutral default text)
+        vm.addDefaultTextLayer()
+        advanceUntilIdle()
+        val textLayer = vm.uiState.value.selectedTextLayer!!
+        assertEquals("Title", textLayer.text)
+
+        vm.selectKeyframeTarget(KeyframeTargetType.TEXT)
+        vm.applyKeyframePreset(KeyframeAnimationPreset.POP_IN)
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.selectedTextLayer!!.keyframes.size)
+
+        vm.seekTo(200L)
+        vm.toggleOrUpsertKeyframeAtPlayhead()
+        advanceUntilIdle()
+        assertEquals(3, vm.uiState.value.selectedTextLayer!!.keyframes.size)
     }
 
     private class FakeProjectRepository : ProjectRepository {

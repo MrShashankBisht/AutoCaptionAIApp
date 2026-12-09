@@ -61,7 +61,7 @@ object WeshotOverlayFonts {
         OverlayFontOption(id = "lobster", displayName = "Lobster", samplePreview = "Lobster"),
         OverlayFontOption(id = "playfair_display", displayName = "Playfair", samplePreview = "Playfair"),
         OverlayFontOption(id = "raleway", displayName = "Raleway", samplePreview = "Raleway"),
-        OverlayFontOption(id = "medula_one", displayName = "Medula One", samplePreview = "WESHOT")
+        OverlayFontOption(id = "medula_one", displayName = "Medula One", samplePreview = "STUDIO")
     )
 }
 

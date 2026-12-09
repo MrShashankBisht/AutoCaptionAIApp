@@ -1,5 +1,6 @@
 package com.weshot.feature.editor
 
+import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,13 +42,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Crop
+import com.composables.icons.lucide.Diamond
 import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Gauge
+import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Minimize2
@@ -60,6 +72,8 @@ import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.Undo2
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
+import com.composables.icons.lucide.X
+import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotBottomToolBar
 import com.weshot.core.designsystem.component.WeshotConfirmDialog
 import com.weshot.core.designsystem.component.WeshotPillButton
@@ -70,26 +84,36 @@ import com.weshot.core.designsystem.component.WeshotSubPanelHeader
 import com.weshot.core.designsystem.component.WeshotToolItem
 import com.weshot.core.designsystem.component.weshotModalBlurBackdrop
 import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.domain.model.AudioPanelTab
 import com.weshot.core.domain.model.EditorTool
+import com.weshot.core.domain.model.EvaluatedTransform
+import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.TextLayer
+import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.VideoPlayerPort
 import com.weshot.feature.editor.canvas.TextOverlayCanvas
 import com.weshot.feature.editor.canvas.TimelineCanvas
+import com.weshot.feature.editor.canvas.VideoOverlayCanvas
 import com.weshot.feature.editor.panel.AudioPanel
 import com.weshot.feature.editor.panel.CanvasCropOverlay
 import com.weshot.feature.editor.panel.CanvasPanel
 import com.weshot.feature.editor.panel.ExportSheet
 import com.weshot.feature.editor.panel.FilterPanel
+import com.weshot.feature.editor.panel.KeyframePanel
 import com.weshot.feature.editor.panel.SpeedPanel
 import com.weshot.feature.editor.panel.TextPanel
+import com.weshot.feature.editor.panel.VideoOverlayPanel
+import com.weshot.feature.editor.util.rememberAudioFilePickerLauncher
+import com.weshot.feature.editor.util.rememberEditorMediaPermissionRequester
+import com.weshot.feature.editor.util.toImageBitmapOrNull
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 /**
- * Full WESHOT Editor Workspace matching Figma Frames 5–15.
+ * Full Video Editor Workspace.
  *
- * Accepts a [playerSurface] composable slot injected from `:composeApp` so `:feature:editor`
- * remains decoupled from `:core:media-engine` hardware implementation classes.
+ * Accepts [playerSurface] and [overlaySurface] composable slots injected from `:composeApp`
+ * so `:feature:editor` remains decoupled from `:core:media-engine` hardware implementation classes.
  */
 @Composable
 fun EditorScreen(
@@ -97,11 +121,21 @@ fun EditorScreen(
     onExit: () -> Unit,
     playerSurface: @Composable (VideoPlayerPort, Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    overlaySurface: @Composable (VideoPlayerPort, String, Modifier) -> Unit = { _, _, _ -> },
     onAddClipFromPicker: (() -> Unit)? = null,
     viewModel: EditorViewModel = koinViewModel(key = projectId) { parametersOf(projectId) }
 ) {
     val state by viewModel.uiState.collectAsState()
     val playback by viewModel.playbackState.collectAsState()
+
+    val launchAudioPicker = rememberAudioFilePickerLauncher { picked ->
+        if (picked != null) {
+            viewModel.addDeviceAudioItem(picked)
+        }
+    }
+    val launchMediaPermission = rememberEditorMediaPermissionRequester { granted ->
+        viewModel.onMediaPermissionResult(granted)
+    }
 
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -114,7 +148,10 @@ fun EditorScreen(
         }
     }
 
-    val hasModalOpen = state.showExitConfirmDialog || state.showExportSheet || state.editingTextLayerId != null
+    val hasModalOpen = state.showExitConfirmDialog ||
+        state.showExportSheet ||
+        state.editingTextLayerId != null ||
+        state.showOverlayPickerModal
 
     Box(
         modifier = modifier
@@ -122,13 +159,8 @@ fun EditorScreen(
             .background(colors.backgroundPrimary)
     ) {
         when {
-            state.isLoading -> {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    CircularProgressIndicator(color = colors.accentPurple)
-                }
+            state.isLoading && state.project == null -> {
+                Box(modifier = Modifier.fillMaxSize())
             }
             state.project == null -> {
                 Column(
@@ -179,8 +211,20 @@ fun EditorScreen(
                         )
                     }
 
-                    // 2. Video Viewport + Text Overlay Canvas + Crop / Safe Area Guides
+                    // 2. Video Viewport + Video Overlays + Text Overlay Canvas + Crop / Safe Area Guides
                     val viewportAspect = project.aspectRatio.ratioValue ?: (9f / 16f)
+                    val activeMainClip = project.clips.firstOrNull { it.id == playback.activeClipId }
+                        ?: state.selectedClip
+                    val mainClipOffsetMs = activeMainClip?.let {
+                        (playback.positionMs - it.timelineStartMs).coerceAtLeast(0L)
+                    } ?: 0L
+                    val mainClipTransform = activeMainClip?.let { clip ->
+                        if (clip.keyframes.isEmpty()) clip.baseTransform()
+                        else viewModel.evaluateKeyframes.evaluate(clip.keyframes, mainClipOffsetMs, clip.baseTransform())
+                    } ?: EvaluatedTransform()
+
+                    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -194,8 +238,42 @@ fun EditorScreen(
                                 .aspectRatio(viewportAspect.coerceIn(0.45f, 1.85f), matchHeightConstraintsFirst = true)
                                 .clip(shapes.md)
                                 .background(colors.backgroundScrimDark)
+                                .onSizeChanged { viewportSize = it }
                         ) {
-                            playerSurface(viewModel.videoPlayer, Modifier.fillMaxSize())
+                            playerSurface(
+                                viewModel.videoPlayer,
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        translationX = (mainClipTransform.offsetXNorm - 0.5f) * viewportSize.width
+                                        translationY = (mainClipTransform.offsetYNorm - 0.5f) * viewportSize.height
+                                        scaleX = mainClipTransform.scale
+                                        scaleY = mainClipTransform.scale
+                                        rotationZ = mainClipTransform.rotationDeg
+                                        alpha = mainClipTransform.opacity
+                                    }
+                            )
+
+                            VideoOverlayCanvas(
+                                overlays = project.videoOverlays,
+                                currentPositionMs = playback.positionMs,
+                                selectedOverlayId = state.selectedOverlayId,
+                                onSelectOverlay = viewModel::selectOverlay,
+                                onTransformPreview = viewModel::previewOverlayTransform,
+                                onTransformCommit = { viewModel.commitOverlayTransform() },
+                                onOpenSettings = { overlayId ->
+                                    viewModel.selectOverlay(overlayId)
+                                    viewModel.openTool(EditorTool.Overlay())
+                                },
+                                onDuplicateOverlay = viewModel::duplicateVideoOverlay,
+                                onDeleteOverlay = viewModel::deleteVideoOverlay,
+                                overlaySurface = { overlayId, surfaceModifier ->
+                                    overlaySurface(viewModel.videoPlayer, overlayId, surfaceModifier)
+                                },
+                                interactive = state.activeTool !is EditorTool.Text,
+                                evaluateKeyframes = viewModel.evaluateKeyframes,
+                                modifier = Modifier.fillMaxSize()
+                            )
 
                             TextOverlayCanvas(
                                 textLayers = project.textLayers,
@@ -210,6 +288,7 @@ fun EditorScreen(
                                 onDuplicateLayer = viewModel::duplicateTextLayer,
                                 onDeleteLayer = viewModel::deleteTextLayer,
                                 showAllLayers = state.activeTool is EditorTool.Text,
+                                evaluateKeyframes = viewModel.evaluateKeyframes,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -255,9 +334,14 @@ fun EditorScreen(
                                             onPixelsPerMsChange = viewModel::updateTimelineZoom,
                                             onSeek = viewModel::seekTo,
                                             selectedClipId = state.selectedClipId,
+                                            selectedOverlayId = state.selectedOverlayId,
                                             selectedTextLayerId = state.selectedTextLayerId,
                                             selectedAudioClipId = state.selectedAudioClipId,
                                             onSelectClip = viewModel::selectClip,
+                                            onSelectOverlay = { id ->
+                                                viewModel.selectOverlay(id)
+                                                if (id != null) viewModel.openTool(EditorTool.Overlay())
+                                            },
                                             onSelectTextLayer = { id ->
                                                 viewModel.selectTextLayer(id)
                                                 if (id != null) viewModel.openTool(EditorTool.Text())
@@ -268,8 +352,12 @@ fun EditorScreen(
                                             },
                                             onTrimClipPreview = viewModel::previewTrimClip,
                                             onTrimClipCommit = { viewModel.commitTrimClip() },
+                                            onTrimOverlayPreview = viewModel::previewOverlayTrim,
+                                            onTrimOverlayCommit = { viewModel.commitOverlayTrim() },
                                             onTrimTextLayerPreview = viewModel::previewTextTiming,
                                             onTrimTextLayerCommit = { viewModel.commitTextTransform() },
+                                            onTrimAudioPreview = viewModel::previewAudioTrim,
+                                            onTrimAudioCommit = { viewModel.commitAudioClipChange() },
                                             onAddClipClick = onAddClipFromPicker,
                                             frameExtractor = viewModel.frameExtractor,
                                             speedCurveEvaluator = viewModel.evaluateSpeedCurve,
@@ -283,9 +371,11 @@ fun EditorScreen(
                                             onSplitClick = viewModel::splitSelectedOrPlayheadClip,
                                             onFiltersClick = { viewModel.openTool(EditorTool.Filter) },
                                             onAudioClick = { viewModel.openTool(EditorTool.Audio()) },
+                                            onOverlayClick = { viewModel.openTool(EditorTool.Overlay()) },
                                             onCanvasClick = { viewModel.openTool(EditorTool.Canvas) },
                                             onSpeedClick = { viewModel.openTool(EditorTool.Speed) },
                                             onTextClick = { viewModel.openTool(EditorTool.Text()) },
+                                            onKeyframeClick = { viewModel.openTool(EditorTool.Keyframe) },
                                             onDuplicateClick = viewModel::duplicateSelectedClip,
                                             onDeleteClick = viewModel::deleteSelectedClip
                                         )
@@ -373,15 +463,120 @@ fun EditorScreen(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         AudioPanel(
+                                            audioClips = project.audioClips,
                                             selectedAudioClip = state.selectedAudioClip,
-                                            isSfxMode = tool.isSfxMode,
-                                            onModeChange = viewModel::setAudioPanelMode,
+                                            activeTab = tool.activeTab,
+                                            currentPositionMs = playback.positionMs,
+                                            totalDurationMs = playback.totalDurationMs,
+                                            hasMediaPermission = state.hasMediaPermission,
+                                            deviceAudioItems = state.deviceAudioItems,
+                                            onTabChange = viewModel::setAudioPanelTab,
+                                            onSelectAudioClip = viewModel::selectAudioClip,
                                             onAddAudio = viewModel::addBundledAudio,
+                                            onAddDeviceAudio = viewModel::addDeviceAudioItem,
+                                            onBrowseAudioFile = launchAudioPicker,
+                                            onRequestMediaPermission = launchMediaPermission,
                                             onPreviewVolume = viewModel::previewAudioVolume,
+                                            onPreviewAudioProperties = viewModel::previewAudioProperties,
+                                            onCommitAudioProperties = viewModel::commitAudioProperties,
                                             onCommitAudioChange = viewModel::commitAudioClipChange,
-                                            onToggleFade = viewModel::toggleAudioFade,
+                                            onToggleMute = viewModel::toggleAudioMute,
+                                            onDuplicateAudio = viewModel::duplicateAudioClip,
                                             onDeleteAudio = viewModel::deleteAudioClip,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SubPanelModeSwitcherDock(
+                                            activeTool = tool,
+                                            onSelectTool = viewModel::openTool
+                                        )
+                                    }
+                                }
+                                is EditorTool.Overlay -> {
+                                    VideoOverlayPanel(
+                                        overlays = project.videoOverlays,
+                                        selectedOverlay = state.selectedOverlay,
+                                        activeSubTab = tool.activeSubTab,
+                                        currentPositionMs = playback.positionMs,
+                                        totalDurationMs = playback.totalDurationMs,
+                                        selectedEasing = state.selectedKeyframeEasing,
+                                        evaluateKeyframes = viewModel.evaluateKeyframes,
+                                        onSelectSubTab = viewModel::selectOverlaySubTab,
+                                        onSelectOverlay = viewModel::selectOverlay,
+                                        onAddOverlayClick = viewModel::openOverlayPickerModal,
+                                        onPreviewOverlay = viewModel::previewSelectedOverlayProperties,
+                                        onCommitOverlay = viewModel::commitSelectedOverlayProperties,
+                                        onCommitSliderChange = viewModel::commitOverlaySliderChange,
+                                        onSelectOverlayFilter = viewModel::selectOverlayLutFilter,
+                                        onDuplicateOverlay = viewModel::duplicateVideoOverlay,
+                                        onDeleteOverlay = viewModel::deleteVideoOverlay,
+                                        onBringToFront = viewModel::bringOverlayToFront,
+                                        onSendToBack = viewModel::sendOverlayToBack,
+                                        onSelectEasing = viewModel::setKeyframeEasing,
+                                        onToggleKeyframe = viewModel::toggleOrUpsertKeyframeAtPlayhead,
+                                        onPreviousKeyframe = viewModel::jumpToPreviousKeyframe,
+                                        onNextKeyframe = viewModel::jumpToNextKeyframe,
+                                        onUpdateKeyframeTransform = viewModel::updateKeyframePropertyAtPlayhead,
+                                        onApplyKeyframePreset = viewModel::applyKeyframePreset,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                EditorTool.Keyframe -> {
+                                    val targetType = state.keyframeTargetType
+                                    val (hasTarget, targetLabel, kfs, offsetMs, evalTransform) = when (targetType) {
+                                        KeyframeTargetType.TEXT -> {
+                                            val layer = state.selectedTextLayer
+                                            if (layer == null) {
+                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                            } else {
+                                                val rel = (playback.positionMs - layer.startMs).coerceIn(0L, layer.durationMs)
+                                                val ev = viewModel.evaluateKeyframes.evaluate(layer.keyframes, rel, layer.baseTransform())
+                                                KeyframeUiBundle(true, layer.text, layer.keyframes, rel, ev)
+                                            }
+                                        }
+                                        KeyframeTargetType.VIDEO_OVERLAY -> {
+                                            val ov = state.selectedOverlay
+                                            if (ov == null) {
+                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                            } else {
+                                                val rel = (playback.positionMs - ov.timelineStartMs).coerceIn(0L, ov.trimmedDurationMs)
+                                                val ev = viewModel.evaluateKeyframes.evaluate(ov.keyframes, rel, ov.baseTransform())
+                                                KeyframeUiBundle(true, ov.title, ov.keyframes, rel, ev)
+                                            }
+                                        }
+                                        KeyframeTargetType.MAIN_CLIP -> {
+                                            val clip = state.selectedClip
+                                            if (clip == null) {
+                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                            } else {
+                                                val dur = viewModel.evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+                                                val rel = (playback.positionMs - clip.timelineStartMs).coerceIn(0L, dur)
+                                                val ev = viewModel.evaluateKeyframes.evaluate(clip.keyframes, rel, clip.baseTransform())
+                                                KeyframeUiBundle(true, "Main Clip", clip.keyframes, rel, ev)
+                                            }
+                                        }
+                                    }
+
+                                    Column(
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        KeyframePanel(
+                                            targetType = targetType,
+                                            hasTarget = hasTarget,
+                                            targetLabel = targetLabel,
+                                            keyframes = kfs,
+                                            currentOffsetMs = offsetMs,
+                                            evaluatedTransform = evalTransform,
+                                            selectedEasing = state.selectedKeyframeEasing,
+                                            evaluateKeyframes = viewModel.evaluateKeyframes,
+                                            onSelectTargetType = viewModel::selectKeyframeTarget,
+                                            onSelectEasing = viewModel::setKeyframeEasing,
+                                            onToggleKeyframe = viewModel::toggleOrUpsertKeyframeAtPlayhead,
+                                            onPreviousKeyframe = viewModel::jumpToPreviousKeyframe,
+                                            onNextKeyframe = viewModel::jumpToNextKeyframe,
+                                            onUpdateTransformAtPlayhead = viewModel::updateKeyframePropertyAtPlayhead,
+                                            onApplyPreset = viewModel::applyKeyframePreset,
+                                            modifier = Modifier.weight(1f)
                                         )
                                         SubPanelModeSwitcherDock(
                                             activeTool = tool,
@@ -420,7 +615,20 @@ fun EditorScreen(
                     onDismiss = viewModel::dismissExportSheet
                 )
 
-                // Exit Confirmation Dialog (Figma Frame 5)
+                // Video Overlay Picker Modal
+                if (state.showOverlayPickerModal) {
+                    OverlayVideoPickerModal(
+                        hasPermission = state.hasMediaPermission,
+                        videos = state.deviceVideoItems,
+                        thumbnails = state.overlayPickerThumbnails,
+                        onRequestPermission = launchMediaPermission,
+                        onSelectVideo = viewModel::addVideoOverlayFromMedia,
+                        onAddDemoOverlay = viewModel::addBundledDemoVideoOverlay,
+                        onDismiss = viewModel::dismissOverlayPickerModal
+                    )
+                }
+
+                // Exit Confirmation Dialog
                 WeshotConfirmDialog(
                     visible = state.showExitConfirmDialog,
                     title = "Are you sure?",
@@ -676,9 +884,11 @@ private fun MainEditorToolBar(
     onSplitClick: () -> Unit,
     onFiltersClick: () -> Unit,
     onAudioClick: () -> Unit,
+    onOverlayClick: () -> Unit,
     onCanvasClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onTextClick: () -> Unit,
+    onKeyframeClick: () -> Unit,
     onDuplicateClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -693,9 +903,11 @@ private fun MainEditorToolBar(
         WeshotToolItem(icon = Lucide.Scissors, label = "Split", onClick = onSplitClick)
         WeshotToolItem(icon = Lucide.Sparkles, label = "Filters", onClick = onFiltersClick)
         WeshotToolItem(icon = Lucide.Music, label = "Audio", onClick = onAudioClick)
+        WeshotToolItem(icon = Lucide.Layers, label = "Overlay", onClick = onOverlayClick)
         WeshotToolItem(icon = Lucide.Crop, label = "Canvas", onClick = onCanvasClick)
         WeshotToolItem(icon = Lucide.Gauge, label = "Speed", onClick = onSpeedClick)
         WeshotToolItem(icon = Lucide.Type, label = "Text", onClick = onTextClick)
+        WeshotToolItem(icon = Lucide.Diamond, label = "Animate", onClick = onKeyframeClick)
         WeshotToolItem(icon = Lucide.Copy, label = "Duplicate", onClick = onDuplicateClick)
         WeshotToolItem(
             icon = Lucide.Trash2,
@@ -741,11 +953,25 @@ private fun SubPanelModeSwitcherDock(
             onClick = { onSelectTool(EditorTool.Text()) }
         )
         WeshotToolItem(
+            icon = Lucide.Layers,
+            label = "Overlay",
+            isSelected = activeTool is EditorTool.Overlay,
+            showActiveDot = true,
+            onClick = { onSelectTool(EditorTool.Overlay()) }
+        )
+        WeshotToolItem(
             icon = Lucide.Music,
             label = "Audio",
             isSelected = activeTool is EditorTool.Audio,
             showActiveDot = true,
             onClick = { onSelectTool(EditorTool.Audio()) }
+        )
+        WeshotToolItem(
+            icon = Lucide.Diamond,
+            label = "Animate",
+            isSelected = activeTool == EditorTool.Keyframe,
+            showActiveDot = true,
+            onClick = { onSelectTool(EditorTool.Keyframe) }
         )
     }
 }
@@ -830,13 +1056,188 @@ private fun TextEditModal(
     }
 }
 
+private data class KeyframeUiBundle(
+    val hasTarget: Boolean,
+    val label: String,
+    val keyframes: List<com.weshot.core.domain.model.LayerKeyframe>,
+    val offsetMs: Long,
+    val evaluated: EvaluatedTransform
+)
+
+@Composable
+private fun OverlayVideoPickerModal(
+    hasPermission: Boolean,
+    videos: List<LocalMediaItem>,
+    thumbnails: Map<String, ByteArray>,
+    onRequestPermission: () -> Unit,
+    onSelectVideo: (LocalMediaItem) -> Unit,
+    onAddDemoOverlay: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    Box(
+        contentAlignment = Alignment.BottomCenter,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.badgeScrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(spacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.68f)
+                .clip(shapes.dialog)
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderSubtle, shapes.dialog)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .navigationBarsPadding()
+                .padding(spacing.lg)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Text(
+                        text = "Add Video Overlay",
+                        style = typography.dialogTitle,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Select a local video to layer on top of your timeline",
+                        style = typography.labelRegular,
+                        color = colors.textSecondary
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Lucide.X,
+                        contentDescription = "Close",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
+                WeshotPillButton(
+                    text = "Add Demo Overlay",
+                    leadingIcon = Lucide.Sparkles,
+                    variant = WeshotPillVariant.Primary,
+                    size = WeshotPillSize.Compact,
+                    onClick = onAddDemoOverlay
+                )
+                if (!hasPermission) {
+                    WeshotPillButton(
+                        text = "Allow Gallery Access",
+                        leadingIcon = Lucide.FolderOpen,
+                        variant = WeshotPillVariant.Outline,
+                        size = WeshotPillSize.Compact,
+                        onClick = onRequestPermission
+                    )
+                }
+            }
+
+            if (videos.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Text(
+                        text = if (hasPermission) "No device videos found. Use Demo Overlay above." else "Grant gallery access or use Demo Overlay.",
+                        style = typography.labelRegular,
+                        color = colors.textSecondary
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(vertical = spacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(spacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    items(items = videos, key = { it.id }) { item ->
+                        val thumbBytes = thumbnails[item.id]
+                        val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(shapes.sm)
+                                .background(colors.surfaceCard)
+                                .border(1.dp, colors.borderSubtle, shapes.sm)
+                                .clickable { onSelectVideo(item) }
+                        ) {
+                            if (bitmap != null) {
+                                ComposeImage(
+                                    bitmap = bitmap,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Film,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(4.dp)
+                                    .clip(shapes.xs)
+                                    .background(colors.badgeScrim)
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = formatTimecode(item.durationMs),
+                                    style = typography.microBadge,
+                                    color = colors.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun toolTitle(tool: EditorTool): String = when (tool) {
     EditorTool.None -> "Edit"
     EditorTool.Canvas -> "Canvas"
     EditorTool.Filter -> "Filter"
     EditorTool.Speed -> "Speed"
     is EditorTool.Text -> tool.activeSubTab.label
-    is EditorTool.Audio -> if (tool.isSfxMode) "Effect" else "Music"
+    is EditorTool.Audio -> tool.activeTab.label
+    is EditorTool.Overlay -> "Overlay • ${tool.activeSubTab.label}"
+    EditorTool.Keyframe -> "Animate"
 }
 
 private fun formatTimecode(ms: Long): String {

@@ -45,6 +45,7 @@ import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Sparkles
+import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotPillButton
 import com.weshot.core.designsystem.component.WeshotPillSize
 import com.weshot.core.designsystem.component.WeshotPillVariant
@@ -247,6 +248,11 @@ fun MediaPickerScreen(
                 )
             }
         }
+
+        BlockingLoaderOverlay(
+            visible = (state.hasPermission && state.isLoading) || state.isCreatingProject,
+            message = if (state.isCreatingProject) "Creating project..." else "Loading local media..."
+        )
     }
 }
 
@@ -416,7 +422,7 @@ private fun MediaPermissionEmptyState(
         )
         Spacer(modifier = Modifier.height(spacing.sm))
         Text(
-            text = "WESHOT reads videos and photos directly from your device storage. Nothing ever leaves your device.",
+            text = "This app reads videos and photos directly from your device storage. Nothing ever leaves your device.",
             style = typography.bodyRegular,
             color = colors.textSecondary,
             textAlign = TextAlign.Center

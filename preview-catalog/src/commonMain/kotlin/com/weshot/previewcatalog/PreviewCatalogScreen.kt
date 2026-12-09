@@ -131,7 +131,7 @@ fun PreviewCatalogScreen(
                 ) {
                     Column {
                         Text(
-                            text = "WESHOT",
+                            text = "Studio",
                             style = typography.brandHeader,
                             color = colors.textPrimary
                         )

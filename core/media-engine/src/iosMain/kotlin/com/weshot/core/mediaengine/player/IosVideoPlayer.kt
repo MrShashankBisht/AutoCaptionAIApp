@@ -2,6 +2,7 @@ package com.weshot.core.mediaengine.player
 
 import com.weshot.core.domain.model.AudioClip
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.PlaybackState
 import com.weshot.core.domain.port.VideoPlayerPort
@@ -79,6 +80,15 @@ class IosVideoPlayer(
     internal val avPlayer: AVPlayer = AVPlayer()
     private val companionAudioPlayers = mutableMapOf<String, AVPlayer>()
     private val companionAudioPlaying = mutableSetOf<String>()
+    private val overlayVideoPlayers = mutableMapOf<String, AVPlayer>()
+    private val overlayPlayingIds = mutableSetOf<String>()
+    private val overlaySignatures = mutableMapOf<String, String>()
+    private val overlayFilterKeys = mutableMapOf<String, String>()
+
+    private val _overlayRevision = MutableStateFlow(0)
+    internal val overlayRevision: StateFlow<Int> = _overlayRevision.asStateFlow()
+
+    internal fun getOverlayPlayer(overlayId: String): AVPlayer? = overlayVideoPlayers[overlayId]
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
@@ -112,6 +122,12 @@ class IosVideoPlayer(
         val audioUrls = project.audioClips.associate { audio ->
             val resolved = assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath
             audio.id to resolved
+        }
+        val overlayAssets = project.videoOverlays.associate { overlay ->
+            overlay.id to assetResolver.resolveAvAsset(overlay.sourceUri)
+        }
+        val overlayFilters = project.videoOverlays.associate { overlay ->
+            overlay.id to lutBuilder.createColorCubeFilter(overlay.lutFilter, overlay.lutIntensity)
         }
 
         val composition = AVMutableComposition()
@@ -171,6 +187,8 @@ class IosVideoPlayer(
             }
             avPlayer.replaceCurrentItemWithPlayerItem(item)
             syncCompanionAudioPlayers(project.audioClips, audioUrls)
+            syncOverlayVideoPlayers(project.videoOverlays, overlayAssets, overlayFilters)
+            syncOverlayVideoState(timelinePositionMs(), shouldPlay = isPlayingFlag)
             syncPlaybackSnapshot()
         }
     }
@@ -197,6 +215,12 @@ class IosVideoPlayer(
             val resolved = assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath
             audio.id to resolved
         }
+        val overlayAssets = project.videoOverlays.associate { overlay ->
+            overlay.id to assetResolver.resolveAvAsset(overlay.sourceUri)
+        }
+        val overlayFilters = project.videoOverlays.associate { overlay ->
+            overlay.id to lutBuilder.createColorCubeFilter(overlay.lutFilter, overlay.lutIntensity)
+        }
 
         withContext(Dispatchers.Main) {
             val updatedProject = project.copy(clips = syncedClips)
@@ -217,6 +241,8 @@ class IosVideoPlayer(
             }
             applyCurrentAudioVolumeAndSpeed()
             syncCompanionAudioPlayers(project.audioClips, audioUrls)
+            syncOverlayVideoPlayers(project.videoOverlays, overlayAssets, overlayFilters)
+            syncOverlayVideoState(timelinePositionMs(), shouldPlay = isPlayingFlag)
             syncPlaybackSnapshot()
         }
     }
@@ -228,7 +254,9 @@ class IosVideoPlayer(
             avPlayer.play()
             avPlayer.setRate(rate)
             startTicker()
-            syncCompanionAudioState(timelinePositionMs(), shouldPlay = true)
+            val pos = timelinePositionMs()
+            syncCompanionAudioState(pos, shouldPlay = true)
+            syncOverlayVideoState(pos, shouldPlay = true)
             syncPlaybackSnapshot()
         }
     }
@@ -239,6 +267,7 @@ class IosVideoPlayer(
             avPlayer.pause()
             stopTicker()
             pauseCompanionAudio()
+            pauseOverlayVideos()
             syncPlaybackSnapshot()
         }
     }
@@ -251,6 +280,7 @@ class IosVideoPlayer(
             val rawCompositionMs = mapTimelineMsToCompositionMs(clampedTimelineMs)
             avPlayer.seekToTime(CMTimeMake(rawCompositionMs, 1000))
             syncCompanionAudioState(clampedTimelineMs, shouldPlay = isPlayingFlag)
+            syncOverlayVideoState(clampedTimelineMs, shouldPlay = isPlayingFlag)
             syncPlaybackSnapshot()
         }
     }
@@ -259,7 +289,9 @@ class IosVideoPlayer(
         scope.launch {
             isGloballyMuted = muted
             applyCurrentAudioVolumeAndSpeed()
-            syncCompanionAudioState(timelinePositionMs(), shouldPlay = isPlayingFlag)
+            val pos = timelinePositionMs()
+            syncCompanionAudioState(pos, shouldPlay = isPlayingFlag)
+            syncOverlayVideoState(pos, shouldPlay = isPlayingFlag)
         }
     }
 
@@ -273,6 +305,14 @@ class IosVideoPlayer(
         }
         companionAudioPlayers.clear()
         companionAudioPlaying.clear()
+        overlayVideoPlayers.values.forEach { player ->
+            player.pause()
+            player.replaceCurrentItemWithPlayerItem(null)
+        }
+        overlayVideoPlayers.clear()
+        overlayPlayingIds.clear()
+        overlaySignatures.clear()
+        overlayFilterKeys.clear()
         scope.cancel()
     }
 
@@ -316,10 +356,12 @@ class IosVideoPlayer(
                     isPlayingFlag = false
                     avPlayer.pause()
                     pauseCompanionAudio()
+                    pauseOverlayVideos()
                     syncPlaybackSnapshot()
                     break
                 }
                 syncCompanionAudioState(pos, shouldPlay = true)
+                syncOverlayVideoState(pos, shouldPlay = true)
                 syncPlaybackSnapshot()
                 delay(33L)
             }
@@ -431,12 +473,13 @@ class IosVideoPlayer(
             val inWindow = timelineMs in audio.startMs until audio.endMs
             if (inWindow && shouldPlay) {
                 val offsetMs = (timelineMs - audio.startMs).coerceAtLeast(0L)
+                val targetSourceMs = audio.sourceStartMs + offsetMs
                 val currentSec = CMTimeGetSeconds(player.currentTime())
                 val currentMs = if (currentSec.isNaN()) 0L else (currentSec * 1000.0).roundToLong()
-                if (abs(currentMs - offsetMs) > 180L) {
-                    player.seekToTime(CMTimeMake(offsetMs, 1000))
+                if (abs(currentMs - targetSourceMs) > 180L) {
+                    player.seekToTime(CMTimeMake(targetSourceMs, 1000))
                 }
-                player.setVolume(if (isGloballyMuted) 0f else computeAudioVolume(audio, offsetMs))
+                player.setVolume(if (isGloballyMuted || audio.isMuted) 0f else computeAudioVolume(audio, offsetMs))
                 if (companionAudioPlaying.add(audio.id)) {
                     player.play()
                 }
@@ -451,6 +494,96 @@ class IosVideoPlayer(
         companionAudioPlayers.values.forEach { it.pause() }
     }
 
+    private fun syncOverlayVideoPlayers(
+        overlays: List<VideoOverlay>,
+        resolvedAssets: Map<String, AVAsset?>,
+        lutFilters: Map<String, CIFilter?>
+    ) {
+        var revisionChanged = false
+        val activeIds = overlays.mapTo(mutableSetOf()) { it.id }
+        val removed = overlayVideoPlayers.keys.filterNot { it in activeIds }
+        removed.forEach { id ->
+            overlayPlayingIds.remove(id)
+            overlaySignatures.remove(id)
+            overlayFilterKeys.remove(id)
+            overlayVideoPlayers.remove(id)?.let { player ->
+                player.pause()
+                player.replaceCurrentItemWithPlayerItem(null)
+            }
+            revisionChanged = true
+        }
+
+        overlays.forEach { overlay ->
+            val asset = resolvedAssets[overlay.id] ?: return@forEach
+            val player = overlayVideoPlayers.getOrPut(overlay.id) {
+                revisionChanged = true
+                AVPlayer()
+            }
+            val sig = "${overlay.sourceUri}|${overlay.trimStartMs}|${overlay.trimEndMs}"
+            val filterKey = "${overlay.lutFilter.name}_${overlay.lutIntensity}"
+            if (overlaySignatures[overlay.id] != sig || overlayFilterKeys[overlay.id] != filterKey) {
+                overlaySignatures[overlay.id] = sig
+                overlayFilterKeys[overlay.id] = filterKey
+                val item = AVPlayerItem(asset = asset)
+                val filter = lutFilters[overlay.id]
+                if (filter != null) {
+                    val videoComp = AVVideoComposition.videoCompositionWithAsset(asset) { request ->
+                        val req = request ?: return@videoCompositionWithAsset
+                        var image: CIImage = interpretObjCPointer<CIImage>(req.sourceImage.objcPtr())
+                        filter.setValue(image, forKey = "inputImage")
+                        filter.outputImage?.let { image = it }
+                        req.finishWithImage(
+                            interpretObjCPointer<objcnames.classes.CIImage>(image.objcPtr()),
+                            context = null
+                        )
+                    }
+                    item.setVideoComposition(videoComp)
+                }
+                player.replaceCurrentItemWithPlayerItem(item)
+            }
+            player.setVolume(if (isGloballyMuted || overlay.isMuted) 0f else overlay.volume)
+        }
+
+        if (revisionChanged) {
+            _overlayRevision.value += 1
+        }
+    }
+
+    private fun syncOverlayVideoState(timelineMs: Long, shouldPlay: Boolean) {
+        val overlays = currentProject?.videoOverlays ?: return
+        overlays.forEach { overlay ->
+            val player = overlayVideoPlayers[overlay.id] ?: return@forEach
+            val inWindow = timelineMs in overlay.timelineStartMs until overlay.timelineEndMs
+            if (inWindow) {
+                val offsetMs = (timelineMs - overlay.timelineStartMs)
+                    .coerceIn(0L, overlay.trimmedDurationMs)
+                val targetSourceMs = overlay.trimStartMs + offsetMs
+                val currentSec = CMTimeGetSeconds(player.currentTime())
+                val currentMs = if (currentSec.isNaN()) 0L else (currentSec * 1000.0).roundToLong()
+                val tolerance = if (shouldPlay) 180L else 40L
+                if (abs(currentMs - targetSourceMs) > tolerance) {
+                    player.seekToTime(CMTimeMake(targetSourceMs, 1000))
+                }
+                player.setVolume(
+                    if (isGloballyMuted || overlay.isMuted) 0f
+                    else computeOverlayVolume(overlay, offsetMs)
+                )
+                if (shouldPlay && overlayPlayingIds.add(overlay.id)) {
+                    player.play()
+                } else if (!shouldPlay && overlayPlayingIds.remove(overlay.id)) {
+                    player.pause()
+                }
+            } else if (overlayPlayingIds.remove(overlay.id)) {
+                player.pause()
+            }
+        }
+    }
+
+    private fun pauseOverlayVideos() {
+        overlayPlayingIds.clear()
+        overlayVideoPlayers.values.forEach { it.pause() }
+    }
+
     private fun computeAudioVolume(audio: AudioClip, offsetMs: Long): Float {
         var factor = 1f
         if (audio.fadeInMs > 0L && offsetMs < audio.fadeInMs) {
@@ -461,6 +594,18 @@ class IosVideoPlayer(
             factor = minOf(factor, (remaining.toFloat() / audio.fadeOutMs.toFloat()).coerceIn(0f, 1f))
         }
         return (audio.volume * factor).coerceIn(0f, 1f)
+    }
+
+    private fun computeOverlayVolume(overlay: VideoOverlay, offsetMs: Long): Float {
+        var factor = 1f
+        if (overlay.fadeInMs > 0L && offsetMs < overlay.fadeInMs) {
+            factor = (offsetMs.toFloat() / overlay.fadeInMs.toFloat()).coerceIn(0f, 1f)
+        }
+        val remaining = (overlay.trimmedDurationMs - offsetMs).coerceAtLeast(0L)
+        if (overlay.fadeOutMs > 0L && remaining < overlay.fadeOutMs) {
+            factor = minOf(factor, (remaining.toFloat() / overlay.fadeOutMs.toFloat()).coerceIn(0f, 1f))
+        }
+        return (overlay.volume * factor).coerceIn(0f, 1f)
     }
 
     private fun syncPlaybackSnapshot() {

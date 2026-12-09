@@ -1,5 +1,6 @@
 package com.weshot.previewcatalog.fake
 
+import com.weshot.core.domain.port.LocalAudioItem
 import com.weshot.core.domain.port.LocalMediaAlbum
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.MediaPickerPort
@@ -109,12 +110,33 @@ class FakeMediaPickerPort(
         )
     )
 
+    private val audioItemsFlow = MutableStateFlow(
+        listOf(
+            LocalAudioItem(
+                id = "audio_device_1",
+                uri = "files/audio/music_mood_liquid_honey.mp3",
+                title = "Ambient Pulse",
+                artist = "Local Recording",
+                durationMs = 16_000L
+            ),
+            LocalAudioItem(
+                id = "audio_device_2",
+                uri = "files/audio/music_travel_drift.mp3",
+                title = "Roadtrip Beat",
+                artist = "Local Library",
+                durationMs = 16_000L
+            )
+        )
+    )
+
     override fun observeAlbums(): Flow<List<LocalMediaAlbum>> = albumsFlow
 
     override fun observeMedia(albumId: String?): Flow<List<LocalMediaItem>> =
         itemsFlow.map { items ->
             if (albumId == null) items else items.filter { it.albumId == albumId }
         }
+
+    override fun observeAudioFiles(): Flow<List<LocalAudioItem>> = audioItemsFlow
 
     override suspend fun hasMediaPermission(): Boolean = permissionGranted
 }

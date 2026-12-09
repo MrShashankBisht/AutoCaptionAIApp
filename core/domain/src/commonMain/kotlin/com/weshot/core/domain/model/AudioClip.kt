@@ -10,7 +10,8 @@ enum class AudioCategory(val label: String) {
     MOOD("Mood"),
     HARMONY("Harmony"),
     TRAVEL("Travel"),
-    SFX("Effect")
+    SFX("Effect"),
+    DEVICE("Device")
 }
 
 /**
@@ -24,7 +25,10 @@ data class AudioClip(
     val category: AudioCategory = AudioCategory.MOOD,
     val startMs: Long,
     val endMs: Long,
+    val sourceDurationMs: Long = (endMs - startMs).coerceAtLeast(MIN_DURATION_MS),
+    val sourceStartMs: Long = 0L,
     val volume: Float = 0.8f,
+    val isMuted: Boolean = false,
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
     val isSfx: Boolean = false
@@ -35,6 +39,10 @@ data class AudioClip(
         require(title.isNotBlank()) { "title must not be blank" }
         require(startMs >= 0L) { "startMs must be >= 0, was $startMs" }
         require(endMs > startMs) { "endMs ($endMs) must be > startMs ($startMs)" }
+        require(sourceDurationMs >= MIN_DURATION_MS) {
+            "sourceDurationMs must be >= $MIN_DURATION_MS, was $sourceDurationMs"
+        }
+        require(sourceStartMs >= 0L) { "sourceStartMs must be >= 0, was $sourceStartMs" }
         require(volume in 0f..1f) { "volume must be in 0..1, was $volume" }
         require(fadeInMs >= 0L) { "fadeInMs must be >= 0, was $fadeInMs" }
         require(fadeOutMs >= 0L) { "fadeOutMs must be >= 0, was $fadeOutMs" }
@@ -42,4 +50,8 @@ data class AudioClip(
 
     val durationMs: Long
         get() = endMs - startMs
+
+    companion object {
+        const val MIN_DURATION_MS = 200L
+    }
 }
