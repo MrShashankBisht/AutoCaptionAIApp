@@ -100,6 +100,9 @@ fun TextOverlayCanvas(
     onDeleteLayer: (String) -> Unit,
     modifier: Modifier = Modifier,
     showAllLayers: Boolean = false,
+    showSelection: Boolean = true,
+    enableBuiltInGestures: Boolean = true,
+    layerSizes: MutableMap<String, IntSize> = remember { mutableStateMapOf() },
     snapThresholdDp: Dp = WeshotTheme.spacing.magneticSnapThreshold,
     updateTextLayerUseCase: UpdateTextLayerUseCase = remember { UpdateTextLayerUseCase() },
     evaluateKeyframes: EvaluateKeyframesUseCase = remember { EvaluateKeyframesUseCase() },
@@ -119,7 +122,6 @@ fun TextOverlayCanvas(
     }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val layerSizes = remember { mutableStateMapOf<String, IntSize>() }
 
     var showSnapVerticalLine by remember { mutableStateOf(false) }
     var showSnapHorizontalLine by remember { mutableStateOf(false) }
@@ -143,7 +145,9 @@ fun TextOverlayCanvas(
             .fillMaxSize()
             .clipToBounds()
             .onSizeChanged { canvasSize = it }
-            .pointerInput(snapThresholdPx) {
+            .then(
+                if (enableBuiltInGestures) {
+                    Modifier.pointerInput(snapThresholdPx) {
                 awaitPointerEventScope {
                     while (true) {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -261,8 +265,8 @@ fun TextOverlayCanvas(
                                 ActiveGestureMode.CORNER_RESIZE -> {
                                     val active = initialLayer ?: continue
                                     val pointer = pressed.first()
-                                    val centerX = active.offsetXNorm * width
-                                    val centerY = active.offsetYNorm * height
+                                    val centerX = rawXNorm * width
+                                    val centerY = rawYNorm * height
                                     val dist = hypot(pointer.position.x - centerX, pointer.position.y - centerY)
                                     if (!hasMoved && hypot(pointer.position.x - down.position.x, pointer.position.y - down.position.y) > 2f) {
                                         hasMoved = true
@@ -271,10 +275,10 @@ fun TextOverlayCanvas(
                                     workingScale = nextScale
                                     currentOnTransformPreview(
                                         active.id,
-                                        active.offsetXNorm,
-                                        active.offsetYNorm,
+                                        rawXNorm,
+                                        rawYNorm,
                                         workingScale,
-                                        active.rotationDeg
+                                        workingRotation
                                     )
                                     pressed.forEach { it.consume() }
                                 }
@@ -345,6 +349,10 @@ fun TextOverlayCanvas(
                     }
                 }
             }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         // 1. Magnetic center snapping purple guidelines (8.dp threshold)
         if (showSnapVerticalLine || showSnapHorizontalLine) {
@@ -373,7 +381,7 @@ fun TextOverlayCanvas(
 
         // 2. Render each visible text layer at evaluated keyframe coordinates with transform + selection frame
         visibleLayers.forEach { layer ->
-            val isSelected = layer.id == selectedLayerId
+            val isSelected = showSelection && layer.id == selectedLayerId
             val timeOffsetMs = (currentPositionMs - layer.startMs).coerceIn(0L, layer.durationMs)
             val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, layer.baseTransform())
             val boxSize = layerSizes[layer.id] ?: IntSize.Zero
@@ -405,7 +413,7 @@ fun TextOverlayCanvas(
         }
 
         // 3. Floating white quick-action pill (Edit / Duplicate / Delete) for selected layer
-        val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
+        val selectedLayer = if (showSelection) visibleLayers.firstOrNull { it.id == selectedLayerId } else null
         if (selectedLayer != null && canvasSize != IntSize.Zero) {
             val selOffsetMs = (currentPositionMs - selectedLayer.startMs).coerceIn(0L, selectedLayer.durationMs)
             val selEval = evaluateKeyframes.evaluate(selectedLayer.keyframes, selOffsetMs, selectedLayer.baseTransform())
@@ -586,7 +594,7 @@ private fun SelectionCornerDot(modifier: Modifier = Modifier) {
     )
 }
 
-private fun computeBottomRightHandleCanvasPos(
+internal fun computeBottomRightHandleCanvasPos(
     transform: EvaluatedTransform,
     boxSize: IntSize,
     canvasWidth: Float,
@@ -604,7 +612,7 @@ private fun computeBottomRightHandleCanvasPos(
     return Offset(cx + rx, cy + ry)
 }
 
-private fun hitTestLayer(
+internal fun hitTestLayer(
     point: Offset,
     transform: EvaluatedTransform,
     boxSize: IntSize,

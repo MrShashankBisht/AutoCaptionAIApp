@@ -1,14 +1,18 @@
 package com.weshot.core.mediaengine.player
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.weshot.core.domain.model.AudioClip
+import com.weshot.core.domain.model.CropMode
+import com.weshot.core.domain.model.LutFilter
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
@@ -28,12 +32,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Jetpack Media3 [ExoPlayer] implementation of [VideoPlayerPort].
- * Runs player commands on the Main looper, applies real-time `.cube` 3D LUTs and
- * aspect ratio effects, updates dynamic speed curve rates, and syncs companion audio clips.
+ * Runs player commands on the Main looper, applies real-time `.cube` 3D LUTs,
+ * exposes aspect/crop/video-size state for layout-based preview framing, updates dynamic
+ * speed curve rates, and lazily manages overlay decoders to prevent codec/buffer exhaustion.
  */
 @OptIn(UnstableApi::class)
 class AndroidVideoPlayer(
@@ -44,16 +52,30 @@ class AndroidVideoPlayer(
 ) : VideoPlayerPort {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playerMutex = Mutex()
+
+    @Volatile
+    private var isReleased: Boolean = false
 
     internal val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
     private val companionAudioPlayers = mutableMapOf<String, ExoPlayer>()
     private val companionAudioSignatures = mutableMapOf<String, String>()
+    private val companionAudioLastSeekMs = mutableMapOf<String, Long>()
+
     private val overlayVideoPlayers = mutableMapOf<String, ExoPlayer>()
-    private val overlaySignatures = mutableMapOf<String, String>()
+    private val overlayPreparedSignatures = mutableMapOf<String, String>()
     private val overlayFilterKeys = mutableMapOf<String, String>()
+    private val overlayHasVideoSink = mutableMapOf<String, Boolean>()
+    private val overlayLastSeekMs = mutableMapOf<String, Long>()
 
     private val _overlayRevision = MutableStateFlow(0)
     internal val overlayRevision: StateFlow<Int> = _overlayRevision.asStateFlow()
+
+    private val _cropModeFlow = MutableStateFlow(CropMode.CROP)
+    internal val cropModeFlow: StateFlow<CropMode> = _cropModeFlow.asStateFlow()
+
+    private val _videoSizeFlow = MutableStateFlow(0 to 0)
+    internal val videoSizeFlow: StateFlow<Pair<Int, Int>> = _videoSizeFlow.asStateFlow()
 
     internal fun getOverlayPlayer(overlayId: String): ExoPlayer? = overlayVideoPlayers[overlayId]
 
@@ -62,12 +84,16 @@ class AndroidVideoPlayer(
 
     private var currentProject: VideoProject? = null
     private var normalizedClips: List<VideoClip> = emptyList()
+    private var resolvedOverlayUris: Map<String, String> = emptyMap()
     private var isGloballyMuted: Boolean = false
     private var tickerJob: Job? = null
+    private var mainEffectsJob: Job? = null
     private var lastAppliedFilterKey: String? = null
+    private var mainPlayerHasVideoSink: Boolean = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isReleased) return
             if (isPlaying) {
                 startTicker()
             } else {
@@ -79,6 +105,7 @@ class AndroidVideoPlayer(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (isReleased) return
             if (playbackState == Player.STATE_ENDED) {
                 pauseCompanionAudio()
                 pauseOverlayVideos()
@@ -86,12 +113,27 @@ class AndroidVideoPlayer(
             syncPlaybackSnapshot()
         }
 
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            android.util.Log.e("WeshotPlayer", "onPlayerError code=${error.errorCodeName}", error)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (isReleased) return
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val displayWidth = (videoSize.width * videoSize.pixelWidthHeightRatio)
+                    .toInt()
+                    .coerceAtLeast(1)
+                _videoSizeFlow.value = displayWidth to videoSize.height
+            }
+        }
+
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
-            applyEffectsForCurrentClip()
+            if (isReleased) return
+            applyEffectsForCurrentClip(force = false, debounceIntensity = false)
             syncPlaybackSnapshot()
         }
     }
@@ -101,6 +143,14 @@ class AndroidVideoPlayer(
     }
 
     override suspend fun loadProject(project: VideoProject) {
+        if (isReleased) return
+        playerMutex.withLock {
+            if (isReleased) return
+            loadProjectInternal(project)
+        }
+    }
+
+    private suspend fun loadProjectInternal(project: VideoProject) {
         val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
         val resolvedUris = syncedClips.map { clip ->
             assetResolver.resolveLocalFileUri(clip.sourceUri) ?: clip.sourceUri
@@ -113,8 +163,26 @@ class AndroidVideoPlayer(
         }
 
         withContext(Dispatchers.Main.immediate) {
+            if (isReleased) return@withContext
             currentProject = project.copy(clips = syncedClips)
             normalizedClips = syncedClips
+            resolvedOverlayUris = overlayUris
+            _cropModeFlow.value = project.cropMode
+
+            mainEffectsJob?.cancel()
+            val firstClip = syncedClips.firstOrNull()
+            val initialLut = if (firstClip != null && firstClip.lutFilter != LutFilter.NONE && firstClip.lutIntensity > 0.001f) {
+                lutEffectFactory.createLutEffect(firstClip.lutFilter, firstClip.lutIntensity)
+            } else {
+                null
+            }
+            lastAppliedFilterKey = filterKeyFor(firstClip)
+            if (initialLut != null) {
+                mainPlayerHasVideoSink = true
+                exoPlayer.setVideoEffects(listOf(initialLut))
+            } else if (mainPlayerHasVideoSink) {
+                exoPlayer.setVideoEffects(emptyList())
+            }
 
             val mediaItems = syncedClips.mapIndexed { index, clip ->
                 MediaItem.Builder()
@@ -129,9 +197,6 @@ class AndroidVideoPlayer(
                     .build()
             }
 
-            lastAppliedFilterKey = null
-            applyEffectsForCurrentClip(force = true)
-
             if (mediaItems.isEmpty()) {
                 exoPlayer.clearMediaItems()
             } else {
@@ -140,22 +205,17 @@ class AndroidVideoPlayer(
             }
 
             syncCompanionAudioPlayers(project.audioClips, audioUris)
-            syncOverlayVideoPlayers(project.videoOverlays, overlayUris)
+            syncOverlayVideoPlayers(project.videoOverlays)
             syncOverlayVideoState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
             syncPlaybackSnapshot()
         }
     }
 
     override suspend fun updateLiveParameters(project: VideoProject) {
-        val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
-        val audioUris = project.audioClips.associate { audio ->
-            audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
-        }
-        val overlayUris = project.videoOverlays.associate { overlay ->
-            overlay.id to (assetResolver.resolveLocalFileUri(overlay.sourceUri) ?: overlay.sourceUri)
-        }
-
-        withContext(Dispatchers.Main.immediate) {
+        if (isReleased) return
+        playerMutex.withLock {
+            if (isReleased) return
+            val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
             val previousClips = normalizedClips
             val structureChanged = previousClips.size != syncedClips.size ||
                 previousClips.zip(syncedClips).any { (a, b) ->
@@ -164,24 +224,42 @@ class AndroidVideoPlayer(
 
             if (structureChanged) {
                 val savedPos = _playbackState.value.positionMs
-                loadProject(project)
-                seekTo(savedPos)
-                return@withContext
+                loadProjectInternal(project)
+                seekToInternal(savedPos)
+                return
             }
 
-            currentProject = project.copy(clips = syncedClips)
-            normalizedClips = syncedClips
-            applyEffectsForCurrentClip(force = false)
-            applyClipAudioAndSpeed()
-            syncCompanionAudioPlayers(project.audioClips, audioUris)
-            syncOverlayVideoPlayers(project.videoOverlays, overlayUris)
-            syncOverlayVideoState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
-            syncPlaybackSnapshot()
+            val audioUris = project.audioClips.associate { audio ->
+                audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
+            }
+            val overlayUris = project.videoOverlays.associate { overlay ->
+                overlay.id to (assetResolver.resolveLocalFileUri(overlay.sourceUri) ?: overlay.sourceUri)
+            }
+
+            withContext(Dispatchers.Main.immediate) {
+                if (isReleased) return@withContext
+                val prevFilterOnly = activeClip()?.lutFilter
+                currentProject = project.copy(clips = syncedClips)
+                normalizedClips = syncedClips
+                resolvedOverlayUris = overlayUris
+                _cropModeFlow.value = project.cropMode
+
+                val currentClip = activeClip() ?: syncedClips.firstOrNull()
+                val sameFilterEnum = prevFilterOnly == currentClip?.lutFilter
+                applyEffectsForCurrentClip(force = false, debounceIntensity = sameFilterEnum)
+                applyClipAudioAndSpeed()
+                syncCompanionAudioPlayers(project.audioClips, audioUris)
+                syncOverlayVideoPlayers(project.videoOverlays)
+                syncOverlayVideoState(timelinePositionMs(), shouldPlay = exoPlayer.isPlaying)
+                syncPlaybackSnapshot()
+            }
         }
     }
 
     override fun play() {
+        if (isReleased) return
         scope.launch {
+            if (isReleased) return@launch
             if (exoPlayer.playbackState == Player.STATE_ENDED) {
                 exoPlayer.seekTo(0, 0L)
             }
@@ -195,7 +273,9 @@ class AndroidVideoPlayer(
     }
 
     override fun pause() {
+        if (isReleased) return
         scope.launch {
+            if (isReleased) return@launch
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
             pauseCompanionAudio()
@@ -205,38 +285,47 @@ class AndroidVideoPlayer(
     }
 
     override fun seekTo(positionMs: Long) {
+        if (isReleased) return
         scope.launch {
-            val clips = normalizedClips
-            if (clips.isEmpty()) return@launch
-            val totalDuration = evaluateSpeedCurve.totalProjectDurationMs(
-                currentProject ?: return@launch
-            )
-            val clampedTimelineMs = positionMs.coerceIn(0L, totalDuration)
-
-            var targetIndex = clips.lastIndex
-            for (index in clips.indices) {
-                val clip = clips[index]
-                val clipEnd = clip.timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
-                if (clampedTimelineMs <= clipEnd || index == clips.lastIndex) {
-                    targetIndex = index
-                    break
-                }
-            }
-
-            val targetClip = clips[targetIndex]
-            val effectiveOffset = (clampedTimelineMs - targetClip.timelineStartMs).coerceAtLeast(0L)
-            val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(targetClip, effectiveOffset)
-
-            exoPlayer.seekTo(targetIndex, sourceOffsetMs)
-            applyEffectsForCurrentClip()
-            syncCompanionAudioState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
-            syncOverlayVideoState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
-            syncPlaybackSnapshot()
+            if (isReleased) return@launch
+            seekToInternal(positionMs)
         }
     }
 
+    private fun seekToInternal(positionMs: Long) {
+        if (isReleased) return
+        val clips = normalizedClips
+        if (clips.isEmpty()) return
+        val totalDuration = evaluateSpeedCurve.totalProjectDurationMs(
+            currentProject ?: return
+        )
+        val clampedTimelineMs = positionMs.coerceIn(0L, totalDuration)
+
+        var targetIndex = clips.lastIndex
+        for (index in clips.indices) {
+            val clip = clips[index]
+            val clipEnd = clip.timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+            if (clampedTimelineMs <= clipEnd || index == clips.lastIndex) {
+                targetIndex = index
+                break
+            }
+        }
+
+        val targetClip = clips[targetIndex]
+        val effectiveOffset = (clampedTimelineMs - targetClip.timelineStartMs).coerceAtLeast(0L)
+        val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(targetClip, effectiveOffset)
+
+        exoPlayer.seekTo(targetIndex, sourceOffsetMs)
+        applyEffectsForCurrentClip(force = false, debounceIntensity = false)
+        syncCompanionAudioState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
+        syncOverlayVideoState(clampedTimelineMs, shouldPlay = exoPlayer.isPlaying)
+        syncPlaybackSnapshot()
+    }
+
     override fun setMuted(muted: Boolean) {
+        if (isReleased) return
         scope.launch {
+            if (isReleased) return@launch
             isGloballyMuted = muted
             applyClipAudioAndSpeed()
             val pos = timelinePositionMs()
@@ -246,23 +335,34 @@ class AndroidVideoPlayer(
     }
 
     override fun release() {
+        if (isReleased) return
+        isReleased = true
         stopTicker()
+        mainEffectsJob?.cancel()
+        mainEffectsJob = null
         exoPlayer.removeListener(playerListener)
+        exoPlayer.clearVideoSurface()
         exoPlayer.release()
         companionAudioPlayers.values.forEach { it.release() }
         companionAudioPlayers.clear()
         companionAudioSignatures.clear()
-        overlayVideoPlayers.values.forEach { it.release() }
+        companionAudioLastSeekMs.clear()
+        overlayVideoPlayers.values.forEach {
+            it.clearVideoSurface()
+            it.release()
+        }
         overlayVideoPlayers.clear()
-        overlaySignatures.clear()
+        overlayPreparedSignatures.clear()
         overlayFilterKeys.clear()
+        overlayHasVideoSink.clear()
+        overlayLastSeekMs.clear()
         scope.cancel()
     }
 
     private fun startTicker() {
-        if (tickerJob?.isActive == true) return
+        if (isReleased || tickerJob?.isActive == true) return
         tickerJob = scope.launch {
-            while (isActive && exoPlayer.isPlaying) {
+            while (isActive && !isReleased && exoPlayer.isPlaying) {
                 applyClipAudioAndSpeed()
                 val pos = timelinePositionMs()
                 syncCompanionAudioState(pos, shouldPlay = true)
@@ -278,21 +378,49 @@ class AndroidVideoPlayer(
         tickerJob = null
     }
 
-    private fun applyEffectsForCurrentClip(force: Boolean = false) {
+    private fun filterKeyFor(clip: VideoClip?): String =
+        "${clip?.lutFilter?.name}_${((clip?.lutIntensity ?: 0f) * 100f).toInt()}"
+
+    private fun applyEffectsForCurrentClip(force: Boolean = false, debounceIntensity: Boolean = false) {
+        if (isReleased) return
         val project = currentProject ?: return
         val clip = activeClip() ?: project.clips.firstOrNull()
-        val filterKey = "${clip?.lutFilter?.name}_${clip?.lutIntensity}_${project.aspectRatio.name}_${project.cropMode.name}"
+        val filterKey = filterKeyFor(clip)
         if (!force && filterKey == lastAppliedFilterKey) return
         lastAppliedFilterKey = filterKey
 
-        scope.launch {
-            val effects = buildList<Effect> {
-                if (clip != null) {
-                    lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)?.let(::add)
-                }
-                lutEffectFactory.createAspectRatioEffect(project.aspectRatio, project.cropMode)?.let(::add)
+        mainEffectsJob?.cancel()
+        mainEffectsJob = scope.launch {
+            if (debounceIntensity) {
+                delay(LUT_SLIDER_DEBOUNCE_MS)
             }
-            exoPlayer.setVideoEffects(effects)
+            if (isReleased) return@launch
+
+            val lutEffect = if (clip != null && clip.lutFilter != LutFilter.NONE && clip.lutIntensity > 0.001f) {
+                lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)
+            } else {
+                null
+            }
+            if (isReleased) return@launch
+
+            val targetEffects: List<Effect> = listOfNotNull(lutEffect)
+            if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
+                return@launch
+            }
+
+            // Media3 MediaCodecVideoRenderer only enables VideoSink when videoEffects != null before prepare(),
+            // and re-registering VideoEffects while paused leaves VideoFrameProcessor without a fresh frame.
+            // Cleanly re-preparing at the saved position guarantees both instant LUT switching and zero black frames.
+            val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+            val savedItemIndex = exoPlayer.currentMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: 0
+            val savedSourcePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+
+            mainPlayerHasVideoSink = true
+            exoPlayer.stop()
+            exoPlayer.setVideoEffects(targetEffects)
+            exoPlayer.prepare()
+            exoPlayer.seekTo(savedItemIndex, savedSourcePos)
+            if (wasPlaying) exoPlayer.play()
         }
     }
 
@@ -305,7 +433,7 @@ class AndroidVideoPlayer(
         val sourceOffset = exoPlayer.currentPosition.coerceIn(0L, sourceDuration)
         val normalizedTime = (sourceOffset.toFloat() / sourceDuration.toFloat()).coerceIn(0f, 1f)
         val speed = evaluateSpeedCurve.interpolateSpeed(clip.speedCurve, normalizedTime)
-        if (kotlin.math.abs(exoPlayer.playbackParameters.speed - speed) > 0.02f) {
+        if (abs(exoPlayer.playbackParameters.speed - speed) > 0.02f) {
             exoPlayer.setPlaybackSpeed(speed)
         }
     }
@@ -319,6 +447,7 @@ class AndroidVideoPlayer(
         removed.forEach { id ->
             companionAudioPlayers.remove(id)?.release()
             companionAudioSignatures.remove(id)
+            companionAudioLastSeekMs.remove(id)
         }
 
         audioClips.forEach { audioClip ->
@@ -349,12 +478,21 @@ class AndroidVideoPlayer(
 
     private fun syncCompanionAudioState(timelineMs: Long, shouldPlay: Boolean) {
         val audioClips = currentProject?.audioClips ?: return
+        val mainSpeed = exoPlayer.playbackParameters.speed.coerceIn(0.25f, 4f)
+        val nowMs = SystemClock.elapsedRealtime()
         audioClips.forEach { audio ->
             val player = companionAudioPlayers[audio.id] ?: return@forEach
             val inWindow = timelineMs in audio.startMs until audio.endMs
             if (inWindow && shouldPlay) {
                 val offsetInClip = (timelineMs - audio.startMs).coerceAtLeast(0L)
-                if (kotlin.math.abs(player.currentPosition - offsetInClip) > AUDIO_DRIFT_TOLERANCE_MS) {
+                if (abs(player.playbackParameters.speed - mainSpeed) > 0.02f) {
+                    player.setPlaybackSpeed(mainSpeed)
+                }
+                val lastSeek = companionAudioLastSeekMs[audio.id] ?: 0L
+                if (abs(player.currentPosition - offsetInClip) > PLAYBACK_DRIFT_TOLERANCE_MS &&
+                    nowMs - lastSeek > DRIFT_SEEK_COOLDOWN_MS
+                ) {
+                    companionAudioLastSeekMs[audio.id] = nowMs
                     player.seekTo(offsetInClip)
                 }
                 player.volume = if (isGloballyMuted || audio.isMuted) 0f else computeAudioVolume(audio, offsetInClip)
@@ -373,55 +511,27 @@ class AndroidVideoPlayer(
         }
     }
 
-    private fun syncOverlayVideoPlayers(
-        overlays: List<VideoOverlay>,
-        resolvedUris: Map<String, String>
-    ) {
+    private fun syncOverlayVideoPlayers(overlays: List<VideoOverlay>) {
         var revisionChanged = false
         val activeIds = overlays.mapTo(mutableSetOf()) { it.id }
         val removed = overlayVideoPlayers.keys.filterNot { it in activeIds }
         removed.forEach { id ->
-            overlayVideoPlayers.remove(id)?.release()
-            overlaySignatures.remove(id)
+            overlayVideoPlayers.remove(id)?.let {
+                it.clearVideoSurface()
+                it.release()
+            }
+            overlayPreparedSignatures.remove(id)
             overlayFilterKeys.remove(id)
+            overlayHasVideoSink.remove(id)
+            overlayLastSeekMs.remove(id)
             revisionChanged = true
         }
 
         overlays.forEach { overlay ->
-            val isNew = !overlayVideoPlayers.containsKey(overlay.id)
-            val player = overlayVideoPlayers.getOrPut(overlay.id) {
+            if (!overlayVideoPlayers.containsKey(overlay.id)) {
+                overlayVideoPlayers[overlay.id] = ExoPlayer.Builder(context).build()
                 revisionChanged = true
-                ExoPlayer.Builder(context).build()
             }
-            if (isNew) revisionChanged = true
-            val uri = resolvedUris[overlay.id] ?: overlay.sourceUri
-            val sig = "$uri|${overlay.trimStartMs}|${overlay.trimEndMs}"
-            if (overlaySignatures[overlay.id] != sig) {
-                overlaySignatures[overlay.id] = sig
-                val item = MediaItem.Builder()
-                    .setMediaId(overlay.id)
-                    .setUri(uri)
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(overlay.trimStartMs)
-                            .setEndPositionMs(overlay.trimEndMs)
-                            .build()
-                    )
-                    .build()
-                player.setMediaItem(item)
-                player.prepare()
-            }
-
-            val filterKey = "${overlay.lutFilter.name}_${overlay.lutIntensity}"
-            if (overlayFilterKeys[overlay.id] != filterKey) {
-                overlayFilterKeys[overlay.id] = filterKey
-                scope.launch {
-                    val effect = lutEffectFactory.createLutEffect(overlay.lutFilter, overlay.lutIntensity)
-                    player.setVideoEffects(listOfNotNull(effect))
-                }
-            }
-
-            player.volume = if (isGloballyMuted || overlay.isMuted) 0f else overlay.volume
         }
 
         if (revisionChanged) {
@@ -431,14 +541,77 @@ class AndroidVideoPlayer(
 
     private fun syncOverlayVideoState(timelineMs: Long, shouldPlay: Boolean) {
         val overlays = currentProject?.videoOverlays ?: return
+        val mainSpeed = exoPlayer.playbackParameters.speed.coerceIn(0.25f, 4f)
+        val nowMs = SystemClock.elapsedRealtime()
+
         overlays.forEach { overlay ->
             val player = overlayVideoPlayers[overlay.id] ?: return@forEach
-            val inWindow = timelineMs in overlay.timelineStartMs until overlay.timelineEndMs
+            val inWindow = timelineMs in overlay.timelineStartMs..overlay.timelineEndMs
             if (inWindow) {
+                val uri = resolvedOverlayUris[overlay.id] ?: overlay.sourceUri
+                val sig = "$uri|${overlay.trimStartMs}|${overlay.trimEndMs}"
+                val filterKey = "${overlay.lutFilter.name}_${((overlay.lutIntensity) * 100f).toInt()}"
+                val mediaChanged = overlayPreparedSignatures[overlay.id] != sig
+                val filterChanged = overlayFilterKeys[overlay.id] != filterKey
+
+                if (mediaChanged || filterChanged) {
+                    overlayPreparedSignatures[overlay.id] = sig
+                    overlayFilterKeys[overlay.id] = filterKey
+                    val item = MediaItem.Builder()
+                        .setMediaId(overlay.id)
+                        .setUri(uri)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(overlay.trimStartMs)
+                                .setEndPositionMs(overlay.trimEndMs)
+                                .build()
+                        )
+                        .build()
+
+                    val needsLut = overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.001f
+                    val hadSink = overlayHasVideoSink[overlay.id] == true
+                    if (needsLut || hadSink) {
+                        scope.launch {
+                            if (isReleased) return@launch
+                            val effect = if (needsLut) {
+                                lutEffectFactory.createLutEffect(overlay.lutFilter, overlay.lutIntensity)
+                            } else {
+                                null
+                            }
+                            if (isReleased) return@launch
+                            val activePlayer = overlayVideoPlayers[overlay.id] ?: return@launch
+                            val effectsList = listOfNotNull(effect)
+                            if (mediaChanged || !hadSink) {
+                                overlayHasVideoSink[overlay.id] = true
+                                activePlayer.stop()
+                                activePlayer.setVideoEffects(effectsList)
+                                activePlayer.setMediaItem(item)
+                                activePlayer.prepare()
+                            } else {
+                                activePlayer.setVideoEffects(effectsList)
+                            }
+                            val offset = (timelineMs - overlay.timelineStartMs).coerceIn(0L, overlay.trimmedDurationMs)
+                            activePlayer.seekTo(offset)
+                            if (exoPlayer.isPlaying && timelineMs < overlay.timelineEndMs && !activePlayer.isPlaying) {
+                                activePlayer.play()
+                            }
+                        }
+                    } else {
+                        player.setMediaItem(item)
+                        player.prepare()
+                    }
+                }
+
                 val offsetInOverlay = (timelineMs - overlay.timelineStartMs)
                     .coerceIn(0L, overlay.trimmedDurationMs)
-                val tolerance = if (shouldPlay) AUDIO_DRIFT_TOLERANCE_MS else 40L
-                if (kotlin.math.abs(player.currentPosition - offsetInOverlay) > tolerance) {
+                if (abs(player.playbackParameters.speed - mainSpeed) > 0.02f) {
+                    player.setPlaybackSpeed(mainSpeed)
+                }
+                val tolerance = if (shouldPlay) PLAYBACK_DRIFT_TOLERANCE_MS else 40L
+                val lastSeek = overlayLastSeekMs[overlay.id] ?: 0L
+                val canSeek = !shouldPlay || (nowMs - lastSeek > DRIFT_SEEK_COOLDOWN_MS)
+                if (abs(player.currentPosition - offsetInOverlay) > tolerance && canSeek) {
+                    overlayLastSeekMs[overlay.id] = nowMs
                     player.seekTo(offsetInOverlay)
                 }
                 player.volume = if (isGloballyMuted || overlay.isMuted) {
@@ -446,13 +619,22 @@ class AndroidVideoPlayer(
                 } else {
                     computeOverlayVolume(overlay, offsetInOverlay)
                 }
-                if (shouldPlay && !player.isPlaying) {
+                if (shouldPlay && timelineMs < overlay.timelineEndMs && !player.isPlaying) {
                     player.play()
-                } else if (!shouldPlay && player.isPlaying) {
+                } else if ((!shouldPlay || timelineMs >= overlay.timelineEndMs) && player.isPlaying) {
                     player.pause()
                 }
-            } else if (player.isPlaying) {
-                player.pause()
+            } else {
+                // Release hardware MediaCodec and BufferQueue slots while this overlay is offscreen.
+                if (player.isPlaying) {
+                    player.pause()
+                }
+                if (overlayPreparedSignatures.containsKey(overlay.id)) {
+                    overlayPreparedSignatures.remove(overlay.id)
+                    overlayFilterKeys.remove(overlay.id)
+                    player.stop()
+                    player.clearMediaItems()
+                }
             }
         }
     }
@@ -518,6 +700,8 @@ class AndroidVideoPlayer(
 
     private companion object {
         const val PLAYHEAD_POLL_INTERVAL_MS = 33L
-        const val AUDIO_DRIFT_TOLERANCE_MS = 180L
+        const val PLAYBACK_DRIFT_TOLERANCE_MS = 320L
+        const val DRIFT_SEEK_COOLDOWN_MS = 450L
+        const val LUT_SLIDER_DEBOUNCE_MS = 140L
     }
 }

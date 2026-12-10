@@ -31,7 +31,8 @@ data class AudioClip(
     val isMuted: Boolean = false,
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
-    val isSfx: Boolean = false
+    val isSfx: Boolean = false,
+    val trackLane: Int = 0
 ) {
     init {
         require(id.isNotBlank()) { "AudioClip id must not be blank" }

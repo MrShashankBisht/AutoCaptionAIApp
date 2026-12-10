@@ -88,6 +88,7 @@ data class TextLayer(
     val offsetYNorm: Float = 0.5f,
     val scale: Float = 1.0f,
     val rotationDeg: Float = 0.0f,
+    val trackLane: Int = 0,
     val keyframes: List<LayerKeyframe> = emptyList()
 ) {
     init {

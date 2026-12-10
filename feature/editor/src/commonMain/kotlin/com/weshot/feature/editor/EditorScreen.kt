@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.Copy
@@ -91,9 +95,8 @@ import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.VideoPlayerPort
-import com.weshot.feature.editor.canvas.TextOverlayCanvas
+import com.weshot.feature.editor.canvas.PreviewOverlayGestureBox
 import com.weshot.feature.editor.canvas.TimelineCanvas
-import com.weshot.feature.editor.canvas.VideoOverlayCanvas
 import com.weshot.feature.editor.panel.AudioPanel
 import com.weshot.feature.editor.panel.CanvasCropOverlay
 import com.weshot.feature.editor.panel.CanvasPanel
@@ -142,8 +145,16 @@ fun EditorScreen(
     val shapes = WeshotTheme.shapes
     val typography = WeshotTheme.typography
 
-    DisposableEffect(viewModel) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(viewModel, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.pausePlayback()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.pausePlayback()
         }
     }
@@ -225,17 +236,19 @@ fun EditorScreen(
 
                     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
-                    Box(
+                    BoxWithConstraints(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(if (state.isFullscreenPreview) 1f else 0.44f)
                             .padding(horizontal = spacing.lg, vertical = spacing.xs)
                     ) {
+                        val targetAspect = viewportAspect.coerceIn(0.45f, 1.85f)
+                        val fittedWidth = minOf(maxWidth, maxHeight * targetAspect)
+                        val fittedHeight = fittedWidth / targetAspect
                         Box(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(viewportAspect.coerceIn(0.45f, 1.85f), matchHeightConstraintsFirst = true)
+                                .size(width = fittedWidth, height = fittedHeight)
                                 .clip(shapes.md)
                                 .background(colors.backgroundScrimDark)
                                 .onSizeChanged { viewportSize = it }
@@ -254,40 +267,31 @@ fun EditorScreen(
                                     }
                             )
 
-                            VideoOverlayCanvas(
+                            PreviewOverlayGestureBox(
                                 overlays = project.videoOverlays,
+                                textLayers = project.textLayers,
                                 currentPositionMs = playback.positionMs,
+                                activeTool = state.activeTool,
+                                focusedTargetType = state.keyframeTargetType,
                                 selectedOverlayId = state.selectedOverlayId,
+                                selectedTextLayerId = state.selectedTextLayerId,
+                                videoPlayer = viewModel.videoPlayer,
                                 onSelectOverlay = viewModel::selectOverlay,
-                                onTransformPreview = viewModel::previewOverlayTransform,
-                                onTransformCommit = { viewModel.commitOverlayTransform() },
-                                onOpenSettings = { overlayId ->
+                                onPreviewOverlayTransform = viewModel::previewOverlayTransform,
+                                onCommitOverlayTransform = viewModel::commitOverlayTransform,
+                                onOpenOverlaySettings = { overlayId ->
                                     viewModel.selectOverlay(overlayId)
                                     viewModel.openTool(EditorTool.Overlay())
                                 },
                                 onDuplicateOverlay = viewModel::duplicateVideoOverlay,
                                 onDeleteOverlay = viewModel::deleteVideoOverlay,
-                                overlaySurface = { overlayId, surfaceModifier ->
-                                    overlaySurface(viewModel.videoPlayer, overlayId, surfaceModifier)
-                                },
-                                interactive = state.activeTool !is EditorTool.Text,
-                                evaluateKeyframes = viewModel.evaluateKeyframes,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            TextOverlayCanvas(
-                                textLayers = project.textLayers,
-                                currentPositionMs = playback.positionMs,
-                                selectedLayerId = state.selectedTextLayerId,
-                                onSelectLayer = { layerId ->
-                                    viewModel.selectTextLayer(layerId)
-                                },
-                                onTransformPreview = viewModel::previewTextTransform,
-                                onTransformCommit = { viewModel.commitTextTransform() },
-                                onEditLayer = viewModel::openTextContentEditor,
-                                onDuplicateLayer = viewModel::duplicateTextLayer,
-                                onDeleteLayer = viewModel::deleteTextLayer,
-                                showAllLayers = state.activeTool is EditorTool.Text,
+                                overlaySurface = overlaySurface,
+                                onSelectTextLayer = viewModel::selectTextLayer,
+                                onPreviewTextTransform = viewModel::previewTextTransform,
+                                onCommitTextTransform = viewModel::commitTextTransform,
+                                onEditTextLayer = viewModel::openTextContentEditor,
+                                onDuplicateTextLayer = viewModel::duplicateTextLayer,
+                                onDeleteTextLayer = viewModel::deleteTextLayer,
                                 evaluateKeyframes = viewModel.evaluateKeyframes,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -358,6 +362,13 @@ fun EditorScreen(
                                             onTrimTextLayerCommit = { viewModel.commitTextTransform() },
                                             onTrimAudioPreview = viewModel::previewAudioTrim,
                                             onTrimAudioCommit = { viewModel.commitAudioClipChange() },
+                                            onMoveClip = viewModel::moveMainClip,
+                                            onMoveOverlayPreview = viewModel::previewMoveVideoOverlay,
+                                            onMoveOverlayCommit = { viewModel.commitMoveVideoOverlay() },
+                                            onMoveTextLayerPreview = viewModel::previewMoveTextLayer,
+                                            onMoveTextLayerCommit = { viewModel.commitMoveTextLayer() },
+                                            onMoveAudioPreview = viewModel::previewMoveAudioClip,
+                                            onMoveAudioCommit = { viewModel.commitMoveAudioClip() },
                                             onAddClipClick = onAddClipFromPicker,
                                             frameExtractor = viewModel.frameExtractor,
                                             speedCurveEvaluator = viewModel.evaluateSpeedCurve,

@@ -242,6 +242,95 @@ class EditorViewModelTest {
         assertEquals(3, vm.uiState.value.selectedTextLayer!!.keyframes.size)
     }
 
+    @Test
+    fun editorViewModel_movesTracksHorizontallyAndAcrossLanes() = runTest(testDispatcher) {
+        val repo = FakeProjectRepository()
+        val player = FakePlayerPort()
+        val exporter = FakeExporterPort()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = player,
+            videoExporter = exporter,
+            frameExtractor = FakeExtractorPort(),
+            nowEpochMs = { 12_000L }
+        )
+        advanceUntilIdle()
+
+        // Duplicate clip and move second clip ahead of first
+        vm.duplicateSelectedClip()
+        advanceUntilIdle()
+        val clipsBefore = vm.uiState.value.project!!.clips
+        assertEquals(2, clipsBefore.size)
+        val secondId = clipsBefore[1].id
+        vm.moveMainClip(fromIndex = 1, toIndex = 0)
+        advanceUntilIdle()
+        assertEquals(secondId, vm.uiState.value.project!!.clips.first().id)
+
+        // Add two overlays and move the second overlay forward in time and down/up across lanes
+        val item = LocalMediaItem(
+            id = "m1",
+            uri = "overlay.mp4",
+            type = MediaType.VIDEO,
+            durationMs = 5_000L,
+            width = 1080,
+            height = 1920,
+            dateAddedEpochSec = 1L,
+            albumId = "a1",
+            albumName = "Camera"
+        )
+        vm.addVideoOverlayFromMedia(item)
+        advanceUntilIdle()
+        val ov1Id = vm.uiState.value.selectedOverlayId!!
+        vm.addVideoOverlayFromMedia(item.copy(id = "m2"))
+        advanceUntilIdle()
+        val ov2Id = vm.uiState.value.selectedOverlayId!!
+
+        vm.previewMoveVideoOverlay(ov2Id, newTimelineStartMs = 2_500L, laneDirection = 1)
+        vm.commitMoveVideoOverlay()
+        advanceUntilIdle()
+        val ov2Moved = vm.uiState.value.project!!.videoOverlays.first { it.id == ov2Id }
+        assertEquals(2_500L, ov2Moved.timelineStartMs)
+        assertEquals(1, ov2Moved.trackLane)
+
+        // Move ov2 up above ov1 and confirm ov1 swaps down to lane 1
+        vm.previewMoveVideoOverlay(ov2Id, newTimelineStartMs = 1_500L, laneDirection = -1)
+        vm.commitMoveVideoOverlay()
+        advanceUntilIdle()
+        val ov1AfterSwap = vm.uiState.value.project!!.videoOverlays.first { it.id == ov1Id }
+        val ov2Top = vm.uiState.value.project!!.videoOverlays.first { it.id == ov2Id }
+        assertEquals(1_500L, ov2Top.timelineStartMs)
+        assertEquals(0, ov2Top.trackLane)
+        assertEquals(1, ov1AfterSwap.trackLane)
+        assertTrue(ov2Top.zIndex > ov1AfterSwap.zIndex)
+
+        // Add two audio tracks and move horizontally + vertically
+        vm.addBundledAudio(BundledAudioCatalog.MusicTracks.first())
+        advanceUntilIdle()
+        vm.addBundledAudio(BundledAudioCatalog.SfxClips.first())
+        advanceUntilIdle()
+        val audio2Id = vm.uiState.value.selectedAudioClipId!!
+        vm.previewMoveAudioClip(audio2Id, newStartMs = 3_000L, laneDirection = 1)
+        vm.commitMoveAudioClip()
+        advanceUntilIdle()
+        val audio2Moved = vm.uiState.value.project!!.audioClips.first { it.id == audio2Id }
+        assertEquals(3_000L, audio2Moved.startMs)
+        assertEquals(1, audio2Moved.trackLane)
+
+        // Add two text layers and move horizontally + vertically
+        vm.addDefaultTextLayer()
+        advanceUntilIdle()
+        vm.addDefaultTextLayer()
+        advanceUntilIdle()
+        val text2Id = vm.uiState.value.selectedTextLayerId!!
+        vm.previewMoveTextLayer(text2Id, newStartMs = 1_200L, laneDirection = 1)
+        vm.commitMoveTextLayer()
+        advanceUntilIdle()
+        val text2Moved = vm.uiState.value.project!!.textLayers.first { it.id == text2Id }
+        assertEquals(1_200L, text2Moved.startMs)
+        assertEquals(1, text2Moved.trackLane)
+    }
+
     private class FakeProjectRepository : ProjectRepository {
         var stored: VideoProject? = VideoProject(
             id = "demo_1",

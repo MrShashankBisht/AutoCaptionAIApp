@@ -140,11 +140,13 @@ class EditorViewModel(
     private var subPanelEntryProject: VideoProject? = null
 
     private var autoSaveJob: Job? = null
+    private var playerSyncJob: Job? = null
     private var exportJob: Job? = null
     private var deviceMediaJob: Job? = null
     private var deviceAudioJob: Job? = null
     private val requestedOverlayThumbIds = mutableSetOf<String>()
-    private val busyMessages = ArrayDeque<String>()
+    private val busyEntries = ArrayDeque<Pair<Long, String>>()
+    private var busyTokenSeq = 0L
     private var idSequence = 0L
 
     init {
@@ -223,8 +225,12 @@ class EditorViewModel(
             val granted = runCatching { picker.hasMediaPermission() }.getOrDefault(false)
             _uiState.update { it.copy(hasMediaPermission = granted) }
             if (granted) {
-                observeDeviceVideos(picker)
-                observeDeviceAudio(picker)
+                if (deviceMediaJob?.isActive != true) {
+                    observeDeviceVideos(picker)
+                }
+                if (deviceAudioJob?.isActive != true) {
+                    observeDeviceAudio(picker)
+                }
             }
         }
     }
@@ -598,6 +604,18 @@ class EditorViewModel(
         syncPlayerAndScheduleSave(previewed, busyLabel = "Updating clip trim...")
     }
 
+    fun moveMainClip(fromIndex: Int, toIndex: Int) {
+        val store = historyStore ?: return
+        reorderClips.reorder(
+            project = store.currentProject,
+            fromIndex = fromIndex,
+            toIndex = toIndex,
+            updatedAtEpochMs = nowEpochMs()
+        ).onSuccess { updated ->
+            commitAndSync(updated, busyLabel = "Reordering clip...")
+        }
+    }
+
     // endregion
 
     // region Canvas & Filter Sub-Panels
@@ -883,6 +901,51 @@ class EditorViewModel(
         syncPlayerAndScheduleSave(current, busyLabel = "Reloading video overlays...")
     }
 
+    fun previewMoveVideoOverlay(overlayId: String, newTimelineStartMs: Long, laneDirection: Int = 0) {
+        val store = historyStore ?: return
+        val project = store.currentProject
+        val clampedStart = newTimelineStartMs.coerceAtLeast(0L)
+        val withHorizontalMove = project.videoOverlays.map { ov ->
+            if (ov.id == overlayId) ov.copy(timelineStartMs = clampedStart) else ov
+        }
+        val movedList = if (laneDirection != 0) {
+            shiftItemLane(
+                items = withHorizontalMove,
+                targetId = overlayId,
+                direction = laneDirection,
+                idOf = { it.id },
+                laneOf = { it.trackLane },
+                rangeOf = { it.timelineStartMs to it.timelineEndMs },
+                withLane = { ov, lane, visualIndex, totalLanes ->
+                    ov.copy(
+                        trackLane = lane,
+                        zIndex = (totalLanes - visualIndex).coerceAtLeast(0)
+                    )
+                }
+            )
+        } else {
+            withHorizontalMove
+        }
+        val previewed = project.copy(videoOverlays = movedList, updatedAtEpochMs = nowEpochMs())
+        store.preview(previewed)
+        syncSnapshotFromStore()
+    }
+
+    fun commitMoveVideoOverlay() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        val compacted = current.copy(
+            videoOverlays = compactTrackLanes(
+                items = current.videoOverlays,
+                laneOf = { it.trackLane },
+                withLane = { ov, lane -> ov.copy(trackLane = lane) }
+            )
+        )
+        store.commit(compacted)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(compacted, busyLabel = null)
+    }
+
     fun duplicateVideoOverlay(overlayId: String) {
         val store = historyStore ?: return
         val copyId = nextId("overlay")
@@ -1046,6 +1109,53 @@ class EditorViewModel(
             store.preview(previewed)
             syncSnapshotFromStore()
         }
+    }
+
+    fun previewMoveTextLayer(layerId: String, newStartMs: Long, laneDirection: Int = 0) {
+        val store = historyStore ?: return
+        val project = store.currentProject
+        val clampedStart = newStartMs.coerceAtLeast(0L)
+        val withHorizontalMove = project.textLayers.map { layer ->
+            if (layer.id == layerId) {
+                val dur = layer.durationMs
+                layer.copy(startMs = clampedStart, endMs = clampedStart + dur)
+            } else {
+                layer
+            }
+        }
+        val movedList = if (laneDirection != 0) {
+            shiftItemLane(
+                items = withHorizontalMove,
+                targetId = layerId,
+                direction = laneDirection,
+                idOf = { it.id },
+                laneOf = { it.trackLane },
+                rangeOf = { it.startMs to it.endMs },
+                withLane = { layer, lane, _, _ ->
+                    layer.copy(trackLane = lane)
+                }
+            )
+        } else {
+            withHorizontalMove
+        }
+        val previewed = project.copy(textLayers = movedList, updatedAtEpochMs = nowEpochMs())
+        store.preview(previewed)
+        syncSnapshotFromStore()
+    }
+
+    fun commitMoveTextLayer() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        val compacted = current.copy(
+            textLayers = compactTrackLanes(
+                items = current.textLayers,
+                laneOf = { it.trackLane },
+                withLane = { layer, lane -> layer.copy(trackLane = lane) }
+            )
+        )
+        store.commit(compacted)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(compacted, busyLabel = null)
     }
 
     fun previewSelectedTextProperties(transform: (TextLayer) -> TextLayer) {
@@ -1265,6 +1375,53 @@ class EditorViewModel(
         }
         store.preview(previewed)
         syncSnapshotFromStore()
+    }
+
+    fun previewMoveAudioClip(audioId: String, newStartMs: Long, laneDirection: Int = 0) {
+        val store = historyStore ?: return
+        val project = store.currentProject
+        val clampedStart = newStartMs.coerceAtLeast(0L)
+        val withHorizontalMove = project.audioClips.map { audio ->
+            if (audio.id == audioId) {
+                val dur = audio.durationMs
+                audio.copy(startMs = clampedStart, endMs = clampedStart + dur)
+            } else {
+                audio
+            }
+        }
+        val movedList = if (laneDirection != 0) {
+            shiftItemLane(
+                items = withHorizontalMove,
+                targetId = audioId,
+                direction = laneDirection,
+                idOf = { it.id },
+                laneOf = { it.trackLane },
+                rangeOf = { it.startMs to it.endMs },
+                withLane = { audio, lane, _, _ ->
+                    audio.copy(trackLane = lane)
+                }
+            )
+        } else {
+            withHorizontalMove
+        }
+        val previewed = project.copy(audioClips = movedList, updatedAtEpochMs = nowEpochMs())
+        store.preview(previewed)
+        syncSnapshotFromStore()
+    }
+
+    fun commitMoveAudioClip() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        val compacted = current.copy(
+            audioClips = compactTrackLanes(
+                items = current.audioClips,
+                laneOf = { it.trackLane },
+                withLane = { audio, lane -> audio.copy(trackLane = lane) }
+            )
+        )
+        store.commit(compacted)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(compacted, busyLabel = null)
     }
 
     fun deleteAudioClip(audioId: String) {
@@ -1581,6 +1738,7 @@ class EditorViewModel(
 
     override fun onCleared() {
         autoSaveJob?.cancel()
+        playerSyncJob?.cancel()
         exportJob?.cancel()
         deviceMediaJob?.cancel()
         deviceAudioJob?.cancel()
@@ -1590,13 +1748,14 @@ class EditorViewModel(
     }
 
     private suspend fun runBusyTask(message: String, block: suspend () -> Unit) {
-        busyMessages.addLast(message)
+        val entry = (++busyTokenSeq) to message
+        busyEntries.addLast(entry)
         _uiState.update { it.copy(busyMessage = message) }
         try {
             block()
         } finally {
-            busyMessages.removeLastOrNull()
-            _uiState.update { it.copy(busyMessage = busyMessages.lastOrNull()) }
+            busyEntries.remove(entry)
+            _uiState.update { it.copy(busyMessage = busyEntries.lastOrNull()?.second) }
         }
     }
 
@@ -1604,7 +1763,8 @@ class EditorViewModel(
         val store = historyStore ?: return
         store.preview(previewProject)
         syncSnapshotFromStore()
-        viewModelScope.launch {
+        playerSyncJob?.cancel()
+        playerSyncJob = viewModelScope.launch {
             videoPlayer.updateLiveParameters(previewProject)
         }
     }
@@ -1618,7 +1778,8 @@ class EditorViewModel(
 
     private fun syncPlayerAndScheduleSave(project: VideoProject, busyLabel: String?) {
         _uiState.update { it.copy(hasUnconfirmedChanges = true) }
-        viewModelScope.launch {
+        playerSyncJob?.cancel()
+        playerSyncJob = viewModelScope.launch {
             if (busyLabel != null) {
                 runBusyTask(busyLabel) {
                     videoPlayer.updateLiveParameters(project)
@@ -1680,6 +1841,135 @@ class EditorViewModel(
     private fun nextId(prefix: String): String {
         idSequence += 1L
         return "${prefix}_${nowEpochMs()}_$idSequence"
+    }
+
+    private fun <T> shiftItemLane(
+        items: List<T>,
+        targetId: String,
+        direction: Int,
+        idOf: (T) -> String,
+        laneOf: (T) -> Int,
+        rangeOf: (T) -> Pair<Long, Long>,
+        withLane: (T, lane: Int, visualLaneIndex: Int, totalLanes: Int) -> T
+    ): List<T> {
+        if (items.isEmpty() || direction == 0) return items
+        val visualLanes = items
+            .groupBy { laneOf(it).coerceAtLeast(0) }
+            .toSortedMap()
+            .values
+            .flatMap { group ->
+                val sorted = group.sortedBy { rangeOf(it).first }
+                val subLanes = ArrayList<MutableList<T>>()
+                val ends = ArrayList<Long>()
+                for (item in sorted) {
+                    val (start, end) = rangeOf(item)
+                    var placed = false
+                    for (i in subLanes.indices) {
+                        if (start >= ends[i]) {
+                            subLanes[i].add(item)
+                            ends[i] = end
+                            placed = true
+                            break
+                        }
+                    }
+                    if (!placed) {
+                        subLanes.add(mutableListOf(item))
+                        ends.add(end)
+                    }
+                }
+                subLanes
+            }
+
+        val currentLaneIdx = visualLanes.indexOfFirst { lane -> lane.any { idOf(it) == targetId } }
+        if (currentLaneIdx == -1) return items
+        val targetItem = items.firstOrNull { idOf(it) == targetId } ?: return items
+        val (targetStart, targetEnd) = rangeOf(targetItem)
+        val laneSize = visualLanes[currentLaneIdx].size
+        val assignedLane = HashMap<String, Int>(items.size)
+
+        if (direction < 0) {
+            when {
+                currentLaneIdx == 0 && laneSize <= 1 -> {
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item -> assignedLane[idOf(item)] = idx }
+                    }
+                }
+                currentLaneIdx == 0 -> {
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item ->
+                            val id = idOf(item)
+                            assignedLane[id] = if (id == targetId) 0 else idx + 1
+                        }
+                    }
+                }
+                else -> {
+                    val targetLane = currentLaneIdx - 1
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item ->
+                            val id = idOf(item)
+                            val (s, e) = rangeOf(item)
+                            val overlapsTarget = s < targetEnd && targetStart < e
+                            assignedLane[id] = when {
+                                id == targetId -> targetLane
+                                idx == targetLane && overlapsTarget -> currentLaneIdx
+                                else -> idx
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            when {
+                currentLaneIdx == visualLanes.lastIndex && laneSize <= 1 -> {
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item -> assignedLane[idOf(item)] = idx }
+                    }
+                }
+                currentLaneIdx == visualLanes.lastIndex -> {
+                    val targetLane = currentLaneIdx + 1
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item ->
+                            val id = idOf(item)
+                            assignedLane[id] = if (id == targetId) targetLane else idx
+                        }
+                    }
+                }
+                else -> {
+                    val targetLane = currentLaneIdx + 1
+                    visualLanes.forEachIndexed { idx, lane ->
+                        lane.forEach { item ->
+                            val id = idOf(item)
+                            val (s, e) = rangeOf(item)
+                            val overlapsTarget = s < targetEnd && targetStart < e
+                            assignedLane[id] = when {
+                                id == targetId -> targetLane
+                                idx == targetLane && overlapsTarget -> currentLaneIdx
+                                else -> idx
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val maxLane = (assignedLane.values.maxOrNull() ?: 0) + 1
+        return items.map { item ->
+            val lane = assignedLane[idOf(item)] ?: laneOf(item)
+            withLane(item, lane, lane, maxLane)
+        }
+    }
+
+    private fun <T> compactTrackLanes(
+        items: List<T>,
+        laneOf: (T) -> Int,
+        withLane: (T, Int) -> T
+    ): List<T> {
+        if (items.isEmpty()) return items
+        val distinct = items.map { laneOf(it).coerceAtLeast(0) }.distinct().sorted()
+        val remap = distinct.withIndex().associate { (idx, lane) -> lane to idx }
+        return items.map { item ->
+            withLane(item, remap[laneOf(item).coerceAtLeast(0)] ?: 0)
+        }
     }
 
     private companion object {
