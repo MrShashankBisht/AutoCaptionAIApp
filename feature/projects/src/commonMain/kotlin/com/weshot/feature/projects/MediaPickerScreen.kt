@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -45,6 +46,8 @@ import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Sparkles
+import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
+import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotPillButton
 import com.weshot.core.designsystem.component.WeshotPillSize
@@ -52,6 +55,7 @@ import com.weshot.core.designsystem.component.WeshotPillVariant
 import com.weshot.core.designsystem.component.WeshotPrimaryCta
 import com.weshot.core.designsystem.component.WeshotSegmentedControl
 import com.weshot.core.designsystem.component.WeshotSubPanelHeader
+import com.weshot.core.designsystem.component.weshotInteractiveHover
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.designsystem.util.toImageBitmapOrNull
 import com.weshot.core.domain.port.LocalMediaItem
@@ -93,7 +97,20 @@ fun MediaPickerScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             WeshotSubPanelHeader(
                 title = "Media",
-                onCancel = onBack
+                onCancel = onBack,
+                trailingAction = if (state.canImportLocalFiles) {
+                    {
+                        WeshotPillButton(
+                            text = "Import",
+                            leadingIcon = Lucide.FolderOpen,
+                            variant = WeshotPillVariant.Outline,
+                            size = WeshotPillSize.Compact,
+                            onClick = viewModel::importLocalFiles
+                        )
+                    }
+                } else {
+                    null
+                }
             )
 
             // Recents | Albums segmented pill (ADR-001)
@@ -168,30 +185,43 @@ fun MediaPickerScreen(
                         )
                     }
                     else -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(
-                                start = spacing.lg,
-                                end = spacing.lg,
-                                top = spacing.sm,
-                                bottom = 120.dp
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(spacing.gridGutter),
-                            verticalArrangement = Arrangement.spacedBy(spacing.gridGutter),
+                        val sizeClass = LocalWeshotWindowSizeClass.current
+                        val gridColumns = when (sizeClass) {
+                            WeshotWindowSizeClass.Compact -> GridCells.Fixed(3)
+                            WeshotWindowSizeClass.Medium -> GridCells.Adaptive(minSize = 140.dp)
+                            WeshotWindowSizeClass.Expanded -> GridCells.Adaptive(minSize = 160.dp)
+                        }
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(
-                                items = state.mediaItems,
-                                key = { it.id }
-                            ) { item ->
-                                val thumbBytes = state.thumbnails[item.id]
-                                val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
-                                MediaGridTile(
-                                    item = item,
-                                    thumbnail = bitmap,
-                                    selectionOrder = state.selectionOrderOf(item.id),
-                                    onClick = { viewModel.toggleSelection(item.id) }
-                                )
+                            LazyVerticalGrid(
+                                columns = gridColumns,
+                                contentPadding = PaddingValues(
+                                    start = spacing.lg,
+                                    end = spacing.lg,
+                                    top = spacing.sm,
+                                    bottom = 120.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.gridGutter),
+                                verticalArrangement = Arrangement.spacedBy(spacing.gridGutter),
+                                modifier = Modifier
+                                    .widthIn(max = 1200.dp)
+                                    .fillMaxSize()
+                            ) {
+                                items(
+                                    items = state.mediaItems,
+                                    key = { it.id }
+                                ) { item ->
+                                    val thumbBytes = state.thumbnails[item.id]
+                                    val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                                    MediaGridTile(
+                                        item = item,
+                                        thumbnail = bitmap,
+                                        selectionOrder = state.selectionOrderOf(item.id),
+                                        onClick = { viewModel.toggleSelection(item.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -316,6 +346,7 @@ private fun MediaGridTile(
                 color = if (isSelected) colors.accentPurple else colors.borderSubtle,
                 shape = shapes.sm
             )
+            .weshotInteractiveHover(shapes.sm)
             .clickable(onClick = onClick)
     ) {
         if (thumbnail != null) {

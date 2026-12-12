@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,6 +15,21 @@ kotlin {
     androidTarget {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        browser {
+            testTask {
+                useKarma {
+                    useChromeHeadless()
+                }
+            }
         }
     }
     iosX64()
@@ -39,6 +55,16 @@ kotlin {
             implementation(libs.media3.effect)
             implementation(libs.media3.common)
             implementation(libs.media3.ui)
+        }
+        val desktopMain by getting {
+            dependencies {
+                implementation(libs.javacv)
+                implementation(libs.ffmpeg.platform)
+                implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
+        wasmJsMain.dependencies {
+            implementation(libs.kotlinx.browser)
         }
     }
 }

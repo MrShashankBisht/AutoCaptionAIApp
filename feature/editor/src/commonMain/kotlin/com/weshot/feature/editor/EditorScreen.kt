@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +46,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -81,6 +93,10 @@ import com.composables.icons.lucide.Undo2
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
 import com.composables.icons.lucide.X
+import com.weshot.core.designsystem.adaptive.LocalWeshotCommandBus
+import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
+import com.weshot.core.designsystem.adaptive.WeshotMenuCommand
+import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotBottomToolBar
 import com.weshot.core.designsystem.component.WeshotConfirmDialog
@@ -168,10 +184,86 @@ fun EditorScreen(
         state.editingTextLayerId != null ||
         state.showOverlayPickerModal
 
+    val windowSizeClass = LocalWeshotWindowSizeClass.current
+    val commandBus = LocalWeshotCommandBus.current
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(commandBus, viewModel) {
+        commandBus?.commands?.collect { cmd ->
+            when (cmd) {
+                WeshotMenuCommand.EXPORT -> viewModel.openExportSheet()
+                WeshotMenuCommand.UNDO -> viewModel.undo()
+                WeshotMenuCommand.REDO -> viewModel.redo()
+                WeshotMenuCommand.SPLIT_AT_PLAYHEAD -> viewModel.splitSelectedOrPlayheadClip()
+                WeshotMenuCommand.DELETE_SELECTED -> viewModel.deleteSelectedItem()
+                WeshotMenuCommand.TOGGLE_PLAY_PAUSE -> viewModel.togglePlayPause()
+                WeshotMenuCommand.TOGGLE_SAFE_AREA -> viewModel.toggleSafeArea()
+                WeshotMenuCommand.TOGGLE_FULLSCREEN -> viewModel.toggleFullscreenPreview()
+                else -> Unit
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (state.editingTextLayerId != null || state.showExportSheet || state.showExitConfirmDialog) {
+                    return@onPreviewKeyEvent false
+                }
+                val hasCmdOrCtrl = keyEvent.isMetaPressed || keyEvent.isCtrlPressed
+                when {
+                    keyEvent.key == Key.Spacebar -> {
+                        viewModel.togglePlayPause()
+                        true
+                    }
+                    hasCmdOrCtrl && keyEvent.key == Key.Z && keyEvent.isShiftPressed -> {
+                        viewModel.redo()
+                        true
+                    }
+                    hasCmdOrCtrl && keyEvent.key == Key.Z -> {
+                        viewModel.undo()
+                        true
+                    }
+                    hasCmdOrCtrl && keyEvent.key == Key.Y -> {
+                        viewModel.redo()
+                        true
+                    }
+                    hasCmdOrCtrl && keyEvent.key == Key.E -> {
+                        viewModel.openExportSheet()
+                        true
+                    }
+                    !hasCmdOrCtrl && keyEvent.key == Key.S -> {
+                        viewModel.splitSelectedOrPlayheadClip()
+                        true
+                    }
+                    keyEvent.key == Key.Delete || keyEvent.key == Key.Backspace -> {
+                        if (state.canDeleteSelectedItem) {
+                            viewModel.deleteSelectedItem()
+                        }
+                        true
+                    }
+                    keyEvent.key == Key.DirectionLeft -> {
+                        viewModel.seekTo((playback.positionMs - 33L).coerceAtLeast(0L))
+                        true
+                    }
+                    keyEvent.key == Key.DirectionRight -> {
+                        viewModel.seekTo(
+                            (playback.positionMs + 33L).coerceAtMost(playback.totalDurationMs)
+                        )
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         when {
             state.isLoading && state.project == null -> {
@@ -240,92 +332,118 @@ fun EditorScreen(
 
                     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
-                    BoxWithConstraints(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(if (state.isFullscreenPreview) 1f else 0.44f)
-                            .padding(horizontal = spacing.lg, vertical = spacing.xs)
-                            .clipToBounds()
-                    ) {
-                        val targetAspect = viewportAspect.coerceIn(0.45f, 1.85f)
-                        val fittedWidth = minOf(maxWidth, maxHeight * targetAspect)
-                        val fittedHeight = fittedWidth / targetAspect
-                        Box(
-                            modifier = Modifier
-                                .size(width = fittedWidth, height = fittedHeight)
-                                .clip(shapes.md)
-                                .background(colors.backgroundScrimDark)
-                                .onSizeChanged { viewportSize = it }
+                    val previewViewport: @Composable (Modifier) -> Unit = { viewportContainerModifier ->
+                        BoxWithConstraints(
+                            contentAlignment = Alignment.Center,
+                            modifier = viewportContainerModifier
+                                .padding(horizontal = spacing.lg, vertical = spacing.xs)
+                                .clipToBounds()
                         ) {
-                            playerSurface(
-                                viewModel.videoPlayer,
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        translationX = (mainClipTransform.offsetXNorm - 0.5f) * viewportSize.width
-                                        translationY = (mainClipTransform.offsetYNorm - 0.5f) * viewportSize.height
-                                        scaleX = mainClipTransform.scale
-                                        scaleY = mainClipTransform.scale
-                                        rotationZ = mainClipTransform.rotationDeg
-                                        alpha = mainClipTransform.opacity
-                                    }
-                            )
+                            val targetAspect = viewportAspect.coerceIn(0.45f, 1.85f)
+                            val fittedWidth = minOf(maxWidth, maxHeight * targetAspect)
+                            val fittedHeight = fittedWidth / targetAspect
+                            Box(
+                                modifier = Modifier
+                                    .size(width = fittedWidth, height = fittedHeight)
+                                    .clip(shapes.md)
+                                    .background(colors.backgroundScrimDark)
+                                    .onSizeChanged { viewportSize = it }
+                            ) {
+                                playerSurface(
+                                    viewModel.videoPlayer,
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            translationX = (mainClipTransform.offsetXNorm - 0.5f) * viewportSize.width
+                                            translationY = (mainClipTransform.offsetYNorm - 0.5f) * viewportSize.height
+                                            scaleX = mainClipTransform.scale
+                                            scaleY = mainClipTransform.scale
+                                            rotationZ = mainClipTransform.rotationDeg
+                                            alpha = mainClipTransform.opacity
+                                        }
+                                )
 
-                            PreviewOverlayGestureBox(
-                                overlays = project.videoOverlays,
-                                textLayers = project.textLayers,
-                                currentPositionMs = playback.positionMs,
-                                activeTool = state.activeTool,
-                                focusedTargetType = state.keyframeTargetType,
-                                selectedOverlayId = state.selectedOverlayId,
-                                selectedTextLayerId = state.selectedTextLayerId,
-                                videoPlayer = viewModel.videoPlayer,
-                                onSelectOverlay = viewModel::selectOverlay,
-                                onPreviewOverlayTransform = viewModel::previewOverlayTransform,
-                                onCommitOverlayTransform = viewModel::commitOverlayTransform,
-                                onOpenOverlaySettings = { overlayId ->
-                                    viewModel.selectOverlay(overlayId)
-                                    viewModel.openTool(EditorTool.Overlay())
-                                },
-                                onDuplicateOverlay = viewModel::duplicateVideoOverlay,
-                                onDeleteOverlay = viewModel::deleteVideoOverlay,
-                                overlaySurface = overlaySurface,
-                                onSelectTextLayer = viewModel::selectTextLayer,
-                                onPreviewTextTransform = viewModel::previewTextTransform,
-                                onCommitTextTransform = viewModel::commitTextTransform,
-                                onEditTextLayer = viewModel::openTextContentEditor,
-                                onDuplicateTextLayer = viewModel::duplicateTextLayer,
-                                onDeleteTextLayer = viewModel::deleteTextLayer,
-                                evaluateKeyframes = viewModel.evaluateKeyframes,
-                                evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                                PreviewOverlayGestureBox(
+                                    overlays = project.videoOverlays,
+                                    textLayers = project.textLayers,
+                                    currentPositionMs = playback.positionMs,
+                                    activeTool = state.activeTool,
+                                    focusedTargetType = state.keyframeTargetType,
+                                    selectedOverlayId = state.selectedOverlayId,
+                                    selectedTextLayerId = state.selectedTextLayerId,
+                                    videoPlayer = viewModel.videoPlayer,
+                                    onSelectOverlay = viewModel::selectOverlay,
+                                    onPreviewOverlayTransform = viewModel::previewOverlayTransform,
+                                    onCommitOverlayTransform = viewModel::commitOverlayTransform,
+                                    onOpenOverlaySettings = { overlayId ->
+                                        viewModel.selectOverlay(overlayId)
+                                        viewModel.openTool(EditorTool.Overlay())
+                                    },
+                                    onDuplicateOverlay = viewModel::duplicateVideoOverlay,
+                                    onDeleteOverlay = viewModel::deleteVideoOverlay,
+                                    overlaySurface = overlaySurface,
+                                    onSelectTextLayer = viewModel::selectTextLayer,
+                                    onPreviewTextTransform = viewModel::previewTextTransform,
+                                    onCommitTextTransform = viewModel::commitTextTransform,
+                                    onEditTextLayer = viewModel::openTextContentEditor,
+                                    onDuplicateTextLayer = viewModel::duplicateTextLayer,
+                                    onDeleteTextLayer = viewModel::deleteTextLayer,
+                                    evaluateKeyframes = viewModel.evaluateKeyframes,
+                                    evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
+                                    modifier = Modifier.fillMaxSize()
+                                )
 
-                            if (state.activeTool == EditorTool.Canvas) {
-                                CanvasCropOverlay(modifier = Modifier.fillMaxSize())
+                                if (state.activeTool == EditorTool.Canvas) {
+                                    CanvasCropOverlay(modifier = Modifier.fillMaxSize())
+                                }
+
+                                WeshotSafeAreaOverlay(
+                                    visible = state.showSafeArea,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
-
-                            WeshotSafeAreaOverlay(
-                                visible = state.showSafeArea,
-                                modifier = Modifier.fillMaxSize()
-                            )
                         }
                     }
 
-                    // 3. Inline Playback Transport & Timestamp Strip (00:15 / 01:24)
-                    PlaybackTransportBar(
-                        isPlaying = playback.isPlaying,
-                        isMuted = state.isMuted,
-                        showSafeArea = state.showSafeArea,
-                        isFullscreen = state.isFullscreenPreview,
-                        positionMs = playback.positionMs,
-                        totalDurationMs = playback.totalDurationMs,
-                        onTogglePlay = viewModel::togglePlayPause,
-                        onToggleMute = viewModel::toggleMute,
-                        onToggleSafeArea = viewModel::toggleSafeArea,
-                        onToggleFullscreen = viewModel::toggleFullscreenPreview
-                    )
+                    val transportBar: @Composable () -> Unit = {
+                        PlaybackTransportBar(
+                            isPlaying = playback.isPlaying,
+                            isMuted = state.isMuted,
+                            showSafeArea = state.showSafeArea,
+                            isFullscreen = state.isFullscreenPreview,
+                            positionMs = playback.positionMs,
+                            totalDurationMs = playback.totalDurationMs,
+                            onTogglePlay = viewModel::togglePlayPause,
+                            onToggleMute = viewModel::toggleMute,
+                            onToggleSafeArea = viewModel::toggleSafeArea,
+                            onToggleFullscreen = viewModel::toggleFullscreenPreview
+                        )
+                    }
+
+                    if (windowSizeClass == WeshotWindowSizeClass.Expanded && !state.isFullscreenPreview) {
+                        WidescreenEditorWorkspace(
+                            project = project,
+                            state = state,
+                            playback = playback,
+                            viewModel = viewModel,
+                            launchAudioPicker = launchAudioPicker,
+                            launchMediaPermission = launchMediaPermission,
+                            onAddClipFromPicker = onAddClipFromPicker,
+                            previewViewport = previewViewport,
+                            transportBar = transportBar,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                    } else {
+                        previewViewport(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(if (state.isFullscreenPreview) 1f else 0.44f)
+                        )
+
+                        // 3. Inline Playback Transport & Timestamp Strip (00:15 / 01:24)
+                        transportBar()
 
                     if (!state.isFullscreenPreview) {
                         // 4. Multi-track Timeline OR Active Sub-Panel
@@ -650,6 +768,7 @@ fun EditorScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
 

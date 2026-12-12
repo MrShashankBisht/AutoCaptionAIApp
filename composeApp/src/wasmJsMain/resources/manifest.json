@@ -1,0 +1,21 @@
+{
+  "name": "WESHOT Offline Video Studio",
+  "short_name": "WESHOT",
+  "description": "100% offline-first Compose Multiplatform video editor powered by WebAssembly, WebGL2, and WebCodecs.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#7A78FF",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,12 +60,16 @@ import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Video
+import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
+import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
 import com.weshot.core.designsystem.component.WeshotConfirmDialog
 import com.weshot.core.designsystem.component.WeshotPillButton
 import com.weshot.core.designsystem.component.WeshotPillSize
 import com.weshot.core.designsystem.component.WeshotPillVariant
+import com.weshot.core.designsystem.component.weshotInteractiveHover
 import com.weshot.core.designsystem.component.weshotModalBlurBackdrop
+import com.weshot.core.designsystem.component.weshotSecondaryClick
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.designsystem.util.toImageBitmapOrNull
 import org.koin.compose.viewmodel.koinViewModel
@@ -123,30 +130,69 @@ fun ProjectsDashboardScreen(
                     )
                 }
                 else -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = spacing.screenHorizontal,
-                            end = spacing.screenHorizontal,
-                            top = spacing.md,
-                            bottom = 140.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(spacing.lg),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(
-                            items = state.projects,
-                            key = { it.id }
-                        ) { project ->
-                            val thumbBytes = state.thumbnails[project.id]
-                            val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
-                            ProjectDraftCard(
-                                project = project,
-                                thumbnail = bitmap,
-                                onOpen = { onOpenProject(project.id) },
-                                onRename = { viewModel.requestRename(project) },
-                                onDuplicate = { viewModel.duplicateProject(project.id) },
-                                onDelete = { viewModel.requestDelete(project) }
-                            )
+                    val windowSizeClass = LocalWeshotWindowSizeClass.current
+                    if (windowSizeClass == WeshotWindowSizeClass.Compact) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = spacing.screenHorizontal,
+                                end = spacing.screenHorizontal,
+                                top = spacing.md,
+                                bottom = 140.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(spacing.lg),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(
+                                items = state.projects,
+                                key = { it.id }
+                            ) { project ->
+                                val thumbBytes = state.thumbnails[project.id]
+                                val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                                ProjectDraftCard(
+                                    project = project,
+                                    thumbnail = bitmap,
+                                    onOpen = { onOpenProject(project.id) },
+                                    onRename = { viewModel.requestRename(project) },
+                                    onDuplicate = { viewModel.duplicateProject(project.id) },
+                                    onDelete = { viewModel.requestDelete(project) }
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 300.dp),
+                                contentPadding = PaddingValues(
+                                    start = spacing.screenHorizontal,
+                                    end = spacing.screenHorizontal,
+                                    top = spacing.md,
+                                    bottom = 140.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(spacing.lg),
+                                modifier = Modifier
+                                    .widthIn(max = 1360.dp)
+                                    .fillMaxSize()
+                            ) {
+                                gridItems(
+                                    items = state.projects,
+                                    key = { it.id }
+                                ) { project ->
+                                    val thumbBytes = state.thumbnails[project.id]
+                                    val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                                    ProjectDraftCard(
+                                        project = project,
+                                        thumbnail = bitmap,
+                                        onOpen = { onOpenProject(project.id) },
+                                        onRename = { viewModel.requestRename(project) },
+                                        onDuplicate = { viewModel.duplicateProject(project.id) },
+                                        onDelete = { viewModel.requestDelete(project) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -340,6 +386,8 @@ private fun ProjectDraftCard(
             .clip(shapes.lg)
             .background(colors.surfaceCard)
             .border(1.dp, colors.borderSubtle.copy(alpha = 0.7f), shapes.lg)
+            .weshotInteractiveHover(shapes.lg)
+            .weshotSecondaryClick(project.id) { menuExpanded = true }
             .clickable(onClick = onOpen)
     ) {
         if (thumbnail != null) {

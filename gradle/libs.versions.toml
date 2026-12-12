@@ -20,13 +20,18 @@ ksp = "2.3.2"
 
 koin = "4.0.2"
 lucide-icons = "1.0.0"
+kotlinx-browser = "0.3"
+javacv = "1.5.11"
+javacpp-ffmpeg = "7.1-1.5.11"
 
 [libraries]
 # KotlinX
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinx-datetime" }
+kotlinx-browser = { module = "org.jetbrains.kotlinx:kotlinx-browser", version.ref = "kotlinx-browser" }
 
 # AndroidX & Lifecycle
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
@@ -54,6 +59,10 @@ koin-compose-viewmodel = { module = "io.insert-koin:koin-compose-viewmodel", ver
 
 # Icons (Lucide Apache 2.0)
 lucide-icons = { module = "com.composables:icons-lucide", version.ref = "lucide-icons" }
+
+# Desktop Hardware Media Engine (JavaCV + LGPL FFmpeg native binaries)
+javacv = { module = "org.bytedeco:javacv", version.ref = "javacv" }
+ffmpeg-platform = { module = "org.bytedeco:ffmpeg-platform", version.ref = "javacpp-ffmpeg" }
 
 # Testing
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }

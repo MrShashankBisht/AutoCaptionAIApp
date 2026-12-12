@@ -9,6 +9,7 @@ import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalMediaAlbum
+import com.weshot.core.domain.port.LocalMediaImporterPort
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.MediaPickerPort
 import com.weshot.core.domain.repository.ProjectRepository
@@ -37,6 +38,7 @@ data class MediaPickerUiState(
     val mediaItems: List<LocalMediaItem> = emptyList(),
     val selectedItemIds: List<String> = emptyList(),
     val thumbnails: Map<String, ByteArray> = emptyMap(),
+    val canImportLocalFiles: Boolean = false,
     val isCreatingProject: Boolean = false,
     val errorMessage: String? = null
 ) {
@@ -55,11 +57,14 @@ class MediaPickerViewModel(
     private val mediaPicker: MediaPickerPort,
     private val frameExtractor: FrameExtractorPort,
     private val projectRepository: ProjectRepository,
+    private val localMediaImporter: LocalMediaImporterPort? = null,
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MediaPickerUiState())
+    private val _uiState = MutableStateFlow(
+        MediaPickerUiState(canImportLocalFiles = localMediaImporter != null)
+    )
     val uiState: StateFlow<MediaPickerUiState> = _uiState.asStateFlow()
 
     private var albumsJob: Job? = null
@@ -86,6 +91,16 @@ class MediaPickerViewModel(
         if (granted) {
             observeAlbums()
             observeMedia(_uiState.value.selectedAlbumId)
+        }
+    }
+
+    fun importLocalFiles() {
+        val importer = localMediaImporter ?: return
+        viewModelScope.launch {
+            runCatching { importer.importLocalMedia() }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Unable to import local files") }
+                }
         }
     }
 

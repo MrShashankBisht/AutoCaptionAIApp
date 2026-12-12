@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -65,15 +66,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowLeftRight
 import com.composables.icons.lucide.AudioLines
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Scissors
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.VolumeX
+import com.weshot.core.designsystem.adaptive.weshotHorizontalResizePointerIcon
+import com.weshot.core.designsystem.component.WeshotContextMenu
+import com.weshot.core.designsystem.component.WeshotContextMenuAction
+import com.weshot.core.designsystem.component.weshotSecondaryClick
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.AudioClip
@@ -146,6 +156,14 @@ fun TimelineCanvas(
     onAddClipClick: (() -> Unit)? = null,
     onTransitionClick: ((leftClipId: String, rightClipId: String) -> Unit)? = null,
     onHapticTick: (() -> Unit)? = null,
+    onContextSplit: (() -> Unit)? = null,
+    onContextDuplicate: (() -> Unit)? = null,
+    onContextResetSpeed: (() -> Unit)? = null,
+    onContextToggleLock: (() -> Unit)? = null,
+    onContextDelete: (() -> Unit)? = null,
+    isSelectedLocked: Boolean = false,
+    canDeleteSelected: Boolean = true,
+    showHorizontalScrollbar: Boolean = false,
     frameExtractor: FrameExtractorPort? = null,
     speedCurveEvaluator: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() }
 ) {
@@ -192,6 +210,9 @@ fun TimelineCanvas(
     val currentOnScrubFinished by rememberUpdatedState(onScrubFinished)
 
     val centerOffsetPx = (viewportWidthPx / 2f) - (positionMs * pixelsPerMs)
+    var contextMenuExpanded by remember { mutableStateOf(false) }
+    val hasContextMenu = onContextSplit != null || onContextDuplicate != null ||
+        onContextResetSpeed != null || onContextToggleLock != null || onContextDelete != null
 
     Box(
         modifier = modifier
@@ -199,6 +220,13 @@ fun TimelineCanvas(
             .background(colors.backgroundPrimary)
             .clipToBounds()
             .onSizeChanged { viewportWidthPx = it.width.toFloat() }
+            .then(
+                if (hasContextMenu) {
+                    Modifier.weshotSecondaryClick { contextMenuExpanded = true }
+                } else {
+                    Modifier
+                }
+            )
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -592,6 +620,118 @@ fun TimelineCanvas(
             playheadWidthDp = spacing.timelinePlayheadWidth,
             playheadColor = colors.borderWhite,
             modifier = Modifier.matchParentSize()
+        )
+
+        // 6. Optional horizontal scrollbar for Desktop & Web widescreen mouse scrubbing
+        if (showHorizontalScrollbar && totalDurationMs > 0L) {
+            TimelineHorizontalScrollbar(
+                positionMs = positionMs,
+                totalDurationMs = totalDurationMs,
+                onSeek = onSeek,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            )
+        }
+
+        // 7. Right-click context menu
+        if (hasContextMenu) {
+            WeshotContextMenu(
+                expanded = contextMenuExpanded,
+                onDismissRequest = { contextMenuExpanded = false },
+                actions = buildList {
+                    onContextSplit?.let {
+                        add(WeshotContextMenuAction("Split", icon = Lucide.Scissors, onClick = it))
+                    }
+                    onContextDuplicate?.let {
+                        add(WeshotContextMenuAction("Duplicate", icon = Lucide.Copy, onClick = it))
+                    }
+                    onContextResetSpeed?.let {
+                        add(WeshotContextMenuAction("Reset Speed (1x)", icon = Lucide.Gauge, onClick = it))
+                    }
+                    onContextToggleLock?.let {
+                        add(
+                            WeshotContextMenuAction(
+                                label = if (isSelectedLocked) "Unlock" else "Lock",
+                                icon = if (isSelectedLocked) Lucide.LockOpen else Lucide.Lock,
+                                onClick = it
+                            )
+                        )
+                    }
+                    onContextDelete?.let {
+                        add(
+                            WeshotContextMenuAction(
+                                label = "Delete",
+                                icon = Lucide.Trash2,
+                                isDestructive = true,
+                                enabled = canDeleteSelected,
+                                onClick = it
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimelineHorizontalScrollbar(
+    positionMs: Long,
+    totalDurationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val shapes = WeshotTheme.shapes
+    val safeTotal = totalDurationMs.coerceAtLeast(1L)
+    val fraction = (positionMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = modifier
+            .height(14.dp)
+            .background(colors.surfaceDarkest.copy(alpha = 0.92f))
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(safeTotal) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        val startFrac = (down.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        currentOnSeek((startFrac * safeTotal).roundToLong())
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                            currentOnSeek((frac * safeTotal).roundToLong())
+                        }
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(shapes.pill)
+                .background(colors.surfaceCard)
+        )
+        val thumbFraction = 0.14f
+        val usableWidthPx = (trackWidthPx * (1f - thumbFraction)).coerceAtLeast(0f)
+        val thumbOffsetPx = (fraction * usableWidthPx).roundToInt()
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbOffsetPx, 0) }
+                .fillMaxWidth(thumbFraction)
+                .height(6.dp)
+                .clip(shapes.pill)
+                .background(colors.accentPurple.copy(alpha = 0.85f))
         )
     }
 }
@@ -1224,6 +1364,7 @@ private fun TimelineTrimHandle(
             .fillMaxHeight()
             .clip(handleShape)
             .background(colors.accentPurple)
+            .pointerHoverIcon(weshotHorizontalResizePointerIcon)
             .onGloballyPositioned { handleCoords = it }
             .pointerInput(isLeading) {
                 var accumulatedDeltaPx = 0f

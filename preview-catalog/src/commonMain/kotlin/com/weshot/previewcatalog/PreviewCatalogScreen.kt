@@ -66,9 +66,11 @@ import com.weshot.core.domain.model.TextSubTab
 import com.weshot.previewcatalog.fake.FakeMediaPickerPort
 import com.weshot.previewcatalog.fake.FakeVideoPlayerPort
 import com.weshot.previewcatalog.fixture.VideoProjectFixtures
+import com.weshot.previewcatalog.preview.DesktopShortcutsShowcase
 import com.weshot.previewcatalog.preview.InteractiveSpeedCurveShowcase
 import com.weshot.previewcatalog.preview.InteractiveTextOverlayShowcase
 import com.weshot.previewcatalog.preview.InteractiveTimelineShowcase
+import com.weshot.previewcatalog.preview.InteractiveWidescreenEditorShowcase
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import kotlin.math.roundToInt
 
@@ -385,6 +387,12 @@ fun PreviewCatalogScreen(
                 CatalogSection("Text Gesture & Snapping Overlay") {
                     InteractiveTextOverlayShowcase()
                 }
+
+                CatalogSection("Widescreen 3-Pane NLE Workspace (Expanded)") {
+                    InteractiveWidescreenEditorShowcase()
+                }
+
+                DesktopShortcutsShowcase()
 
                 Spacer(modifier = Modifier.height(spacing.xxl))
             }

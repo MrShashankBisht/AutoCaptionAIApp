@@ -1,7 +1,7 @@
 # WESHOT KMP — Project State & Orchestration Ledger
 
-> **Current Phase:** Phase 8 Complete — **Timeline Icons, Engine JSON Data Flow, Item Locking, Trim/Selection/Playback Bug Fixes, Video Volume & Audio Extraction**
-> **Last Updated:** 2026-12-12
+> **Current Phase:** Phase 9 Complete — **Desktop (macOS/Windows `jvm("desktop")`) & Web (`wasmJs`) Expansion with 100% Offline Engines & Adaptive 3-Pane Widescreen UX**
+> **Last Updated:** 2026-12-13
 
 ---
 
@@ -17,6 +17,7 @@
 | **Phase 6** | `/phase-6-assembly` — Full Screen Assembly, Koin DI & Senior Security Audit | **DONE** | `./gradlew check assembleDebug :composeApp:compileKotlinIosSimulatorArm64` (iOS test binary linking excluded: host `iphonesimulator` SDK missing via `xcrun`) | `0` |
 | **Phase 7** | Feature Expansion — Multi-Video Overlays, Multi-Audio Editing, Blocking Loader, Keyframes & App Name Removal | **DONE** | `./gradlew :core:domain:jvmTest :core:database:testDebugUnitTest :core:media-engine:testDebugUnitTest :feature:projects:testDebugUnitTest :feature:editor:testDebugUnitTest :composeApp:assembleDebug :preview-catalog:assembleDebug :composeApp:compileKotlinIosSimulatorArm64` | `0` |
 | **Phase 8** | Improvements & Bug Fixes — Track/Item Icons, Engine JSON Data Flow (`EngineTimelineResponse`), Item Locking (`isLocked`), Trim Handle Anchoring, Play Transport Reliability, Single Timeline Selection, Overlay Speed, Base Video Volume & Parallel Audio Extraction (`AudioExtractorPort`) | **DONE** | `./gradlew :core:domain:jvmTest :core:database:testDebugUnitTest :core:media-engine:testDebugUnitTest :feature:projects:testDebugUnitTest :feature:editor:testDebugUnitTest :composeApp:assembleDebug :preview-catalog:assembleDebug :composeApp:compileKotlinIosSimulatorArm64` | `0` |
+| **Phase 9** | Desktop & Web Expansion — `jvm("desktop")` + `wasmJs` across all 8 modules, Room KMP OS app-data DB (`desktopMain`), IndexedDB + OPFS (`wasmJsMain`), JavaCV/FFmpeg LGPL Desktop engine + native `MenuBar`/DnD/`.icns`/`.ico`, WebGL2 + WebCodecs + local ISO-BMFF `WeshotMp4Muxer` + PWA (`manifest.json`/`sw.js`/COOP+COEP), `WeshotWindowSizeClass` 3-pane NLE & shortcuts | **DONE** | `./gradlew :core:domain:allTests :core:database:desktopTest :core:database:testDebugUnitTest :core:database:wasmJsBrowserTest :core:media-engine:desktopTest :core:media-engine:wasmJsBrowserTest :core:media-engine:testDebugUnitTest :feature:projects:desktopTest :feature:projects:wasmJsBrowserTest :feature:projects:testDebugUnitTest :feature:editor:desktopTest :feature:editor:wasmJsBrowserTest :feature:editor:testDebugUnitTest :composeApp:desktopTest :composeApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :preview-catalog:compileKotlinDesktop :preview-catalog:compileKotlinWasmJs :composeApp:wasmJsBrowserProductionWebpack :composeApp:createDistributable :composeApp:wasmJsBrowserDistribution` | `0` |
 
 ---
 
@@ -99,6 +100,14 @@
 - `com.weshot.app.di`: `weshotModules`, `initWeshotKoin`.
 - `com.weshot.app.navigation`: `WeshotApp`, `ProjectsDashboardRoute`, `MediaPickerRoute`, `EditorRoute`, `PreviewCatalogRoute`.
 - `com.weshot.app`: `WeshotApplication`, `MainActivity`, `MainViewController`.
+
+### Phase 9: Desktop (macOS/Windows) & Web (`wasmJs`) Expansion
+- [x] Updated `ARCHITECTURE_CONTRACT.md`, `gradle/libs.versions.toml`, and all 8 `build.gradle.kts` modules with `jvm("desktop")` and `wasmJs { browser { ... } }` targets, `compose.desktop.application` packaging (`.dmg` with `weshot.icns`, `.msi` with `weshot.ico`), and webpack COOP/COEP headers (`composeApp/webpack.config.d/coop-coep.js`).
+- [x] Split `:core:database` into `roomMain` (`androidMain`, `desktopMain`, `iosMain`) and `wasmJsMain`: Desktop `DatabaseFactory` uses OS-standard app-data dirs (`~/Library/Application Support/WESHOT`, `%APPDATA%/WESHOT`); Web `WebProjectRepository` uses IndexedDB (`weshot_projects_db`) + `OpfsMediaStore` (`opfs://`).
+- [x] Added `WeshotWindowSizeClass` (`Compact`, `Medium`, `Expanded`), `WeshotSplitDivider`, `WeshotContextMenu`, `WeshotCommandBus`, resize pointer icons, and hover/secondary-click modifiers in `:core:designsystem`, plus `WidescreenEditorPreview` & `DesktopShortcutsPreview` in `:preview-catalog`.
+- [x] Implemented Desktop hardware media engine (`desktopMain`) via JavaCV + LGPL FFmpeg (`DesktopVideoPlayer` with VideoToolbox/D3D11VA + CPU fallback + `javax.sound.sampled` mixer, `DesktopLutProcessor`, `DesktopFrameExtractor`, `DesktopVideoExporter` via Skia + `FFmpegFrameRecorder`, `DesktopAudioExtractor`, `DesktopMediaPicker`, `DesktopLocalMediaImporter`) and `composeApp/src/desktopMain/kotlin/com/weshot/app/Main.kt` (native `MenuBar` + OS Drag-and-Drop).
+- [x] Implemented Web local media engine (`wasmJsMain`): `WebVideoPlayer` (HTML5 `<video>`/`<audio>` + `WebGl2LutRenderer` 3D texture LUT shader + `playbackRate` speed modulation), `WebFrameExtractor`, `WebVideoExporter` (WebCodecs `VideoEncoder` + local pure-JS `WeshotMp4Muxer` + `MediaRecorder` fallback), `WebAudioExtractor` (Web Audio `decodeAudioData` -> OPFS `.wav`), `WebMediaPicker`, `WebLocalMediaImporter`, plus PWA `manifest.json` & offline `sw.js`.
+- [x] Upgraded `ProjectsDashboardScreen`, `MediaPickerScreen`, `TimelineCanvas`, and `EditorScreen` (`WidescreenEditorWorkspace`) for adaptive 3-pane NLE layout, horizontal timeline scrollbar, right-click context menus, and global `onPreviewKeyEvent` shortcuts.
 
 ---
 

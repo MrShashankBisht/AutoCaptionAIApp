@@ -9,13 +9,13 @@
 
 1. **100% Offline-First & Zero Network Access:**
    - Zero `INTERNET` or `ACCESS_NETWORK_STATE` permissions in `AndroidManifest.xml` or `Info.plist`.
-   - Zero HTTP clients, analytics SDKs, cloud auth, or remote media URLs.
-   - All fonts (OFL), icons (Lucide Apache 2.0), `.cube` 3D LUTs (CC0), and audio/SFX tracks (CC0/Pixabay) are bundled locally in `composeResources`.
+   - Zero HTTP clients, analytics SDKs, cloud auth, or remote media URLs across Android, iOS, Desktop (`jvm("desktop")`), and Web (`wasmJs`).
+   - All fonts (OFL), icons (Lucide Apache 2.0), `.cube` 3D LUTs (CC0), and audio/SFX tracks (CC0/Pixabay) are bundled locally in `composeResources` (and packaged offline for Desktop `.dmg`/`.msi` and Web PWA Service Worker cache).
 2. **SOLID & KISS Architecture:**
-   - **SRP:** UI composables render state and emit intents; state holders/use-cases compute timeline math; hardware engines (`Media3` / `AVFoundation`) only execute playback, frame extraction, and export.
-   - **OCP:** Editor tools (`Canvas`, `Filter`, `Speed`, `Text`, `Audio`) plug into a sealed `EditorTool` hierarchy without altering the core timeline engine.
-   - **DIP:** `commonMain` never imports Android (`android.*`, `androidx.media3.*`) or iOS (`platform.*`, `AVFoundation.*`, `CoreImage.*`) APIs. All platform capabilities sit behind `:core:domain` `Port` interfaces.
-   - **KISS:** One single immutable `@Serializable` `VideoProject` state tree drives the editor, Room KMP persistence, and the bounded `ArrayDeque(30)` Undo/Redo stack (`ProjectHistoryStore`).
+   - **SRP:** UI composables render state and emit intents; state holders/use-cases compute timeline math; hardware/local engines (`Media3` / `AVFoundation` / `JavaCV FFmpeg` / `WebCodecs + WebGL2`) only execute playback, frame extraction, and export.
+   - **OCP:** Editor tools (`Canvas`, `Filter`, `Speed`, `Text`, `Audio`, `Overlay`, `Keyframe`) plug into a sealed `EditorTool` hierarchy without altering the core timeline engine. Adaptive layouts use `WeshotWindowSizeClass` (`Compact`, `Medium`, `Expanded`) in `:core:designsystem` rather than forking screens per platform.
+   - **DIP:** `commonMain` never imports Android (`android.*`, `androidx.media3.*`), iOS (`platform.*`, `AVFoundation.*`, `CoreImage.*`), Desktop (`java.awt.*`, `javax.sound.*`, `org.bytedeco.*`), or Browser (`org.w3c.dom.*`, `kotlinx.browser.*`, Web APIs). All platform capabilities sit behind `:core:domain` `Port` interfaces.
+   - **KISS:** One single immutable `@Serializable` `VideoProject` state tree drives the editor, Room KMP (`androidMain`, `desktopMain`, `iosMain`) / IndexedDB+OPFS (`wasmJsMain`) persistence, and the bounded `ArrayDeque(30)` Undo/Redo stack (`ProjectHistoryStore`).
 3. **Isolated Preview Catalog:**
    - Every atomic component, dialog, slider, timeline track, speed curve, and text gesture overlay MUST have standalone `@Preview` functions inside `:preview-catalog` backed by fake ports—never mixed into production feature screens or `:composeApp` release/debug hot paths.
 
@@ -24,14 +24,16 @@
 ## 2. Gradle Multi-Module Dependency Graph
 
 ### 2.1 Target Toolchain & Versions (`gradle/libs.versions.toml`)
-- **Kotlin:** `2.1.x` (KMP targeting `androidTarget` + `iosArm64` / `iosSimulatorArm64`)
-- **Compose Multiplatform:** `1.7.x` (`composeResources`, Material3 base primitives only where wrapped by `:core:designsystem`)
+- **Kotlin:** `2.2.x` (KMP targeting `androidTarget`, `iosX64` / `iosArm64` / `iosSimulatorArm64`, `jvm("desktop")`, and `wasmJs { browser { ... } }`)
+- **Compose Multiplatform:** `1.7.x` (`composeResources`, `compose.desktop`, `wasmJs` Skiko canvas, Material3 base primitives wrapped by `:core:designsystem`)
 - **DI:** Koin `4.x` (`koin-core`, `koin-compose`, `koin-compose-viewmodel`)
-- **Database:** Room KMP (`androidx.room:room-runtime`, `androidx.sqlite:sqlite-bundled`)
-- **Serialization & Async:** `kotlinx-serialization-json`, `kotlinx-coroutines-core`, `kotlinx-datetime`
+- **Database:** Room KMP (`androidx.room:room-runtime`, `androidx.sqlite:sqlite-bundled`) in `roomMain` (`androidMain`, `desktopMain`, `iosMain`); IndexedDB + OPFS (`WebProjectRepository`) in `wasmJsMain`
+- **Serialization & Async:** `kotlinx-serialization-json`, `kotlinx-coroutines-core`, `kotlinx-datetime`, `kotlinx-browser` (`wasmJsMain`)
 - **Icons:** Lucide Compose Icons (Apache 2.0)
 - **Android Engine:** Jetpack Media3 (`media3-exoplayer`, `media3-transformer`, `media3-effect`, `media3-common`)
 - **iOS Engine:** Native `AVFoundation`, `CoreImage` (`CIFilter.colorCubeWithColorSpace`), `Photos` (`PHPhotoLibrary` / `PHAsset`)
+- **Desktop Engine (`desktopMain`):** JavaCV + FFmpeg LGPL (`org.bytedeco:javacv`, `org.bytedeco:ffmpeg-platform`), VideoToolbox / DXVA2 / D3D11 hardware decode with CPU fallback, `javax.sound.sampled` audio mixer, `AWT FileDialog` & Drag-and-Drop
+- **Web Engine (`wasmJsMain`):** HTML5 `<video>`, Web Audio API, WebGL2 3D LUT shader pipeline, WebCodecs (`VideoEncoder`/`AudioEncoder`) + local JS ISO-BMFF `mp4-muxer`, OPFS (`Origin Private File System`), PWA `manifest.json` + offline Service Worker (`sw.js`)
 
 ### 2.2 Module Dependency DAG
 
@@ -62,10 +64,10 @@
 
 | Module | Allowed Internal Dependencies | Forbidden Dependencies (Enforced) |
 | :--- | :--- | :--- |
-| `:core:domain` | **None** (Pure Kotlin `commonMain`: stdlib, `coroutines`, `serialization`, `datetime`) | Compose, Material, Android SDK, iOS Foundation/UIKit, Room, Media3 |
+| `:core:domain` | **None** (Pure Kotlin `commonMain`: stdlib, `coroutines`, `serialization`, `datetime`) | Compose, Material, Android SDK, iOS Foundation/UIKit, AWT/Swing/FFmpeg, Browser DOM/JS, Room, Media3 |
 | `:core:designsystem` | `:core:domain` (only if pure UI enums/models are shared; prefer self-contained UI models), Compose Multiplatform, `composeResources`, Lucide Icons | `:core:database`, `:core:media-engine`, `:feature:*`, platform video SDKs |
-| `:core:database` | `:core:domain`, Room KMP, SQLite Bundled | `:core:designsystem`, `:core:media-engine`, `:feature:*` |
-| `:core:media-engine` | `:core:domain` (+ `expect/actual` Media3 on Android, AVFoundation/CoreImage on iOS) | `:core:database`, `:core:designsystem`, `:feature:*` |
+| `:core:database` | `:core:domain`, Room KMP + SQLite Bundled (`roomMain`: Android/Desktop/iOS), Browser IndexedDB/OPFS (`wasmJsMain`) | `:core:designsystem`, `:core:media-engine`, `:feature:*` |
+| `:core:media-engine` | `:core:domain` (`Media3` on Android, `AVFoundation`/`CoreImage` on iOS, `JavaCV`/`FFmpeg` on Desktop, `WebGL2`/`WebCodecs`/OPFS on WasmJs) | `:core:database`, `:core:designsystem`, `:feature:*` |
 | `:feature:projects` | `:core:domain`, `:core:designsystem`, `:core:database` (via repository interfaces) | `:feature:editor`, `:core:media-engine` implementation classes |
 | `:feature:editor` | `:core:domain`, `:core:designsystem`, `:core:database` (via repository interfaces) | `:feature:projects`, `:core:media-engine` implementation classes |
 | `:preview-catalog` | `:core:domain`, `:core:designsystem`, `:feature:editor`, `:feature:projects` (composables only via fake ports) | `:core:media-engine`, `:core:database` |
@@ -433,5 +435,20 @@ composeResources/
   - Pure Kotlin in `:core:domain` backed by `ArrayDeque<VideoProject>` capped at **30 snapshots** (`maxHistorySize = 30`).
   - Every committed tool action (`✓` or discrete timeline mutation) pushes a new snapshot and clears the redo stack; continuous slider/drag gestures emit live preview updates and commit once on gesture end (`onDragStopped`).
 - **Auto-Save (`:core:database`):**
-  - `ProjectEntity` stores indexed metadata (`id`, `title`, `updatedAtEpochMs`, `durationMs`, `coverUri`) + serialized JSON blob of `VideoProject` in Room KMP (`sqlite-bundled`).
+  - `ProjectEntity` stores indexed metadata (`id`, `title`, `updatedAtEpochMs`, `durationMs`, `coverUri`) + serialized JSON blob of `VideoProject` in Room KMP (`sqlite-bundled`) on Android, iOS, and Desktop (`~/Library/Application Support/WESHOT` on macOS, `%APPDATA%/WESHOT` on Windows).
+  - On Web (`wasmJsMain`), `WebProjectRepository` persists serialized `VideoProject` records in **IndexedDB** (`weshot_db` / `projects`) and local imported media blobs in **OPFS** (`opfs://...`) so drafts survive offline reloads.
   - `EditorViewModel` debounces `VideoProject` persistence every `800ms` and flushes immediately on `✓` commit or export.
+
+---
+
+## 8. Desktop (`jvm("desktop")`) & Web (`wasmJs`) Adaptive UX Contract
+
+- **WindowSizeClass (`:core:designsystem`):**
+  - `Compact` (`< 600.dp`): Existing mobile portrait single-column layout.
+  - `Medium` (`600.dp..839.dp`): Adaptive tablet/half-window multi-column project grid and expanded preview spacing.
+  - `Expanded` (`>= 840.dp`): Pro NLE **3-Pane Widescreen Workspace** in `:feature:editor` (Left: Media Bin / Bundled Audio / LUT & Text Presets; Center: Scalable Video Preview Canvas + Transport; Right: Context-sensitive Inspector Panel; Bottom full width: Multi-track Timeline with horizontal scrollbar, zoom slider, and right-click context menus).
+- **Desktop & Web Input Ergonomics:**
+  - Global `onPreviewKeyEvent` shortcuts (`Space` Play/Pause, `Cmd/Ctrl+Z` Undo, `Cmd/Ctrl+Shift+Z` Redo, `S` Split at playhead, `Delete`/`Backspace` remove selected item, `Left`/`Right` step 1 frame, `Cmd/Ctrl+E` Export).
+  - Pointer hover highlights, horizontal/vertical resize cursors on trim handles and `WeshotSplitDivider`, and right-click context menus (`Split`, `Duplicate`, `Reset Speed`, `Lock/Unlock`, `Delete`).
+  - Native macOS/Windows `MenuBar` (`File`, `Edit`, `View`) and OS file Drag-and-Drop in `composeApp/src/desktopMain`.
+  - Web webpack/Vite dev server headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), PWA `manifest.json`, and offline Service Worker (`sw.js`) in `composeApp/src/wasmJsMain`.

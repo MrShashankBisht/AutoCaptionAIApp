@@ -32,6 +32,7 @@ import com.weshot.core.domain.port.ExportProgress
 import com.weshot.core.domain.port.ExportResolution
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalAudioItem
+import com.weshot.core.domain.port.LocalMediaImporterPort
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.MediaPickerPort
 import com.weshot.core.domain.port.MediaType
@@ -149,6 +150,7 @@ class EditorViewModel(
     val frameExtractor: FrameExtractorPort,
     private val mediaPicker: MediaPickerPort? = null,
     private val audioExtractor: AudioExtractorPort? = null,
+    private val localMediaImporter: LocalMediaImporterPort? = null,
     private val splitVideoClip: SplitVideoClipUseCase = SplitVideoClipUseCase(),
     private val trimVideoClip: TrimVideoClipUseCase = TrimVideoClipUseCase(),
     val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
@@ -1107,8 +1109,31 @@ class EditorViewModel(
         commitAndSync(updated)
     }
 
+    val canImportLocalFiles: Boolean
+        get() = localMediaImporter != null
+
+    fun importLocalFilesToBin() {
+        val importer = localMediaImporter ?: return
+        viewModelScope.launch {
+            runCatching { importer.importLocalMedia() }
+                .onSuccess { refreshDeviceLibraryAccess() }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Unable to import local files") }
+                }
+        }
+    }
+
     fun applyQuickSpeed(multiplier: Float) {
         commitSpeedCurve(SpeedPoint.defaultCurve(multiplier))
+    }
+
+    fun resetSelectedSpeed() {
+        val ov = _uiState.value.selectedOverlay
+        if (ov != null) {
+            applyOverlayQuickSpeed(ov.id, 1.0f)
+        } else {
+            applyQuickSpeed(1.0f)
+        }
     }
 
     fun previewOverlaySpeedCurve(overlayId: String, curve: List<SpeedPoint>) {

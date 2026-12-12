@@ -1,4 +1,7 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.targets.js.webpack.KotlinWebpackConfig
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -13,6 +16,36 @@ kotlin {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
+    }
+
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        outputModuleName = "weshotApp"
+        browser {
+            val rootDirPath = project.rootDir.path
+            val projectDirPath = project.projectDir.path
+            commonWebpackConfig {
+                outputFileName = "weshotApp.js"
+                devServer = (devServer ?: KotlinWebpackConfig.DevServer()).apply {
+                    static = (static ?: mutableListOf()).apply {
+                        add(rootDirPath)
+                        add(projectDirPath)
+                    }
+                }
+            }
+            testTask {
+                useKarma {
+                    useChromeHeadless()
+                }
+            }
+        }
+        binaries.executable()
     }
 
     listOf(
@@ -31,6 +64,15 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.koin.android)
         }
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
+        wasmJsMain.dependencies {
+            implementation(libs.kotlinx.browser)
+        }
         commonMain.dependencies {
             implementation(projects.core.domain)
             implementation(projects.core.designsystem)
@@ -48,6 +90,10 @@ kotlin {
             implementation(libs.koin.core)
             implementation(libs.koin.compose)
             implementation(libs.koin.compose.viewmodel)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }
@@ -76,5 +122,39 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.weshot.app.MainKt"
+        val currentJavaHome = file(System.getProperty("java.home"))
+        if (!file("$currentJavaHome/bin/jpackage").exists() && !file("$currentJavaHome/bin/jpackage.exe").exists()) {
+            val envJavaHome = System.getenv("JAVA_HOME")?.let { file(it) }
+            val temurinHome = file("/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home")
+            when {
+                envJavaHome != null && file("$envJavaHome/bin/jpackage").exists() -> javaHome = envJavaHome.absolutePath
+                file("$temurinHome/bin/jpackage").exists() -> javaHome = temurinHome.absolutePath
+            }
+        }
+        nativeDistributions {
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            packageName = "WESHOT"
+            packageVersion = "1.0.0"
+            description = "WESHOT Offline Video Editor"
+            vendor = "WESHOT"
+
+            macOS {
+                bundleID = "com.weshot.app"
+                dockName = "WESHOT"
+                iconFile.set(project.file("src/desktopMain/resources/icons/weshot.icns"))
+            }
+            windows {
+                menuGroup = "WESHOT"
+                shortcut = true
+                perUserInstall = true
+                iconFile.set(project.file("src/desktopMain/resources/icons/weshot.ico"))
+            }
+        }
     }
 }

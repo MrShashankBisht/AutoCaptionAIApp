@@ -57,6 +57,7 @@ val projectsModule: Module = module {
             mediaPicker = get(),
             frameExtractor = get(),
             projectRepository = get(),
+            localMediaImporter = getOrNull(),
             evaluateSpeedCurve = get()
         )
     }
@@ -72,6 +73,7 @@ val editorModule: Module = module {
             frameExtractor = get(),
             mediaPicker = get(),
             audioExtractor = get(),
+            localMediaImporter = getOrNull(),
             splitVideoClip = get(),
             trimVideoClip = get(),
             evaluateSpeedCurve = get(),
