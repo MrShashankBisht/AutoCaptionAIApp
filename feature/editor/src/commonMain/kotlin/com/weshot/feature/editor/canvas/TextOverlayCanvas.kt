@@ -538,7 +538,7 @@ private fun StyledTextLayerContent(
             )
         }
 
-        if (isSelected) {
+        if (isSelected && !layer.isLocked) {
             // Top-left, Top-right, Bottom-left neutral handles + Bottom-right interactive resize handle
             val handleSize = 10.dp
             SelectionCornerDot(

@@ -24,6 +24,9 @@ class TrimVideoClipUseCase(
         }
 
         val clip = project.clips[clipIndex]
+        if (clip.isLocked) {
+            return Result.failure(IllegalStateException("Clip '${clip.id}' is locked"))
+        }
         val minDuration = VideoClip.MIN_CLIP_DURATION_MS
 
         val (clampedStart, clampedEnd) = when {

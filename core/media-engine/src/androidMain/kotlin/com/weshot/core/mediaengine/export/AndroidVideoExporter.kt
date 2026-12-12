@@ -67,7 +67,7 @@ class AndroidVideoExporter(
 
     private var activeTransformer: Transformer? = null
     private val textOverlayRenderer = AndroidTextOverlayRenderer(context, evaluateKeyframes)
-    private val videoOverlayRenderer = AndroidVideoOverlayRenderer(context, evaluateKeyframes)
+    private val videoOverlayRenderer = AndroidVideoOverlayRenderer(context, evaluateKeyframes, evaluateSpeedCurve)
 
     override fun exportProject(project: VideoProject, config: ExportConfig): Flow<ExportProgress> = callbackFlow {
         if (project.clips.isEmpty()) {
@@ -193,7 +193,7 @@ class AndroidVideoExporter(
 
             val videoEffects = buildList<Effect> {
                 if (hasNonDefaultSpeed(clip.speedCurve)) {
-                    add(SpeedChangeEffect(ClipSpeedProvider(clip)))
+                    add(SpeedChangeEffect(CurveSpeedProvider(clip.sourceTrimmedDurationMs, clip.speedCurve)))
                 }
                 lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)?.let(::add)
                 add(presentationEffect)
@@ -269,16 +269,22 @@ class AndroidVideoExporter(
                     )
                     .build()
 
+                val effectiveOverlayDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
                 val audioProcessor = GainAndFadeAudioProcessor(
                     baseVolume = overlay.volume,
-                    durationMs = overlay.trimmedDurationMs,
+                    durationMs = effectiveOverlayDur,
                     fadeInMs = overlay.fadeInMs,
                     fadeOutMs = overlay.fadeOutMs
                 )
+                val overlayAudioEffects = buildList<Effect> {
+                    if (hasNonDefaultSpeed(overlay.speedCurve)) {
+                        add(SpeedChangeEffect(CurveSpeedProvider(overlay.trimmedDurationMs, overlay.speedCurve)))
+                    }
+                }
 
                 val editedOverlayAudio = EditedMediaItem.Builder(overlayAudioItem)
                     .setRemoveVideo(true)
-                    .setEffects(Effects(listOf(audioProcessor), emptyList()))
+                    .setEffects(Effects(listOf(audioProcessor), overlayAudioEffects))
                     .build()
 
                 val overlayAudioSeq = EditedMediaItemSequence.Builder()
@@ -357,16 +363,17 @@ class AndroidVideoExporter(
         }
     }
 
-    private inner class ClipSpeedProvider(
-        private val clip: VideoClip
+    private inner class CurveSpeedProvider(
+        sourceTrimmedDurationMs: Long,
+        private val speedCurve: List<SpeedPoint>
     ) : SpeedProvider {
-        private val durationUs = clip.sourceTrimmedDurationMs * 1_000L
-        private val isConstant = clip.speedCurve.map { it.speedMultiplier }.distinct().size <= 1
+        private val durationUs = sourceTrimmedDurationMs * 1_000L
+        private val isConstant = speedCurve.map { it.speedMultiplier }.distinct().size <= 1
 
         override fun getSpeed(timeUs: Long): Float {
             if (durationUs <= 0L) return 1.0f
             val normalized = (timeUs.toFloat() / durationUs.toFloat()).coerceIn(0f, 1f)
-            return evaluateSpeedCurve.interpolateSpeed(clip.speedCurve, normalized)
+            return evaluateSpeedCurve.interpolateSpeed(speedCurve, normalized)
         }
 
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {

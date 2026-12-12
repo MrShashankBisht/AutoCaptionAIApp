@@ -2,6 +2,8 @@ package com.weshot.feature.editor
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.weshot.core.domain.engine.ApplyEngineTimelineUseCase
+import com.weshot.core.domain.engine.EngineApplyMode
 import com.weshot.core.domain.history.EditorSnapshot
 import com.weshot.core.domain.history.ProjectHistoryStore
 import com.weshot.core.domain.model.AspectRatio
@@ -23,6 +25,7 @@ import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoOverlaySubTab
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.AudioExtractorPort
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportFps
 import com.weshot.core.domain.port.ExportProgress
@@ -105,6 +108,31 @@ data class EditorUiState(
 
     val selectedAudioClip: AudioClip?
         get() = project?.audioClips?.firstOrNull { it.id == selectedAudioClipId }
+
+    val isSelectedItemLocked: Boolean
+        get() = when {
+            selectedOverlayId != null -> selectedOverlay?.isLocked == true
+            selectedTextLayerId != null -> selectedTextLayer?.isLocked == true
+            selectedAudioClipId != null -> selectedAudioClip?.isLocked == true
+            selectedClipId != null -> project?.clips?.firstOrNull { it.id == selectedClipId }?.isLocked == true
+            else -> false
+        }
+
+    val hasSelectedTimelineItem: Boolean
+        get() = selectedOverlayId != null ||
+            selectedTextLayerId != null ||
+            selectedAudioClipId != null ||
+            selectedClipId != null
+
+    val canDeleteSelectedItem: Boolean
+        get() = when {
+            isSelectedItemLocked -> false
+            selectedOverlayId != null -> true
+            selectedTextLayerId != null -> true
+            selectedAudioClipId != null -> true
+            selectedClipId != null -> (project?.clips?.size ?: 0) > 1
+            else -> false
+        }
 }
 
 /**
@@ -120,6 +148,7 @@ class EditorViewModel(
     private val videoExporter: VideoExporterPort,
     val frameExtractor: FrameExtractorPort,
     private val mediaPicker: MediaPickerPort? = null,
+    private val audioExtractor: AudioExtractorPort? = null,
     private val splitVideoClip: SplitVideoClipUseCase = SplitVideoClipUseCase(),
     private val trimVideoClip: TrimVideoClipUseCase = TrimVideoClipUseCase(),
     val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
@@ -127,6 +156,7 @@ class EditorViewModel(
     private val reorderClips: ReorderClipsUseCase = ReorderClipsUseCase(),
     val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase(),
     private val updateVideoOverlay: UpdateVideoOverlayUseCase = UpdateVideoOverlayUseCase(),
+    private val applyEngineTimeline: ApplyEngineTimelineUseCase = ApplyEngineTimelineUseCase(),
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
@@ -184,9 +214,9 @@ class EditorViewModel(
                         isLoading = false,
                         snapshot = store.state.value,
                         selectedClipId = normalized.clips.firstOrNull()?.id,
-                        selectedOverlayId = normalized.videoOverlays.firstOrNull()?.id,
-                        selectedTextLayerId = normalized.textLayers.firstOrNull()?.id,
-                        selectedAudioClipId = normalized.audioClips.firstOrNull()?.id
+                        selectedOverlayId = null,
+                        selectedTextLayerId = null,
+                        selectedAudioClipId = null
                     )
                 }
 
@@ -198,15 +228,19 @@ class EditorViewModel(
     private fun syncSnapshotFromStore() {
         val snapshot = historyStore?.state?.value ?: return
         _uiState.update { state ->
-            val validClipId = snapshot.project.clips
-                .firstOrNull { it.id == state.selectedClipId }?.id
-                ?: snapshot.project.clips.firstOrNull()?.id
             val validOverlayId = snapshot.project.videoOverlays
                 .firstOrNull { it.id == state.selectedOverlayId }?.id
             val validTextId = snapshot.project.textLayers
                 .firstOrNull { it.id == state.selectedTextLayerId }?.id
             val validAudioId = snapshot.project.audioClips
                 .firstOrNull { it.id == state.selectedAudioClipId }?.id
+            val hasNonClipSelection = validOverlayId != null || validTextId != null || validAudioId != null
+            val validClipId = if (hasNonClipSelection) {
+                null
+            } else {
+                snapshot.project.clips.firstOrNull { it.id == state.selectedClipId }?.id
+                    ?: snapshot.project.clips.firstOrNull()?.id
+            }
             state.copy(
                 snapshot = snapshot,
                 selectedClipId = validClipId,
@@ -340,33 +374,65 @@ class EditorViewModel(
 
     fun selectClip(clipId: String?) {
         _uiState.update { state ->
-            state.copy(
-                selectedClipId = clipId,
-                keyframeTargetType = if (clipId != null) KeyframeTargetType.MAIN_CLIP else state.keyframeTargetType
-            )
+            if (clipId != null) {
+                state.copy(
+                    selectedClipId = clipId,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = null,
+                    selectedAudioClipId = null,
+                    keyframeTargetType = KeyframeTargetType.MAIN_CLIP
+                )
+            } else {
+                state.copy(selectedClipId = null)
+            }
         }
     }
 
     fun selectOverlay(overlayId: String?) {
         _uiState.update { state ->
-            state.copy(
-                selectedOverlayId = overlayId,
-                keyframeTargetType = if (overlayId != null) KeyframeTargetType.VIDEO_OVERLAY else state.keyframeTargetType
-            )
+            if (overlayId != null) {
+                state.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = overlayId,
+                    selectedTextLayerId = null,
+                    selectedAudioClipId = null,
+                    keyframeTargetType = KeyframeTargetType.VIDEO_OVERLAY
+                )
+            } else {
+                state.copy(selectedOverlayId = null)
+            }
         }
     }
 
     fun selectTextLayer(layerId: String?) {
         _uiState.update { state ->
-            state.copy(
-                selectedTextLayerId = layerId,
-                keyframeTargetType = if (layerId != null) KeyframeTargetType.TEXT else state.keyframeTargetType
-            )
+            if (layerId != null) {
+                state.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = layerId,
+                    selectedAudioClipId = null,
+                    keyframeTargetType = KeyframeTargetType.TEXT
+                )
+            } else {
+                state.copy(selectedTextLayerId = null)
+            }
         }
     }
 
     fun selectAudioClip(audioId: String?) {
-        _uiState.update { it.copy(selectedAudioClipId = audioId) }
+        _uiState.update { state ->
+            if (audioId != null) {
+                state.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = null,
+                    selectedAudioClipId = audioId
+                )
+            } else {
+                state.copy(selectedAudioClipId = null)
+            }
+        }
     }
 
     // endregion
@@ -388,7 +454,10 @@ class EditorViewModel(
                     } else {
                         _uiState.update {
                             it.copy(
+                                selectedClipId = null,
+                                selectedOverlayId = null,
                                 selectedTextLayerId = activeLayerId,
+                                selectedAudioClipId = null,
                                 keyframeTargetType = KeyframeTargetType.TEXT
                             )
                         }
@@ -403,8 +472,27 @@ class EditorViewModel(
                     if (activeOverlayId != null) {
                         _uiState.update {
                             it.copy(
+                                selectedClipId = null,
                                 selectedOverlayId = activeOverlayId,
+                                selectedTextLayerId = null,
+                                selectedAudioClipId = null,
                                 keyframeTargetType = KeyframeTargetType.VIDEO_OVERLAY
+                            )
+                        }
+                    }
+                }
+                tool
+            }
+            is EditorTool.Audio -> {
+                if (currentProject != null && _uiState.value.selectedAudioClipId == null) {
+                    val firstAudioId = currentProject.audioClips.firstOrNull()?.id
+                    if (firstAudioId != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedClipId = null,
+                                selectedOverlayId = null,
+                                selectedTextLayerId = null,
+                                selectedAudioClipId = firstAudioId
                             )
                         }
                     }
@@ -539,6 +627,294 @@ class EditorViewModel(
 
     // region Timeline Clip Operations
 
+    fun duplicateSelectedItem() {
+        val state = _uiState.value
+        when {
+            state.selectedOverlayId != null -> duplicateVideoOverlay(state.selectedOverlayId)
+            state.selectedTextLayerId != null -> duplicateTextLayer(state.selectedTextLayerId)
+            state.selectedAudioClipId != null -> duplicateAudioClip(state.selectedAudioClipId)
+            else -> duplicateSelectedClip()
+        }
+    }
+
+    fun deleteSelectedItem() {
+        val state = _uiState.value
+        if (state.isSelectedItemLocked) {
+            _uiState.update { it.copy(errorMessage = "Item is locked. Unlock it to delete.") }
+            return
+        }
+        when {
+            state.selectedOverlayId != null -> deleteVideoOverlay(state.selectedOverlayId)
+            state.selectedTextLayerId != null -> deleteTextLayer(state.selectedTextLayerId)
+            state.selectedAudioClipId != null -> deleteAudioClip(state.selectedAudioClipId)
+            else -> deleteSelectedClip()
+        }
+    }
+
+    fun toggleLockSelectedItem() {
+        val state = _uiState.value
+        when {
+            state.selectedOverlayId != null -> toggleOverlayLock(state.selectedOverlayId)
+            state.selectedTextLayerId != null -> toggleTextLock(state.selectedTextLayerId)
+            state.selectedAudioClipId != null -> toggleAudioLock(state.selectedAudioClipId)
+            else -> {
+                val clipId = state.selectedClip?.id ?: return
+                toggleClipLock(clipId)
+            }
+        }
+    }
+
+    fun toggleClipLock(clipId: String) {
+        val store = historyStore ?: return
+        val updated = updateClipInProject(store.currentProject, clipId) { clip ->
+            clip.copy(isLocked = !clip.isLocked)
+        }
+        val nowLocked = updated.clips.firstOrNull { it.id == clipId }?.isLocked == true
+        commitAndSync(updated)
+        _uiState.update { it.copy(statusMessage = if (nowLocked) "Video clip locked" else "Video clip unlocked") }
+    }
+
+    fun toggleOverlayLock(overlayId: String) {
+        val store = historyStore ?: return
+        updateVideoOverlay.updateOverlay(store.currentProject, overlayId, nowEpochMs()) { ov ->
+            ov.copy(isLocked = !ov.isLocked)
+        }.onSuccess { updated ->
+            val nowLocked = updated.videoOverlays.firstOrNull { it.id == overlayId }?.isLocked == true
+            commitAndSync(updated)
+            _uiState.update { it.copy(statusMessage = if (nowLocked) "Overlay locked" else "Overlay unlocked") }
+        }
+    }
+
+    fun toggleTextLock(layerId: String) {
+        val store = historyStore ?: return
+        updateTextLayer.updateTextLayer(store.currentProject, layerId, nowEpochMs()) { layer ->
+            layer.copy(isLocked = !layer.isLocked)
+        }.onSuccess { updated ->
+            val nowLocked = updated.textLayers.firstOrNull { it.id == layerId }?.isLocked == true
+            commitAndSync(updated)
+            _uiState.update { it.copy(statusMessage = if (nowLocked) "Text locked" else "Text unlocked") }
+        }
+    }
+
+    fun toggleAudioLock(audioId: String) {
+        val store = historyStore ?: return
+        val updated = updateAudioInProject(store.currentProject, audioId) { audio ->
+            audio.copy(isLocked = !audio.isLocked)
+        }
+        val nowLocked = updated.audioClips.firstOrNull { it.id == audioId }?.isLocked == true
+        commitAndSync(updated)
+        _uiState.update { it.copy(statusMessage = if (nowLocked) "Audio locked" else "Audio unlocked") }
+    }
+
+    fun previewClipVolume(clipId: String, volume: Float) {
+        val store = historyStore ?: return
+        val clip = store.currentProject.clips.firstOrNull { it.id == clipId } ?: return
+        if (clip.isLocked) return
+        val clamped = volume.coerceIn(0f, 1f)
+        val previewed = updateClipInProject(store.currentProject, clipId) {
+            it.copy(volume = clamped, isMuted = clamped <= 0.001f)
+        }
+        previewAndSync(previewed)
+    }
+
+    fun commitClipVolume() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        store.commit(current)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(current, busyLabel = null)
+    }
+
+    fun toggleClipMute(clipId: String) {
+        val store = historyStore ?: return
+        val clip = store.currentProject.clips.firstOrNull { it.id == clipId } ?: return
+        if (clip.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Video clip is locked. Unlock it to change audio.") }
+            return
+        }
+        val updated = updateClipInProject(store.currentProject, clipId) {
+            val nextMuted = !it.isMuted
+            it.copy(
+                isMuted = nextMuted,
+                volume = if (!nextMuted && it.volume <= 0.01f) 1.0f else it.volume
+            )
+        }
+        commitAndSync(updated)
+    }
+
+    fun extractAudioFromSelectedVideo() {
+        val store = historyStore ?: return
+        val state = _uiState.value
+        val targetOverlay = state.selectedOverlay
+        if (targetOverlay != null) {
+            if (targetOverlay.isLocked) {
+                _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to extract audio.") }
+                return
+            }
+            extractAudioFromOverlay(targetOverlay)
+            return
+        }
+        val targetClip = state.selectedClip ?: return
+        if (targetClip.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Video clip is locked. Unlock it to extract audio.") }
+            return
+        }
+        extractAudioFromClip(targetClip)
+    }
+
+    private fun extractAudioFromClip(clip: VideoClip) {
+        val store = historyStore ?: return
+        viewModelScope.launch {
+            runBusyTask("Extracting audio track...") {
+                val clipIndex = store.currentProject.clips.indexOfFirst { it.id == clip.id }
+                val label = if (clipIndex >= 0) "Video ${clipIndex + 1} Audio" else "Extracted Audio"
+                val extractedResult = if (audioExtractor != null) {
+                    audioExtractor.extractAudioFromVideo(
+                        sourceUri = clip.sourceUri,
+                        outputId = nextId("ext"),
+                        title = label
+                    )
+                } else {
+                    Result.success(
+                        com.weshot.core.domain.port.ExtractedAudioResult(
+                            audioUri = clip.sourceUri,
+                            durationMs = clip.sourceDurationMs,
+                            title = label
+                        )
+                    )
+                }
+                extractedResult.onSuccess { extracted ->
+                    val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+                        .coerceAtLeast(AudioClip.MIN_DURATION_MS)
+                    val startMs = clip.timelineStartMs.coerceAtLeast(0L)
+                    val endMs = (startMs + effDur).coerceAtLeast(startMs + AudioClip.MIN_DURATION_MS)
+                    val audioClip = AudioClip(
+                        id = nextId("audio"),
+                        assetPath = extracted.audioUri,
+                        title = extracted.title,
+                        category = AudioCategory.EXTRACTED,
+                        startMs = startMs,
+                        endMs = endMs,
+                        sourceDurationMs = extracted.durationMs.coerceAtLeast(clip.sourceDurationMs),
+                        sourceStartMs = clip.trimStartMs.coerceIn(0L, (extracted.durationMs - AudioClip.MIN_DURATION_MS).coerceAtLeast(0L)),
+                        volume = clip.volume.coerceIn(0.1f, 1.0f),
+                        isMuted = false,
+                        fadeInMs = 0L,
+                        fadeOutMs = 0L,
+                        isSfx = false
+                    )
+                    val latest = store.currentProject
+                    val mutedProject = updateClipInProject(latest, clip.id) { it.copy(isMuted = true) }
+                    val updated = mutedProject.copy(
+                        audioClips = mutedProject.audioClips + audioClip,
+                        updatedAtEpochMs = nowEpochMs()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            selectedClipId = null,
+                            selectedOverlayId = null,
+                            selectedTextLayerId = null,
+                            selectedAudioClipId = audioClip.id,
+                            statusMessage = "Audio extracted to parallel track"
+                        )
+                    }
+                    commitAndSync(updated, busyLabel = null)
+                }.onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Unable to extract audio from video") }
+                }
+            }
+        }
+    }
+
+    private fun extractAudioFromOverlay(overlay: VideoOverlay) {
+        val store = historyStore ?: return
+        viewModelScope.launch {
+            runBusyTask("Extracting overlay audio...") {
+                val label = "${overlay.title} Audio"
+                val extractedResult = if (audioExtractor != null) {
+                    audioExtractor.extractAudioFromVideo(
+                        sourceUri = overlay.sourceUri,
+                        outputId = nextId("ext"),
+                        title = label
+                    )
+                } else {
+                    Result.success(
+                        com.weshot.core.domain.port.ExtractedAudioResult(
+                            audioUri = overlay.sourceUri,
+                            durationMs = overlay.sourceDurationMs,
+                            title = label
+                        )
+                    )
+                }
+                extractedResult.onSuccess { extracted ->
+                    val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+                        .coerceAtLeast(AudioClip.MIN_DURATION_MS)
+                    val startMs = overlay.timelineStartMs.coerceAtLeast(0L)
+                    val endMs = (startMs + effDur).coerceAtLeast(startMs + AudioClip.MIN_DURATION_MS)
+                    val audioClip = AudioClip(
+                        id = nextId("audio"),
+                        assetPath = extracted.audioUri,
+                        title = extracted.title,
+                        category = AudioCategory.EXTRACTED,
+                        startMs = startMs,
+                        endMs = endMs,
+                        sourceDurationMs = extracted.durationMs.coerceAtLeast(overlay.sourceDurationMs),
+                        sourceStartMs = overlay.trimStartMs.coerceIn(0L, (extracted.durationMs - AudioClip.MIN_DURATION_MS).coerceAtLeast(0L)),
+                        volume = overlay.volume.coerceIn(0.1f, 1.0f),
+                        isMuted = false,
+                        fadeInMs = overlay.fadeInMs,
+                        fadeOutMs = overlay.fadeOutMs,
+                        isSfx = false
+                    )
+                    val latest = store.currentProject
+                    val mutedProject = updateVideoOverlay.updateOverlay(latest, overlay.id, nowEpochMs()) {
+                        it.copy(isMuted = true)
+                    }.getOrElse { latest }
+                    val updated = mutedProject.copy(
+                        audioClips = mutedProject.audioClips + audioClip,
+                        updatedAtEpochMs = nowEpochMs()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            selectedClipId = null,
+                            selectedOverlayId = null,
+                            selectedTextLayerId = null,
+                            selectedAudioClipId = audioClip.id,
+                            statusMessage = "Overlay audio extracted to parallel track"
+                        )
+                    }
+                    commitAndSync(updated, busyLabel = null)
+                }.onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Unable to extract audio from overlay") }
+                }
+            }
+        }
+    }
+
+    fun applyEngineTimelineJson(
+        rawJson: String,
+        mode: EngineApplyMode = EngineApplyMode.MERGE
+    ): Result<VideoProject> {
+        val store = historyStore ?: return Result.failure(IllegalStateException("Project not loaded"))
+        return applyEngineTimeline.applyJsonToProject(
+            project = store.currentProject,
+            rawJson = rawJson,
+            mode = mode,
+            updatedAtEpochMs = nowEpochMs()
+        ).onSuccess { updated ->
+            commitAndSync(updated)
+            flushSave(updated, markConfirmed = false)
+            _uiState.update { it.copy(statusMessage = "Timeline updated from JSON engine") }
+        }.onFailure { err ->
+            _uiState.update { it.copy(errorMessage = err.message ?: "Invalid engine JSON payload") }
+        }
+    }
+
+    fun exportEngineTimelineJson(): String? {
+        val project = historyStore?.currentProject ?: return null
+        return applyEngineTimeline.exportToResponseJson(project)
+    }
+
     fun splitSelectedOrPlayheadClip() {
         val store = historyStore ?: return
         val posMs = playbackState.value.positionMs
@@ -547,7 +923,7 @@ class EditorViewModel(
             playheadTimelineMs = posMs,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            commitAndSync(updated, busyLabel = "Splitting clip...")
+            commitAndSync(updated)
         }.onFailure { error ->
             _uiState.update { it.copy(errorMessage = error.message ?: "Unable to split clip at playhead") }
         }
@@ -562,7 +938,7 @@ class EditorViewModel(
             newClipId = nextId("clip"),
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            commitAndSync(updated, busyLabel = "Duplicating clip...")
+            commitAndSync(updated)
         }.onFailure { error ->
             _uiState.update { it.copy(errorMessage = error.message ?: "Unable to duplicate clip") }
         }
@@ -576,7 +952,7 @@ class EditorViewModel(
             clipId = clipId,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            commitAndSync(updated, busyLabel = "Updating timeline...")
+            commitAndSync(updated)
         }.onFailure { error ->
             _uiState.update { it.copy(errorMessage = error.message ?: "Cannot delete last remaining clip") }
         }
@@ -601,18 +977,20 @@ class EditorViewModel(
         val previewed = store.currentProject
         store.commit(previewed)
         syncSnapshotFromStore()
-        syncPlayerAndScheduleSave(previewed, busyLabel = "Updating clip trim...")
+        syncPlayerAndScheduleSave(previewed, busyLabel = null)
     }
 
     fun moveMainClip(fromIndex: Int, toIndex: Int) {
         val store = historyStore ?: return
+        val movingClip = store.currentProject.clips.getOrNull(fromIndex) ?: return
+        if (movingClip.isLocked) return
         reorderClips.reorder(
             project = store.currentProject,
             fromIndex = fromIndex,
             toIndex = toIndex,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            commitAndSync(updated, busyLabel = "Reordering clip...")
+            commitAndSync(updated)
         }
     }
 
@@ -626,7 +1004,7 @@ class EditorViewModel(
             aspectRatio = aspectRatio,
             updatedAtEpochMs = nowEpochMs()
         )
-        commitAndSync(updated, busyLabel = "Applying canvas crop...")
+        commitAndSync(updated)
     }
 
     fun updateCropMode(cropMode: CropMode) {
@@ -635,27 +1013,47 @@ class EditorViewModel(
             cropMode = cropMode,
             updatedAtEpochMs = nowEpochMs()
         )
-        commitAndSync(updated, busyLabel = "Updating crop framing...")
+        commitAndSync(updated)
     }
 
     fun selectLutFilter(filter: LutFilter) {
         val store = historyStore ?: return
-        val targetId = _uiState.value.selectedClip?.id ?: return
-        val updated = updateClipInProject(store.currentProject, targetId) { clip ->
-            clip.copy(
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            if (overlay.isLocked) {
+                _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to apply a filter.") }
+                return
+            }
+            selectOverlayLutFilter(overlay.id, filter)
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Video clip is locked. Unlock it to apply a filter.") }
+            return
+        }
+        val updated = updateClipInProject(store.currentProject, clip.id) { item ->
+            item.copy(
                 lutFilter = filter,
-                lutIntensity = if (filter == LutFilter.NONE) 0f else clip.lutIntensity.coerceAtLeast(0.75f)
+                lutIntensity = if (filter == LutFilter.NONE) 0f else item.lutIntensity.coerceAtLeast(0.75f)
             )
         }
-        commitAndSync(updated, busyLabel = "Applying filter...")
+        commitAndSync(updated)
     }
 
     fun previewLutIntensity(intensity: Float) {
         val store = historyStore ?: return
-        val targetId = _uiState.value.selectedClip?.id ?: return
         val clamped = intensity.coerceIn(0f, 1f)
-        val previewed = updateClipInProject(store.currentProject, targetId) { clip ->
-            clip.copy(lutIntensity = clamped)
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            if (overlay.isLocked) return
+            previewSelectedOverlayProperties { it.copy(lutIntensity = clamped) }
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) return
+        val previewed = updateClipInProject(store.currentProject, clip.id) { item ->
+            item.copy(lutIntensity = clamped)
         }
         previewAndSync(previewed)
     }
@@ -665,18 +1063,24 @@ class EditorViewModel(
         val current = store.currentProject
         store.commit(current)
         syncSnapshotFromStore()
-        syncPlayerAndScheduleSave(current, busyLabel = "Applying filter...")
+        syncPlayerAndScheduleSave(current, busyLabel = null)
     }
 
     // endregion
 
-    // region Speed Curve & Quick Presets
+    // region Speed Curve & Quick Presets (Main Video Clip OR Selected Video Overlay)
 
     fun previewSpeedCurve(curve: List<SpeedPoint>) {
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            previewOverlaySpeedCurve(overlay.id, curve)
+            return
+        }
         val store = historyStore ?: return
-        val targetId = _uiState.value.selectedClip?.id ?: return
-        val previewed = updateClipInProject(store.currentProject, targetId) { clip ->
-            clip.copy(speedCurve = curve)
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) return
+        val previewed = updateClipInProject(store.currentProject, clip.id) { item ->
+            item.copy(speedCurve = curve)
         }.let { proj ->
             proj.copy(clips = evaluateSpeedCurve.recalculateTimelineOffsets(proj.clips))
         }
@@ -684,18 +1088,58 @@ class EditorViewModel(
     }
 
     fun commitSpeedCurve(curve: List<SpeedPoint>) {
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            commitOverlaySpeedCurve(overlay.id, curve)
+            return
+        }
         val store = historyStore ?: return
-        val targetId = _uiState.value.selectedClip?.id ?: return
-        val updated = updateClipInProject(store.currentProject, targetId) { clip ->
-            clip.copy(speedCurve = curve)
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Video clip is locked. Unlock it to change speed.") }
+            return
+        }
+        val updated = updateClipInProject(store.currentProject, clip.id) { item ->
+            item.copy(speedCurve = curve)
         }.let { proj ->
             proj.copy(clips = evaluateSpeedCurve.recalculateTimelineOffsets(proj.clips))
         }
-        commitAndSync(updated, busyLabel = "Updating speed curve...")
+        commitAndSync(updated)
     }
 
     fun applyQuickSpeed(multiplier: Float) {
         commitSpeedCurve(SpeedPoint.defaultCurve(multiplier))
+    }
+
+    fun previewOverlaySpeedCurve(overlayId: String, curve: List<SpeedPoint>) {
+        val store = historyStore ?: return
+        val overlay = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (overlay.isLocked) return
+        updateVideoOverlay.updateOverlay(
+            project = store.currentProject,
+            overlayId = overlayId,
+            updatedAtEpochMs = nowEpochMs()
+        ) { it.copy(speedCurve = curve) }
+            .onSuccess(::previewAndSync)
+    }
+
+    fun commitOverlaySpeedCurve(overlayId: String, curve: List<SpeedPoint>) {
+        val store = historyStore ?: return
+        val overlay = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (overlay.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to change speed.") }
+            return
+        }
+        updateVideoOverlay.updateOverlay(
+            project = store.currentProject,
+            overlayId = overlayId,
+            updatedAtEpochMs = nowEpochMs()
+        ) { it.copy(speedCurve = curve) }
+            .onSuccess { commitAndSync(it) }
+    }
+
+    fun applyOverlayQuickSpeed(overlayId: String, multiplier: Float) {
+        commitOverlaySpeedCurve(overlayId, SpeedPoint.defaultCurve(multiplier))
     }
 
     // endregion
@@ -741,7 +1185,10 @@ class EditorViewModel(
         _uiState.update {
             it.copy(
                 showOverlayPickerModal = false,
+                selectedClipId = null,
                 selectedOverlayId = overlay.id,
+                selectedTextLayerId = null,
+                selectedAudioClipId = null,
                 keyframeTargetType = KeyframeTargetType.VIDEO_OVERLAY,
                 activeTool = EditorTool.Overlay()
             )
@@ -773,12 +1220,14 @@ class EditorViewModel(
     ) {
         val store = historyStore ?: return
         val overlay = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (overlay.isLocked) return
         val clampedX = offsetXNorm.coerceIn(0.05f, 0.95f)
         val clampedY = offsetYNorm.coerceIn(0.05f, 0.95f)
         val clampedScale = scale.coerceIn(VideoOverlay.MIN_SCALE, VideoOverlay.MAX_SCALE)
 
+        val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
         val timeOffsetMs = (playbackState.value.positionMs - overlay.timelineStartMs)
-            .coerceIn(0L, overlay.trimmedDurationMs)
+            .coerceIn(0L, effDur)
         val shouldSyncKeyframe = _uiState.value.activeTool is EditorTool.Keyframe ||
             evaluateKeyframes.findNearestKeyframe(overlay.keyframes, timeOffsetMs) != null
 
@@ -829,6 +1278,8 @@ class EditorViewModel(
     fun previewSelectedOverlayProperties(transform: (VideoOverlay) -> VideoOverlay) {
         val store = historyStore ?: return
         val overlayId = _uiState.value.selectedOverlayId ?: return
+        val currentOv = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (currentOv.isLocked) return
         updateVideoOverlay.updateOverlay(
             project = store.currentProject,
             overlayId = overlayId,
@@ -845,6 +1296,11 @@ class EditorViewModel(
     ) {
         val store = historyStore ?: return
         val overlayId = _uiState.value.selectedOverlayId ?: return
+        val currentOv = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (currentOv.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to edit.") }
+            return
+        }
         updateVideoOverlay.updateOverlay(
             project = store.currentProject,
             overlayId = overlayId,
@@ -865,22 +1321,29 @@ class EditorViewModel(
 
     fun selectOverlayLutFilter(overlayId: String, filter: LutFilter) {
         val store = historyStore ?: return
+        val ov = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (ov.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to apply filter.") }
+            return
+        }
         updateVideoOverlay.updateOverlay(
             project = store.currentProject,
             overlayId = overlayId,
             updatedAtEpochMs = nowEpochMs()
-        ) { ov ->
-            ov.copy(
+        ) { target ->
+            target.copy(
                 lutFilter = filter,
-                lutIntensity = if (filter == LutFilter.NONE) 0f else ov.lutIntensity.coerceAtLeast(0.75f)
+                lutIntensity = if (filter == LutFilter.NONE) 0f else target.lutIntensity.coerceAtLeast(0.75f)
             )
         }.onSuccess { updated ->
-            commitAndSync(updated, busyLabel = "Applying overlay filter...")
+            commitAndSync(updated)
         }
     }
 
     fun previewOverlayTrim(overlayId: String, newTrimStartMs: Long?, newTrimEndMs: Long?) {
         val store = historyStore ?: return
+        val ov = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (ov.isLocked) return
         updateVideoOverlay.trimOverlay(
             project = store.currentProject,
             overlayId = overlayId,
@@ -898,12 +1361,14 @@ class EditorViewModel(
         val current = store.currentProject
         store.commit(current)
         syncSnapshotFromStore()
-        syncPlayerAndScheduleSave(current, busyLabel = "Reloading video overlays...")
+        syncPlayerAndScheduleSave(current, busyLabel = null)
     }
 
     fun previewMoveVideoOverlay(overlayId: String, newTimelineStartMs: Long, laneDirection: Int = 0) {
         val store = historyStore ?: return
         val project = store.currentProject
+        val targetOv = project.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (targetOv.isLocked) return
         val clampedStart = newTimelineStartMs.coerceAtLeast(0L)
         val withHorizontalMove = project.videoOverlays.map { ov ->
             if (ov.id == overlayId) ov.copy(timelineStartMs = clampedStart) else ov
@@ -915,7 +1380,10 @@ class EditorViewModel(
                 direction = laneDirection,
                 idOf = { it.id },
                 laneOf = { it.trackLane },
-                rangeOf = { it.timelineStartMs to it.timelineEndMs },
+                rangeOf = {
+                    val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(it)
+                    it.timelineStartMs to (it.timelineStartMs + effDur)
+                },
                 withLane = { ov, lane, visualIndex, totalLanes ->
                     ov.copy(
                         trackLane = lane,
@@ -955,22 +1423,34 @@ class EditorViewModel(
             newOverlayId = copyId,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            _uiState.update { it.copy(selectedOverlayId = copyId) }
-            commitAndSync(updated, busyLabel = "Duplicating video overlay...")
+            _uiState.update {
+                it.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = copyId,
+                    selectedTextLayerId = null,
+                    selectedAudioClipId = null
+                )
+            }
+            commitAndSync(updated)
         }
     }
 
     fun deleteVideoOverlay(overlayId: String) {
         val store = historyStore ?: return
+        val ov = store.currentProject.videoOverlays.firstOrNull { it.id == overlayId } ?: return
+        if (ov.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to delete.") }
+            return
+        }
         updateVideoOverlay.deleteOverlay(
             project = store.currentProject,
             overlayId = overlayId,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
             if (_uiState.value.selectedOverlayId == overlayId) {
-                _uiState.update { it.copy(selectedOverlayId = updated.videoOverlays.firstOrNull()?.id) }
+                _uiState.update { it.copy(selectedOverlayId = null) }
             }
-            commitAndSync(updated, busyLabel = "Removing video overlay...")
+            commitAndSync(updated)
         }
     }
 
@@ -1009,7 +1489,10 @@ class EditorViewModel(
         commitAndSync(updated)
         _uiState.update {
             it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
                 selectedTextLayerId = newLayer.id,
+                selectedAudioClipId = null,
                 editingTextLayerId = newLayer.id,
                 keyframeTargetType = KeyframeTargetType.TEXT
             )
@@ -1017,9 +1500,25 @@ class EditorViewModel(
     }
 
     fun openTextContentEditor(layerId: String) {
+        val layer = historyStore?.currentProject?.textLayers?.firstOrNull { it.id == layerId }
+        if (layer?.isLocked == true) {
+            _uiState.update {
+                it.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = layerId,
+                    selectedAudioClipId = null,
+                    errorMessage = "Text is locked. Unlock it to edit."
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
                 selectedTextLayerId = layerId,
+                selectedAudioClipId = null,
                 editingTextLayerId = layerId,
                 keyframeTargetType = KeyframeTargetType.TEXT
             )
@@ -1045,6 +1544,7 @@ class EditorViewModel(
     ) {
         val store = historyStore ?: return
         val layer = store.currentProject.textLayers.firstOrNull { it.id == layerId } ?: return
+        if (layer.isLocked) return
         val clampedX = offsetXNorm.coerceIn(0.05f, 0.95f)
         val clampedY = offsetYNorm.coerceIn(0.05f, 0.95f)
         val clampedScale = scale.coerceIn(0.35f, 4.5f)
@@ -1097,6 +1597,8 @@ class EditorViewModel(
 
     fun previewTextTiming(layerId: String, newStartMs: Long?, newEndMs: Long?) {
         val store = historyStore ?: return
+        val current = store.currentProject.textLayers.firstOrNull { it.id == layerId } ?: return
+        if (current.isLocked) return
         updateTextLayer.updateTextLayer(
             project = store.currentProject,
             layerId = layerId,
@@ -1114,6 +1616,8 @@ class EditorViewModel(
     fun previewMoveTextLayer(layerId: String, newStartMs: Long, laneDirection: Int = 0) {
         val store = historyStore ?: return
         val project = store.currentProject
+        val target = project.textLayers.firstOrNull { it.id == layerId } ?: return
+        if (target.isLocked) return
         val clampedStart = newStartMs.coerceAtLeast(0L)
         val withHorizontalMove = project.textLayers.map { layer ->
             if (layer.id == layerId) {
@@ -1161,6 +1665,8 @@ class EditorViewModel(
     fun previewSelectedTextProperties(transform: (TextLayer) -> TextLayer) {
         val store = historyStore ?: return
         val layerId = _uiState.value.selectedTextLayerId ?: return
+        val current = store.currentProject.textLayers.firstOrNull { it.id == layerId } ?: return
+        if (current.isLocked) return
         updateTextLayer.updateTextLayer(
             project = store.currentProject,
             layerId = layerId,
@@ -1174,6 +1680,11 @@ class EditorViewModel(
 
     fun commitSelectedTextProperties(transform: (TextLayer) -> TextLayer) {
         val layerId = _uiState.value.selectedTextLayerId ?: return
+        val current = historyStore?.currentProject?.textLayers?.firstOrNull { it.id == layerId } ?: return
+        if (current.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Text is locked. Unlock it to edit.") }
+            return
+        }
         commitSelectedTextTransform(layerId, transform)
     }
 
@@ -1197,22 +1708,34 @@ class EditorViewModel(
             newLayerId = copyId,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
+            _uiState.update {
+                it.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = copyId,
+                    selectedAudioClipId = null
+                )
+            }
             commitAndSync(updated)
-            _uiState.update { it.copy(selectedTextLayerId = copyId) }
         }
     }
 
     fun deleteTextLayer(layerId: String) {
         val store = historyStore ?: return
+        val layer = store.currentProject.textLayers.firstOrNull { it.id == layerId } ?: return
+        if (layer.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Text is locked. Unlock it to delete.") }
+            return
+        }
         updateTextLayer.deleteTextLayer(
             project = store.currentProject,
             layerId = layerId,
             updatedAtEpochMs = nowEpochMs()
         ).onSuccess { updated ->
-            commitAndSync(updated)
             if (_uiState.value.selectedTextLayerId == layerId) {
-                _uiState.update { it.copy(selectedTextLayerId = updated.textLayers.firstOrNull()?.id) }
+                _uiState.update { it.copy(selectedTextLayerId = null) }
             }
+            commitAndSync(updated)
         }
     }
 
@@ -1265,7 +1788,14 @@ class EditorViewModel(
             audioClips = store.currentProject.audioClips + clip,
             updatedAtEpochMs = nowEpochMs()
         )
-        _uiState.update { it.copy(selectedAudioClipId = clip.id) }
+        _uiState.update {
+            it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedAudioClipId = clip.id
+            )
+        }
         commitAndSync(updated, busyLabel = "Loading audio asset...")
     }
 
@@ -1296,22 +1826,37 @@ class EditorViewModel(
             audioClips = store.currentProject.audioClips + clip,
             updatedAtEpochMs = nowEpochMs()
         )
-        _uiState.update { it.copy(selectedAudioClipId = clip.id) }
+        _uiState.update {
+            it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedAudioClipId = clip.id
+            )
+        }
         commitAndSync(updated, busyLabel = "Importing audio file...")
     }
 
     fun previewAudioVolume(audioId: String, volume: Float) {
-        previewAudioProperties(audioId) { it.copy(volume = volume.coerceIn(0f, 1f)) }
+        val clamped = volume.coerceIn(0f, 1f)
+        previewAudioProperties(audioId) { it.copy(volume = clamped, isMuted = clamped <= 0.001f) }
     }
 
     fun previewAudioProperties(audioId: String, transform: (AudioClip) -> AudioClip) {
         val store = historyStore ?: return
+        val target = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (target.isLocked) return
         val previewed = updateAudioInProject(store.currentProject, audioId, transform)
         previewAndSync(previewed)
     }
 
     fun commitAudioProperties(audioId: String, transform: (AudioClip) -> AudioClip) {
         val store = historyStore ?: return
+        val target = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (target.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Audio is locked. Unlock it to edit.") }
+            return
+        }
         val updated = updateAudioInProject(store.currentProject, audioId, transform)
         commitAndSync(updated)
     }
@@ -1326,6 +1871,11 @@ class EditorViewModel(
 
     fun toggleAudioFade(audioId: String) {
         val store = historyStore ?: return
+        val target = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (target.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Audio is locked. Unlock it to edit.") }
+            return
+        }
         val updated = updateAudioInProject(store.currentProject, audioId) { clip ->
             val enableFade = clip.fadeInMs == 0L && clip.fadeOutMs == 0L
             clip.copy(
@@ -1338,8 +1888,17 @@ class EditorViewModel(
 
     fun toggleAudioMute(audioId: String) {
         val store = historyStore ?: return
+        val target = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (target.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Audio is locked. Unlock it to mute/unmute.") }
+            return
+        }
         val updated = updateAudioInProject(store.currentProject, audioId) { clip ->
-            clip.copy(isMuted = !clip.isMuted)
+            val nextMuted = !clip.isMuted
+            clip.copy(
+                isMuted = nextMuted,
+                volume = if (!nextMuted && clip.volume <= 0.01f) 0.8f else clip.volume
+            )
         }
         commitAndSync(updated)
     }
@@ -1349,18 +1908,28 @@ class EditorViewModel(
         val original = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
         val copy = original.copy(
             id = nextId("audio"),
-            title = "${original.title} Copy"
+            title = "${original.title} Copy",
+            isLocked = false
         )
         val updated = store.currentProject.copy(
             audioClips = store.currentProject.audioClips + copy,
             updatedAtEpochMs = nowEpochMs()
         )
-        _uiState.update { it.copy(selectedAudioClipId = copy.id) }
-        commitAndSync(updated, busyLabel = "Duplicating audio track...")
+        _uiState.update {
+            it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedAudioClipId = copy.id
+            )
+        }
+        commitAndSync(updated)
     }
 
     fun previewAudioTrim(audioId: String, newStartMs: Long?, newEndMs: Long?) {
         val store = historyStore ?: return
+        val current = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (current.isLocked) return
         val previewed = updateAudioInProject(store.currentProject, audioId) { clip ->
             val targetStart = (newStartMs ?: clip.startMs).coerceIn(0L, (newEndMs ?: clip.endMs) - AudioClip.MIN_DURATION_MS)
             val deltaStart = targetStart - clip.startMs
@@ -1380,6 +1949,8 @@ class EditorViewModel(
     fun previewMoveAudioClip(audioId: String, newStartMs: Long, laneDirection: Int = 0) {
         val store = historyStore ?: return
         val project = store.currentProject
+        val current = project.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (current.isLocked) return
         val clampedStart = newStartMs.coerceAtLeast(0L)
         val withHorizontalMove = project.audioClips.map { audio ->
             if (audio.id == audioId) {
@@ -1426,11 +1997,19 @@ class EditorViewModel(
 
     fun deleteAudioClip(audioId: String) {
         val store = historyStore ?: return
+        val current = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (current.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Audio is locked. Unlock it to delete.") }
+            return
+        }
         val updated = store.currentProject.copy(
             audioClips = store.currentProject.audioClips.filterNot { it.id == audioId },
             updatedAtEpochMs = nowEpochMs()
         )
-        commitAndSync(updated, busyLabel = "Updating audio tracks...")
+        if (_uiState.value.selectedAudioClipId == audioId) {
+            _uiState.update { it.copy(selectedAudioClipId = null) }
+        }
+        commitAndSync(updated)
     }
 
     // endregion
@@ -1855,8 +2434,9 @@ class EditorViewModel(
         if (items.isEmpty() || direction == 0) return items
         val visualLanes = items
             .groupBy { laneOf(it).coerceAtLeast(0) }
-            .toSortedMap()
-            .values
+            .entries
+            .sortedBy { it.key }
+            .map { it.value }
             .flatMap { group ->
                 val sorted = group.sortedBy { rangeOf(it).first }
                 val subLanes = ArrayList<MutableList<T>>()

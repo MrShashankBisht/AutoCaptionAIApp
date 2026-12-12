@@ -30,8 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.FolderOpen
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Plus
@@ -48,6 +52,7 @@ import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.AudioClip
 import com.weshot.core.domain.model.AudioPanelTab
+import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.port.LocalAudioItem
 import com.weshot.feature.editor.model.BundledAudioCatalog
 import com.weshot.feature.editor.model.BundledAudioItem
@@ -81,7 +86,13 @@ fun AudioPanel(
     onToggleMute: (audioId: String) -> Unit,
     onDuplicateAudio: (audioId: String) -> Unit,
     onDeleteAudio: (audioId: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedVideoClip: VideoClip? = null,
+    onPreviewVideoVolume: ((clipId: String, volume: Float) -> Unit)? = null,
+    onCommitVideoVolume: (() -> Unit)? = null,
+    onToggleVideoMute: ((clipId: String) -> Unit)? = null,
+    onExtractVideoAudio: (() -> Unit)? = null,
+    onToggleAudioLock: ((audioId: String) -> Unit)? = null
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -108,6 +119,83 @@ fun AudioPanel(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = spacing.lg, vertical = spacing.sm)
     ) {
+        // Base Video Sound Controls (Volume / Mute / Extract Audio to separate timeline)
+        if (selectedVideoClip != null && onPreviewVideoVolume != null && onCommitVideoVolume != null && onToggleVideoMute != null) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(spacing.xs),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shapes.md)
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.borderSubtle, shapes.md)
+                    .padding(spacing.md)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(shapes.sm)
+                            .background(colors.surfaceElevated)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Film,
+                            contentDescription = null,
+                            tint = colors.accentPurple,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(spacing.sm))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Video Clip Sound",
+                            style = typography.labelMedium,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = if (selectedVideoClip.isMuted) "Muted" else "Volume ${(selectedVideoClip.volume * 100f).roundToInt()}%",
+                            style = typography.microBadge,
+                            color = colors.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onToggleVideoMute(selectedVideoClip.id) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedVideoClip.isMuted) Lucide.VolumeX else Lucide.Volume2,
+                            contentDescription = if (selectedVideoClip.isMuted) "Unmute video" else "Mute video",
+                            tint = if (selectedVideoClip.isMuted) colors.destructiveRed else colors.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    if (onExtractVideoAudio != null) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        WeshotPillButton(
+                            text = "Extract",
+                            leadingIcon = Lucide.AudioLines,
+                            variant = WeshotPillVariant.Outline,
+                            size = WeshotPillSize.Compact,
+                            enabled = !selectedVideoClip.isLocked,
+                            onClick = onExtractVideoAudio
+                        )
+                    }
+                }
+                WeshotLabeledSlider(
+                    value = if (selectedVideoClip.isMuted) 0f else selectedVideoClip.volume,
+                    onValueChange = { vol -> onPreviewVideoVolume(selectedVideoClip.id, vol) },
+                    onValueChangeFinished = onCommitVideoVolume,
+                    valueRange = 0f..1f,
+                    defaultValue = 1.0f,
+                    leadingIcon = Lucide.Volume2,
+                    valueFormatter = { "${(it * 100f).roundToInt()}%" }
+                )
+            }
+        }
+
         // Multi-Audio Project Track Selector (switch between any added audio files)
         if (audioClips.isNotEmpty()) {
             Row(
@@ -174,7 +262,11 @@ fun AudioPanel(
                             .background(colors.accentPurple)
                     ) {
                         Icon(
-                            imageVector = if (selectedAudioClip.isSfx) Lucide.Sparkles else Lucide.Music,
+                            imageVector = when {
+                                selectedAudioClip.category == AudioCategory.EXTRACTED -> Lucide.AudioLines
+                                selectedAudioClip.isSfx -> Lucide.Sparkles
+                                else -> Lucide.Music
+                            },
                             contentDescription = null,
                             tint = colors.textPrimary,
                             modifier = Modifier.size(17.dp)
@@ -194,6 +286,19 @@ fun AudioPanel(
                             style = typography.microBadge,
                             color = colors.textSecondary
                         )
+                    }
+                    if (onToggleAudioLock != null) {
+                        IconButton(
+                            onClick = { onToggleAudioLock(selectedAudioClip.id) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (selectedAudioClip.isLocked) Lucide.Lock else Lucide.LockOpen,
+                                contentDescription = if (selectedAudioClip.isLocked) "Unlock audio" else "Lock audio",
+                                tint = if (selectedAudioClip.isLocked) colors.accentPurple else colors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { onToggleMute(selectedAudioClip.id) },

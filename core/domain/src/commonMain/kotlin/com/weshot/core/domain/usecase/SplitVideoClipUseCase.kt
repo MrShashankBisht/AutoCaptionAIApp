@@ -35,6 +35,9 @@ class SplitVideoClipUseCase(
         }
 
         val target = normalizedClips[targetIndex]
+        if (target.isLocked) {
+            return Result.failure(IllegalStateException("Clip '${target.id}' is locked"))
+        }
         val effectiveOffsetMs = playheadTimelineMs - target.timelineStartMs
         val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(target, effectiveOffsetMs)
         val splitSourceMs = target.trimStartMs + sourceOffsetMs

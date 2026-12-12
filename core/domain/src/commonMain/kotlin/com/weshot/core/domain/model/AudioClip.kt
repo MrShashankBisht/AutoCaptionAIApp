@@ -11,7 +11,8 @@ enum class AudioCategory(val label: String) {
     HARMONY("Harmony"),
     TRAVEL("Travel"),
     SFX("Effect"),
-    DEVICE("Device")
+    DEVICE("Device"),
+    EXTRACTED("Extracted")
 }
 
 /**
@@ -32,7 +33,8 @@ data class AudioClip(
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
     val isSfx: Boolean = false,
-    val trackLane: Int = 0
+    val trackLane: Int = 0,
+    val isLocked: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "AudioClip id must not be blank" }

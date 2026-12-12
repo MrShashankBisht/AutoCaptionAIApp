@@ -89,7 +89,8 @@ data class TextLayer(
     val scale: Float = 1.0f,
     val rotationDeg: Float = 0.0f,
     val trackLane: Int = 0,
-    val keyframes: List<LayerKeyframe> = emptyList()
+    val keyframes: List<LayerKeyframe> = emptyList(),
+    val isLocked: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "TextLayer id must not be blank" }

@@ -1,14 +1,18 @@
 package com.weshot.feature.editor
 
 import com.weshot.core.domain.model.AspectRatio
+import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.EditorTool
 import com.weshot.core.domain.model.KeyframeAnimationPreset
 import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.LutFilter
+import com.weshot.core.domain.model.SpeedPoint
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.AudioExtractorPort
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportProgress
+import com.weshot.core.domain.port.ExtractedAudioResult
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalAudioItem
@@ -37,6 +41,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -329,6 +335,115 @@ class EditorViewModelTest {
         val text2Moved = vm.uiState.value.project!!.textLayers.first { it.id == text2Id }
         assertEquals(1_200L, text2Moved.startMs)
         assertEquals(1, text2Moved.trackLane)
+    }
+
+    @Test
+    fun editorViewModel_singleSelectionOverlaySpeedVideoVolumeExtractAudioLockAndEngineJson() = runTest(testDispatcher) {
+        val repo = FakeProjectRepository()
+        val player = FakePlayerPort()
+        val exporter = FakeExporterPort()
+        val fakeExtractor = object : AudioExtractorPort {
+            override suspend fun extractAudioFromVideo(
+                sourceUri: String,
+                outputId: String,
+                title: String
+            ): Result<ExtractedAudioResult> = Result.success(
+                ExtractedAudioResult(
+                    audioUri = "file:///extracted_$outputId.m4a",
+                    durationMs = 10_000L,
+                    title = title
+                )
+            )
+        }
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = player,
+            videoExporter = exporter,
+            frameExtractor = FakeExtractorPort(),
+            audioExtractor = fakeExtractor,
+            nowEpochMs = { 20_000L }
+        )
+        advanceUntilIdle()
+
+        // 1. Add overlay -> ONLY overlay should be selected (not clip/text/audio simultaneously)
+        vm.addVideoOverlayFromMedia(
+            LocalMediaItem(
+                id = "ov_media",
+                uri = "ov.mp4",
+                type = MediaType.VIDEO,
+                durationMs = 4_000L,
+                width = 1080,
+                height = 1920,
+                dateAddedEpochSec = 1L,
+                albumId = "a1",
+                albumName = "Camera"
+            )
+        )
+        advanceUntilIdle()
+        val ovId = vm.uiState.value.selectedOverlayId
+        assertNotNull(ovId)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertNull(vm.uiState.value.selectedTextLayerId)
+        assertNull(vm.uiState.value.selectedAudioClipId)
+
+        // 2. Increasing speed applies ONLY to the selected overlay, NOT base video clip
+        vm.applyQuickSpeed(2.0f)
+        advanceUntilIdle()
+        val ovAfterSpeed = vm.uiState.value.project!!.videoOverlays.first { it.id == ovId }
+        val mainClipAfterSpeed = vm.uiState.value.project!!.clips.first()
+        assertEquals(2.0f, ovAfterSpeed.speedCurve.first().speedMultiplier)
+        assertEquals(1.0f, mainClipAfterSpeed.speedCurve.first().speedMultiplier)
+
+        // 3. Select base video clip, decrease its volume, and extract its audio into parallel track
+        vm.selectClip(mainClipAfterSpeed.id)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.previewClipVolume(mainClipAfterSpeed.id, 0.35f)
+        vm.commitClipVolume()
+        advanceUntilIdle()
+        assertEquals(0.35f, vm.uiState.value.project!!.clips.first().volume)
+
+        vm.extractAudioFromSelectedVideo()
+        advanceUntilIdle()
+        val projectAfterExtract = vm.uiState.value.project!!
+        assertTrue(projectAfterExtract.clips.first().isMuted)
+        assertEquals(1, projectAfterExtract.audioClips.size)
+        val extractedAudio = projectAfterExtract.audioClips.first()
+        assertEquals(AudioCategory.EXTRACTED, extractedAudio.category)
+        assertEquals(0L, extractedAudio.startMs)
+        assertEquals(10_000L, extractedAudio.endMs)
+        assertEquals(extractedAudio.id, vm.uiState.value.selectedAudioClipId)
+        assertNull(vm.uiState.value.selectedClipId)
+
+        // 4. Lock selected audio clip -> cannot delete or change volume while locked
+        vm.toggleLockSelectedItem()
+        assertTrue(vm.uiState.value.isSelectedItemLocked)
+        assertFalse(vm.uiState.value.canDeleteSelectedItem)
+        vm.deleteSelectedItem()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.project!!.audioClips.size)
+
+        vm.toggleLockSelectedItem()
+        assertFalse(vm.uiState.value.isSelectedItemLocked)
+
+        // 5. Apply engine JSON payload automatically
+        val jsonPayload = """
+            {
+              "captions": [
+                {
+                  "id": "eng_1",
+                  "text": "Synced Caption",
+                  "startMs": 100,
+                  "endMs": 1800,
+                  "style": { "fontId": "bebas_neue", "textColorHex": "#FFDF36" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = vm.applyEngineTimelineJson(jsonPayload)
+        advanceUntilIdle()
+        assertTrue(result.isSuccess)
+        assertTrue(vm.uiState.value.project!!.textLayers.any { it.id == "eng_1" && it.text == "Synced Caption" })
     }
 
     private class FakeProjectRepository : ProjectRepository {

@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.Copy
@@ -61,6 +63,8 @@ import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Minimize2
@@ -242,6 +246,7 @@ fun EditorScreen(
                             .fillMaxWidth()
                             .weight(if (state.isFullscreenPreview) 1f else 0.44f)
                             .padding(horizontal = spacing.lg, vertical = spacing.xs)
+                            .clipToBounds()
                     ) {
                         val targetAspect = viewportAspect.coerceIn(0.45f, 1.85f)
                         val fittedWidth = minOf(maxWidth, maxHeight * targetAspect)
@@ -293,6 +298,7 @@ fun EditorScreen(
                                 onDuplicateTextLayer = viewModel::duplicateTextLayer,
                                 onDeleteTextLayer = viewModel::deleteTextLayer,
                                 evaluateKeyframes = viewModel.evaluateKeyframes,
+                                evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -378,17 +384,22 @@ fun EditorScreen(
                                         )
 
                                         MainEditorToolBar(
-                                            hasMultipleClips = project.clips.size > 1,
+                                            canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
+                                            isSelectedLocked = state.isSelectedItemLocked,
+                                            hasSelectedItem = state.hasSelectedTimelineItem,
+                                            canDeleteSelected = state.canDeleteSelectedItem,
                                             onSplitClick = viewModel::splitSelectedOrPlayheadClip,
                                             onFiltersClick = { viewModel.openTool(EditorTool.Filter) },
                                             onAudioClick = { viewModel.openTool(EditorTool.Audio()) },
+                                            onExtractAudioClick = viewModel::extractAudioFromSelectedVideo,
                                             onOverlayClick = { viewModel.openTool(EditorTool.Overlay()) },
                                             onCanvasClick = { viewModel.openTool(EditorTool.Canvas) },
                                             onSpeedClick = { viewModel.openTool(EditorTool.Speed) },
                                             onTextClick = { viewModel.openTool(EditorTool.Text()) },
                                             onKeyframeClick = { viewModel.openTool(EditorTool.Keyframe) },
-                                            onDuplicateClick = viewModel::duplicateSelectedClip,
-                                            onDeleteClick = viewModel::deleteSelectedClip
+                                            onToggleLockClick = viewModel::toggleLockSelectedItem,
+                                            onDuplicateClick = viewModel::duplicateSelectedItem,
+                                            onDeleteClick = viewModel::deleteSelectedItem
                                         )
                                     }
                                 }
@@ -410,19 +421,31 @@ fun EditorScreen(
                                     }
                                 }
                                 EditorTool.Filter -> {
+                                    val activeOverlay = state.selectedOverlay
                                     val activeClip = state.selectedClip
                                     Column(
                                         verticalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
-                                        if (activeClip != null) {
-                                            FilterPanel(
-                                                selectedFilter = activeClip.lutFilter,
-                                                intensity = activeClip.lutIntensity,
-                                                onSelectFilter = viewModel::selectLutFilter,
-                                                onIntensityPreview = viewModel::previewLutIntensity,
-                                                onIntensityCommit = viewModel::commitLutIntensity
-                                            )
+                                        when {
+                                            activeOverlay != null -> {
+                                                FilterPanel(
+                                                    selectedFilter = activeOverlay.lutFilter,
+                                                    intensity = activeOverlay.lutIntensity,
+                                                    onSelectFilter = viewModel::selectLutFilter,
+                                                    onIntensityPreview = viewModel::previewLutIntensity,
+                                                    onIntensityCommit = viewModel::commitLutIntensity
+                                                )
+                                            }
+                                            activeClip != null -> {
+                                                FilterPanel(
+                                                    selectedFilter = activeClip.lutFilter,
+                                                    intensity = activeClip.lutIntensity,
+                                                    onSelectFilter = viewModel::selectLutFilter,
+                                                    onIntensityPreview = viewModel::previewLutIntensity,
+                                                    onIntensityCommit = viewModel::commitLutIntensity
+                                                )
+                                            }
                                         }
                                         SubPanelModeSwitcherDock(
                                             activeTool = tool,
@@ -431,22 +454,37 @@ fun EditorScreen(
                                     }
                                 }
                                 EditorTool.Speed -> {
+                                    val activeOverlay = state.selectedOverlay
                                     val activeClip = state.selectedClip
                                     Column(
                                         verticalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
-                                        if (activeClip != null) {
-                                            SpeedPanel(
-                                                clip = activeClip,
-                                                timelinePositionMs = playback.positionMs,
-                                                onCurvePreview = viewModel::previewSpeedCurve,
-                                                onCurveCommit = viewModel::commitSpeedCurve,
-                                                onApplyQuickSpeed = viewModel::applyQuickSpeed,
-                                                onPlayheadScrub = viewModel::seekTo,
-                                                evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
+                                        when {
+                                            activeOverlay != null -> {
+                                                SpeedPanel(
+                                                    overlay = activeOverlay,
+                                                    timelinePositionMs = playback.positionMs,
+                                                    onCurvePreview = { curve -> viewModel.previewOverlaySpeedCurve(activeOverlay.id, curve) },
+                                                    onCurveCommit = { curve -> viewModel.commitOverlaySpeedCurve(activeOverlay.id, curve) },
+                                                    onApplyQuickSpeed = { factor -> viewModel.applyOverlayQuickSpeed(activeOverlay.id, factor) },
+                                                    onPlayheadScrub = viewModel::seekTo,
+                                                    evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                            }
+                                            activeClip != null -> {
+                                                SpeedPanel(
+                                                    clip = activeClip,
+                                                    timelinePositionMs = playback.positionMs,
+                                                    onCurvePreview = viewModel::previewSpeedCurve,
+                                                    onCurveCommit = viewModel::commitSpeedCurve,
+                                                    onApplyQuickSpeed = viewModel::applyQuickSpeed,
+                                                    onPlayheadScrub = viewModel::seekTo,
+                                                    evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                            }
                                         }
                                         SubPanelModeSwitcherDock(
                                             activeTool = tool,
@@ -465,6 +503,7 @@ fun EditorScreen(
                                         onPreviewLayer = viewModel::previewSelectedTextProperties,
                                         onCommitLayer = viewModel::commitSelectedTextProperties,
                                         onApplyStylePreset = viewModel::applyTextStylePreset,
+                                        onToggleLock = viewModel::toggleTextLock,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -494,6 +533,12 @@ fun EditorScreen(
                                             onToggleMute = viewModel::toggleAudioMute,
                                             onDuplicateAudio = viewModel::duplicateAudioClip,
                                             onDeleteAudio = viewModel::deleteAudioClip,
+                                            selectedVideoClip = state.selectedClip,
+                                            onPreviewVideoVolume = viewModel::previewClipVolume,
+                                            onCommitVideoVolume = viewModel::commitClipVolume,
+                                            onToggleVideoMute = viewModel::toggleClipMute,
+                                            onExtractVideoAudio = viewModel::extractAudioFromSelectedVideo,
+                                            onToggleAudioLock = viewModel::toggleAudioLock,
                                             modifier = Modifier.weight(1f)
                                         )
                                         SubPanelModeSwitcherDock(
@@ -528,6 +573,13 @@ fun EditorScreen(
                                         onNextKeyframe = viewModel::jumpToNextKeyframe,
                                         onUpdateKeyframeTransform = viewModel::updateKeyframePropertyAtPlayhead,
                                         onApplyKeyframePreset = viewModel::applyKeyframePreset,
+                                        onToggleLock = viewModel::toggleOverlayLock,
+                                        onExtractOverlayAudio = viewModel::extractAudioFromSelectedVideo,
+                                        onPreviewSpeedCurve = viewModel::previewOverlaySpeedCurve,
+                                        onCommitSpeedCurve = viewModel::commitOverlaySpeedCurve,
+                                        onApplyQuickSpeed = viewModel::applyOverlayQuickSpeed,
+                                        onPlayheadScrub = viewModel::seekTo,
+                                        evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -549,7 +601,8 @@ fun EditorScreen(
                                             if (ov == null) {
                                                 KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
                                             } else {
-                                                val rel = (playback.positionMs - ov.timelineStartMs).coerceIn(0L, ov.trimmedDurationMs)
+                                                val effDur = viewModel.evaluateSpeedCurve.calculateEffectiveDurationMs(ov)
+                                                val rel = (playback.positionMs - ov.timelineStartMs).coerceIn(0L, effDur)
                                                 val ev = viewModel.evaluateKeyframes.evaluate(ov.keyframes, rel, ov.baseTransform())
                                                 KeyframeUiBundle(true, ov.title, ov.keyframes, rel, ev)
                                             }
@@ -678,6 +731,11 @@ fun EditorScreen(
                 )
             }
         }
+
+        BlockingLoaderOverlay(
+            visible = state.isBlockingBusy,
+            message = state.busyMessage ?: "Loading..."
+        )
     }
 }
 
@@ -845,18 +903,25 @@ private fun PlaybackTransportBar(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(36.dp)
+                .size(44.dp)
                 .clip(shapes.circle)
-                .background(colors.surfaceCard)
-                .border(1.dp, colors.borderSubtle, shapes.circle)
                 .clickable(onClick = onTogglePlay)
         ) {
-            Icon(
-                imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(16.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(shapes.circle)
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.borderSubtle, shapes.circle)
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
 
         Row(
@@ -891,15 +956,20 @@ private fun PlaybackTransportBar(
 
 @Composable
 private fun MainEditorToolBar(
-    hasMultipleClips: Boolean,
+    canExtractAudio: Boolean,
+    isSelectedLocked: Boolean,
+    hasSelectedItem: Boolean,
+    canDeleteSelected: Boolean,
     onSplitClick: () -> Unit,
     onFiltersClick: () -> Unit,
     onAudioClick: () -> Unit,
+    onExtractAudioClick: () -> Unit,
     onOverlayClick: () -> Unit,
     onCanvasClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onTextClick: () -> Unit,
     onKeyframeClick: () -> Unit,
+    onToggleLockClick: () -> Unit,
     onDuplicateClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -914,16 +984,29 @@ private fun MainEditorToolBar(
         WeshotToolItem(icon = Lucide.Scissors, label = "Split", onClick = onSplitClick)
         WeshotToolItem(icon = Lucide.Sparkles, label = "Filters", onClick = onFiltersClick)
         WeshotToolItem(icon = Lucide.Music, label = "Audio", onClick = onAudioClick)
+        WeshotToolItem(
+            icon = Lucide.AudioLines,
+            label = "Extract",
+            enabled = canExtractAudio && !isSelectedLocked,
+            onClick = onExtractAudioClick
+        )
         WeshotToolItem(icon = Lucide.Layers, label = "Overlay", onClick = onOverlayClick)
         WeshotToolItem(icon = Lucide.Crop, label = "Canvas", onClick = onCanvasClick)
         WeshotToolItem(icon = Lucide.Gauge, label = "Speed", onClick = onSpeedClick)
         WeshotToolItem(icon = Lucide.Type, label = "Text", onClick = onTextClick)
         WeshotToolItem(icon = Lucide.Diamond, label = "Animate", onClick = onKeyframeClick)
+        WeshotToolItem(
+            icon = if (isSelectedLocked) Lucide.Lock else Lucide.LockOpen,
+            label = if (isSelectedLocked) "Unlock" else "Lock",
+            isSelected = isSelectedLocked,
+            enabled = hasSelectedItem,
+            onClick = onToggleLockClick
+        )
         WeshotToolItem(icon = Lucide.Copy, label = "Duplicate", onClick = onDuplicateClick)
         WeshotToolItem(
             icon = Lucide.Trash2,
             label = "Delete",
-            enabled = hasMultipleClips,
+            enabled = canDeleteSelected,
             onClick = onDeleteClick
         )
     }

@@ -2,6 +2,7 @@ package com.weshot.core.domain.usecase
 
 import com.weshot.core.domain.model.SpeedPoint
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoProject
 import kotlin.math.abs
 import kotlin.math.exp
@@ -49,6 +50,12 @@ class EvaluateSpeedCurveUseCase {
         calculateEffectiveDurationMs(clip.sourceTrimmedDurationMs, clip.speedCurve)
 
     /**
+     * Computes effective playback duration in milliseconds for [overlay] after applying its speed curve.
+     */
+    fun calculateEffectiveDurationMs(overlay: VideoOverlay): Long =
+        calculateEffectiveDurationMs(overlay.trimmedDurationMs, overlay.speedCurve)
+
+    /**
      * Closed-form integral of `sourceDurationMs * ∫(1 / speed(u)) du` over `u in [0, 1]`.
      */
     fun calculateEffectiveDurationMs(
@@ -71,14 +78,36 @@ class EvaluateSpeedCurveUseCase {
     fun mapEffectiveOffsetToSourceOffsetMs(
         clip: VideoClip,
         effectiveOffsetMs: Long
-    ): Long {
-        val sourceDuration = clip.sourceTrimmedDurationMs
-        if (sourceDuration <= 0L) return 0L
-        val effectiveDuration = calculateEffectiveDurationMs(clip)
-        if (effectiveOffsetMs <= 0L) return 0L
-        if (effectiveOffsetMs >= effectiveDuration) return sourceDuration
+    ): Long = mapEffectiveOffsetToSourceOffsetMs(
+        sourceDurationMs = clip.sourceTrimmedDurationMs,
+        speedCurve = clip.speedCurve,
+        effectiveOffsetMs = effectiveOffsetMs
+    )
 
-        val segments = buildNormalizedSegments(clip.speedCurve)
+    /**
+     * Maps an overlay-relative effective playback offset (`0..effectiveDurationMs`) back to
+     * source trimmed offset (`0..overlay.trimmedDurationMs`).
+     */
+    fun mapEffectiveOffsetToSourceOffsetMs(
+        overlay: VideoOverlay,
+        effectiveOffsetMs: Long
+    ): Long = mapEffectiveOffsetToSourceOffsetMs(
+        sourceDurationMs = overlay.trimmedDurationMs,
+        speedCurve = overlay.speedCurve,
+        effectiveOffsetMs = effectiveOffsetMs
+    )
+
+    fun mapEffectiveOffsetToSourceOffsetMs(
+        sourceDurationMs: Long,
+        speedCurve: List<SpeedPoint>,
+        effectiveOffsetMs: Long
+    ): Long {
+        if (sourceDurationMs <= 0L) return 0L
+        val effectiveDuration = calculateEffectiveDurationMs(sourceDurationMs, speedCurve)
+        if (effectiveOffsetMs <= 0L) return 0L
+        if (effectiveOffsetMs >= effectiveDuration) return sourceDurationMs
+
+        val segments = buildNormalizedSegments(speedCurve)
         val totalIntegral = segments.sumOf { segmentIntegral(it.t0, it.t1, it.s0, it.s1) }
         var remainingIntegral = (effectiveOffsetMs.toDouble() / effectiveDuration.toDouble()) * totalIntegral
 
@@ -86,11 +115,11 @@ class EvaluateSpeedCurveUseCase {
             val segIntegral = segmentIntegral(seg.t0, seg.t1, seg.s0, seg.s1)
             if (remainingIntegral <= segIntegral + 1e-9 || seg === segments.last()) {
                 val u = invertSegmentIntegral(seg, remainingIntegral.coerceIn(0.0, segIntegral))
-                return (u * sourceDuration).roundToLong().coerceIn(0L, sourceDuration)
+                return (u * sourceDurationMs).roundToLong().coerceIn(0L, sourceDurationMs)
             }
             remainingIntegral -= segIntegral
         }
-        return sourceDuration
+        return sourceDurationMs
     }
 
     /**
@@ -100,15 +129,37 @@ class EvaluateSpeedCurveUseCase {
     fun mapSourceOffsetToEffectiveOffsetMs(
         clip: VideoClip,
         sourceOffsetMs: Long
-    ): Long {
-        val sourceDuration = clip.sourceTrimmedDurationMs
-        if (sourceDuration <= 0L) return 0L
-        val effectiveDuration = calculateEffectiveDurationMs(clip)
-        if (sourceOffsetMs <= 0L) return 0L
-        if (sourceOffsetMs >= sourceDuration) return effectiveDuration
+    ): Long = mapSourceOffsetToEffectiveOffsetMs(
+        sourceDurationMs = clip.sourceTrimmedDurationMs,
+        speedCurve = clip.speedCurve,
+        sourceOffsetMs = sourceOffsetMs
+    )
 
-        val targetU = (sourceOffsetMs.toDouble() / sourceDuration.toDouble()).coerceIn(0.0, 1.0)
-        val segments = buildNormalizedSegments(clip.speedCurve)
+    /**
+     * Maps an overlay-relative source trimmed offset (`0..overlay.trimmedDurationMs`) to
+     * its effective playback offset (`0..effectiveDurationMs`).
+     */
+    fun mapSourceOffsetToEffectiveOffsetMs(
+        overlay: VideoOverlay,
+        sourceOffsetMs: Long
+    ): Long = mapSourceOffsetToEffectiveOffsetMs(
+        sourceDurationMs = overlay.trimmedDurationMs,
+        speedCurve = overlay.speedCurve,
+        sourceOffsetMs = sourceOffsetMs
+    )
+
+    fun mapSourceOffsetToEffectiveOffsetMs(
+        sourceDurationMs: Long,
+        speedCurve: List<SpeedPoint>,
+        sourceOffsetMs: Long
+    ): Long {
+        if (sourceDurationMs <= 0L) return 0L
+        val effectiveDuration = calculateEffectiveDurationMs(sourceDurationMs, speedCurve)
+        if (sourceOffsetMs <= 0L) return 0L
+        if (sourceOffsetMs >= sourceDurationMs) return effectiveDuration
+
+        val targetU = (sourceOffsetMs.toDouble() / sourceDurationMs.toDouble()).coerceIn(0.0, 1.0)
+        val segments = buildNormalizedSegments(speedCurve)
         val totalIntegral = segments.sumOf { segmentIntegral(it.t0, it.t1, it.s0, it.s1) }
         var accumulatedIntegral = 0.0
 

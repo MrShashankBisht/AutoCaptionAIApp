@@ -29,7 +29,9 @@ data class VideoOverlay(
     val fadeOutMs: Long = 0L,
     val zIndex: Int = 0,
     val trackLane: Int = 0,
-    val keyframes: List<LayerKeyframe> = emptyList()
+    val speedCurve: List<SpeedPoint> = SpeedPoint.defaultCurve(),
+    val keyframes: List<LayerKeyframe> = emptyList(),
+    val isLocked: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "VideoOverlay id must not be blank" }
@@ -54,6 +56,7 @@ data class VideoOverlay(
         require(volume in 0f..1f) { "volume must be in 0..1, was $volume" }
         require(fadeInMs >= 0L) { "fadeInMs must be >= 0, was $fadeInMs" }
         require(fadeOutMs >= 0L) { "fadeOutMs must be >= 0, was $fadeOutMs" }
+        require(speedCurve.isNotEmpty()) { "speedCurve must not be empty" }
     }
 
     val trimmedDurationMs: Long

@@ -31,6 +31,7 @@ import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.port.VideoPlayerPort
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
+import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.UpdateTextLayerUseCase
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -77,6 +78,7 @@ fun PreviewOverlayGestureBox(
     onDeleteTextLayer: (String) -> Unit,
     evaluateKeyframes: EvaluateKeyframesUseCase,
     modifier: Modifier = Modifier,
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() },
     snapThresholdDp: Dp = WeshotTheme.spacing.magneticSnapThreshold,
     snapHelper: UpdateTextLayerUseCase = remember { UpdateTextLayerUseCase() }
 ) {
@@ -101,9 +103,12 @@ fun PreviewOverlayGestureBox(
         else -> false
     }
 
-    val visibleOverlays = remember(overlays, currentPositionMs) {
+    val visibleOverlays = remember(overlays, currentPositionMs, evaluateSpeedCurve) {
         overlays
-            .filter { currentPositionMs in it.timelineStartMs..it.timelineEndMs }
+            .filter {
+                val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(it)
+                currentPositionMs in it.timelineStartMs..(it.timelineStartMs + effDur)
+            }
             .sortedBy { it.zIndex }
     }
     val visibleTextLayers = remember(textLayers, currentPositionMs, showAllText) {
@@ -160,7 +165,7 @@ fun PreviewOverlayGestureBox(
                         // 1. Check currently visible corner resize handle first
                         if (curAllowText && curShowTextSel && curSelectedTextId != null) {
                             val selText = curTextLayers.firstOrNull { it.id == curSelectedTextId }
-                            if (selText != null) {
+                            if (selText != null && !selText.isLocked) {
                                 val boxSize = textLayerSizes[selText.id] ?: IntSize(120, 48)
                                 val eval = evaluateKeyframes.evaluate(
                                     selText.keyframes,
@@ -178,10 +183,11 @@ fun PreviewOverlayGestureBox(
                         }
                         if (targetKind == PreviewTargetKind.NONE && curAllowOverlay && curShowOverlaySel && curSelectedOverlayId != null) {
                             val selOv = curOverlays.firstOrNull { it.id == curSelectedOverlayId }
-                            if (selOv != null) {
+                            if (selOv != null && !selOv.isLocked) {
+                                val ovEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(selOv)
                                 val eval = evaluateKeyframes.evaluate(
                                     selOv.keyframes,
-                                    (posMs - selOv.timelineStartMs).coerceIn(0L, selOv.trimmedDurationMs),
+                                    (posMs - selOv.timelineStartMs).coerceIn(0L, ovEffDur),
                                     selOv.baseTransform()
                                 )
                                 val baseW = width * eval.scale
@@ -354,6 +360,12 @@ fun PreviewOverlayGestureBox(
                                     pressed.forEach { it.consume() }
                                 }
                                 PreviewGestureAction.TAP_OR_TRANSFORM -> {
+                                    val isLockedTarget = (targetKind == PreviewTargetKind.TEXT_LAYER && targetText?.isLocked == true) ||
+                                        (targetKind == PreviewTargetKind.VIDEO_OVERLAY && targetOverlay?.isLocked == true)
+                                    if (isLockedTarget) {
+                                        // Allow tap-to-select/open-settings on locked items, but block drag/pinch/rotate.
+                                        continue
+                                    }
                                     val pan = event.calculatePan()
                                     val zoom = event.calculateZoom()
                                     val rotation = event.calculateRotation()
@@ -447,6 +459,7 @@ fun PreviewOverlayGestureBox(
             showSelection = showOverlaySelection,
             enableBuiltInGestures = false,
             evaluateKeyframes = evaluateKeyframes,
+            evaluateSpeedCurve = evaluateSpeedCurve,
             modifier = Modifier.fillMaxSize()
         )
 

@@ -249,6 +249,13 @@ class IosVideoPlayer(
 
     override fun play() {
         scope.launch {
+            val project = currentProject
+            val total = project?.let { evaluateSpeedCurve.totalProjectDurationMs(it) } ?: 0L
+            val currentPos = timelinePositionMs()
+            if (total > 0L && currentPos >= (total - 50L).coerceAtLeast(0L)) {
+                val resetCompMs = mapTimelineMsToCompositionMs(0L)
+                avPlayer.seekToTime(CMTimeMake(resetCompMs, 1000))
+            }
             isPlayingFlag = true
             val rate = currentDesiredPlaybackRate()
             avPlayer.play()
@@ -553,11 +560,14 @@ class IosVideoPlayer(
         val overlays = currentProject?.videoOverlays ?: return
         overlays.forEach { overlay ->
             val player = overlayVideoPlayers[overlay.id] ?: return@forEach
-            val inWindow = timelineMs in overlay.timelineStartMs until overlay.timelineEndMs
+            val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+            val overlayEndMs = overlay.timelineStartMs + effectiveDurationMs
+            val inWindow = timelineMs in overlay.timelineStartMs until overlayEndMs
             if (inWindow) {
                 val offsetMs = (timelineMs - overlay.timelineStartMs)
-                    .coerceIn(0L, overlay.trimmedDurationMs)
-                val targetSourceMs = overlay.trimStartMs + offsetMs
+                    .coerceIn(0L, effectiveDurationMs)
+                val sourceOffset = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, offsetMs)
+                val targetSourceMs = overlay.trimStartMs + sourceOffset
                 val currentSec = CMTimeGetSeconds(player.currentTime())
                 val currentMs = if (currentSec.isNaN()) 0L else (currentSec * 1000.0).roundToLong()
                 val tolerance = if (shouldPlay) 180L else 40L
@@ -566,11 +576,20 @@ class IosVideoPlayer(
                 }
                 player.setVolume(
                     if (isGloballyMuted || overlay.isMuted) 0f
-                    else computeOverlayVolume(overlay, offsetMs)
+                    else computeOverlayVolume(overlay, offsetMs, effectiveDurationMs)
                 )
-                if (shouldPlay && overlayPlayingIds.add(overlay.id)) {
-                    player.play()
-                } else if (!shouldPlay && overlayPlayingIds.remove(overlay.id)) {
+                if (shouldPlay) {
+                    val norm = (sourceOffset.toFloat() / overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat())
+                        .coerceIn(0f, 1f)
+                    val desiredRate = evaluateSpeedCurve.interpolateSpeed(overlay.speedCurve, norm)
+                        .coerceIn(0.125f, 8.0f)
+                    if (overlayPlayingIds.add(overlay.id)) {
+                        player.play()
+                        player.setRate(desiredRate)
+                    } else if (abs(player.rate - desiredRate) > 0.02f) {
+                        player.setRate(desiredRate)
+                    }
+                } else if (overlayPlayingIds.remove(overlay.id)) {
                     player.pause()
                 }
             } else if (overlayPlayingIds.remove(overlay.id)) {
@@ -596,12 +615,16 @@ class IosVideoPlayer(
         return (audio.volume * factor).coerceIn(0f, 1f)
     }
 
-    private fun computeOverlayVolume(overlay: VideoOverlay, offsetMs: Long): Float {
+    private fun computeOverlayVolume(
+        overlay: VideoOverlay,
+        offsetMs: Long,
+        effectiveDurationMs: Long
+    ): Float {
         var factor = 1f
         if (overlay.fadeInMs > 0L && offsetMs < overlay.fadeInMs) {
             factor = (offsetMs.toFloat() / overlay.fadeInMs.toFloat()).coerceIn(0f, 1f)
         }
-        val remaining = (overlay.trimmedDurationMs - offsetMs).coerceAtLeast(0L)
+        val remaining = (effectiveDurationMs - offsetMs).coerceAtLeast(0L)
         if (overlay.fadeOutMs > 0L && remaining < overlay.fadeOutMs) {
             factor = minOf(factor, (remaining.toFloat() / overlay.fadeOutMs.toFloat()).coerceIn(0f, 1f))
         }

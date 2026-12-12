@@ -260,11 +260,19 @@ class AndroidVideoPlayer(
         if (isReleased) return
         scope.launch {
             if (isReleased) return@launch
-            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.seekTo(0, 0L)
+            if (exoPlayer.playbackState == Player.STATE_IDLE && exoPlayer.mediaItemCount > 0) {
+                exoPlayer.prepare()
+            }
+            val totalDuration = currentProject?.let { evaluateSpeedCurve.totalProjectDurationMs(it) } ?: 0L
+            val currentPos = timelinePositionMs()
+            if (exoPlayer.playbackState == Player.STATE_ENDED ||
+                (totalDuration > 0L && currentPos >= (totalDuration - 50L).coerceAtLeast(0L))
+            ) {
+                seekToInternal(0L)
             }
             exoPlayer.playWhenReady = true
             exoPlayer.play()
+            startTicker()
             val pos = timelinePositionMs()
             syncCompanionAudioState(pos, shouldPlay = true)
             syncOverlayVideoState(pos, shouldPlay = true)
@@ -478,15 +486,14 @@ class AndroidVideoPlayer(
 
     private fun syncCompanionAudioState(timelineMs: Long, shouldPlay: Boolean) {
         val audioClips = currentProject?.audioClips ?: return
-        val mainSpeed = exoPlayer.playbackParameters.speed.coerceIn(0.25f, 4f)
         val nowMs = SystemClock.elapsedRealtime()
         audioClips.forEach { audio ->
             val player = companionAudioPlayers[audio.id] ?: return@forEach
             val inWindow = timelineMs in audio.startMs until audio.endMs
             if (inWindow && shouldPlay) {
                 val offsetInClip = (timelineMs - audio.startMs).coerceAtLeast(0L)
-                if (abs(player.playbackParameters.speed - mainSpeed) > 0.02f) {
-                    player.setPlaybackSpeed(mainSpeed)
+                if (abs(player.playbackParameters.speed - 1.0f) > 0.02f) {
+                    player.setPlaybackSpeed(1.0f)
                 }
                 val lastSeek = companionAudioLastSeekMs[audio.id] ?: 0L
                 if (abs(player.currentPosition - offsetInClip) > PLAYBACK_DRIFT_TOLERANCE_MS &&
@@ -541,12 +548,13 @@ class AndroidVideoPlayer(
 
     private fun syncOverlayVideoState(timelineMs: Long, shouldPlay: Boolean) {
         val overlays = currentProject?.videoOverlays ?: return
-        val mainSpeed = exoPlayer.playbackParameters.speed.coerceIn(0.25f, 4f)
         val nowMs = SystemClock.elapsedRealtime()
 
         overlays.forEach { overlay ->
             val player = overlayVideoPlayers[overlay.id] ?: return@forEach
-            val inWindow = timelineMs in overlay.timelineStartMs..overlay.timelineEndMs
+            val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+            val overlayEndMs = overlay.timelineStartMs + effectiveDurationMs
+            val inWindow = timelineMs in overlay.timelineStartMs..overlayEndMs
             if (inWindow) {
                 val uri = resolvedOverlayUris[overlay.id] ?: overlay.sourceUri
                 val sig = "$uri|${overlay.trimStartMs}|${overlay.trimEndMs}"
@@ -590,9 +598,10 @@ class AndroidVideoPlayer(
                             } else {
                                 activePlayer.setVideoEffects(effectsList)
                             }
-                            val offset = (timelineMs - overlay.timelineStartMs).coerceIn(0L, overlay.trimmedDurationMs)
-                            activePlayer.seekTo(offset)
-                            if (exoPlayer.isPlaying && timelineMs < overlay.timelineEndMs && !activePlayer.isPlaying) {
+                            val effOffset = (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                            val srcOffset = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, effOffset)
+                            activePlayer.seekTo(srcOffset)
+                            if (exoPlayer.isPlaying && timelineMs < overlayEndMs && !activePlayer.isPlaying) {
                                 activePlayer.play()
                             }
                         }
@@ -603,25 +612,30 @@ class AndroidVideoPlayer(
                 }
 
                 val offsetInOverlay = (timelineMs - overlay.timelineStartMs)
-                    .coerceIn(0L, overlay.trimmedDurationMs)
-                if (abs(player.playbackParameters.speed - mainSpeed) > 0.02f) {
-                    player.setPlaybackSpeed(mainSpeed)
+                    .coerceIn(0L, effectiveDurationMs)
+                val sourceOffset = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, offsetInOverlay)
+                val normTime = (sourceOffset.toFloat() / overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat())
+                    .coerceIn(0f, 1f)
+                val overlaySpeed = evaluateSpeedCurve.interpolateSpeed(overlay.speedCurve, normTime)
+                    .coerceIn(0.125f, 8.0f)
+                if (abs(player.playbackParameters.speed - overlaySpeed) > 0.02f) {
+                    player.setPlaybackSpeed(overlaySpeed)
                 }
                 val tolerance = if (shouldPlay) PLAYBACK_DRIFT_TOLERANCE_MS else 40L
                 val lastSeek = overlayLastSeekMs[overlay.id] ?: 0L
                 val canSeek = !shouldPlay || (nowMs - lastSeek > DRIFT_SEEK_COOLDOWN_MS)
-                if (abs(player.currentPosition - offsetInOverlay) > tolerance && canSeek) {
+                if (abs(player.currentPosition - sourceOffset) > tolerance && canSeek) {
                     overlayLastSeekMs[overlay.id] = nowMs
-                    player.seekTo(offsetInOverlay)
+                    player.seekTo(sourceOffset)
                 }
                 player.volume = if (isGloballyMuted || overlay.isMuted) {
                     0f
                 } else {
-                    computeOverlayVolume(overlay, offsetInOverlay)
+                    computeOverlayVolume(overlay, offsetInOverlay, effectiveDurationMs)
                 }
-                if (shouldPlay && timelineMs < overlay.timelineEndMs && !player.isPlaying) {
+                if (shouldPlay && timelineMs < overlayEndMs && !player.isPlaying) {
                     player.play()
-                } else if ((!shouldPlay || timelineMs >= overlay.timelineEndMs) && player.isPlaying) {
+                } else if ((!shouldPlay || timelineMs >= overlayEndMs) && player.isPlaying) {
                     player.pause()
                 }
             } else {
@@ -657,12 +671,16 @@ class AndroidVideoPlayer(
         return (audio.volume * factor).coerceIn(0f, 1f)
     }
 
-    private fun computeOverlayVolume(overlay: VideoOverlay, offsetMs: Long): Float {
+    private fun computeOverlayVolume(
+        overlay: VideoOverlay,
+        offsetMs: Long,
+        effectiveDurationMs: Long
+    ): Float {
         var factor = 1f
         if (overlay.fadeInMs > 0L && offsetMs < overlay.fadeInMs) {
             factor = (offsetMs.toFloat() / overlay.fadeInMs.toFloat()).coerceIn(0f, 1f)
         }
-        val remaining = (overlay.trimmedDurationMs - offsetMs).coerceAtLeast(0L)
+        val remaining = (effectiveDurationMs - offsetMs).coerceAtLeast(0L)
         if (overlay.fadeOutMs > 0L && remaining < overlay.fadeOutMs) {
             factor = minOf(factor, (remaining.toFloat() / overlay.fadeOutMs.toFloat()).coerceIn(0f, 1f))
         }
@@ -689,8 +707,10 @@ class AndroidVideoPlayer(
         val project = currentProject
         val total = project?.let { evaluateSpeedCurve.totalProjectDurationMs(it) } ?: 0L
         val clip = activeClip()
+        val isEffectivelyPlaying = exoPlayer.isPlaying ||
+            (exoPlayer.playWhenReady && exoPlayer.playbackState == Player.STATE_BUFFERING)
         _playbackState.value = PlaybackState(
-            isPlaying = exoPlayer.isPlaying,
+            isPlaying = isEffectivelyPlaying,
             positionMs = timelinePositionMs().coerceIn(0L, total),
             totalDurationMs = total,
             isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING,

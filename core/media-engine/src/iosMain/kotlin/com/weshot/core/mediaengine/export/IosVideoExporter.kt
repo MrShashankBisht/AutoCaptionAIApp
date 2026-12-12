@@ -154,11 +154,13 @@ class IosVideoExporter(
         }
 
         val audioMixParams = ArrayList<AVMutableAudioMixInputParameters>()
-        if (primaryAudioTrack != null) {
+        if (primaryAudioTrack != null && syncedClips.isNotEmpty()) {
             val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(primaryAudioTrack)
-            val firstMuted = syncedClips.firstOrNull()?.isMuted == true
-            val vol = if (firstMuted) 0f else (syncedClips.firstOrNull()?.volume ?: 1f)
-            params.setVolume(vol, atTime = CMTimeMake(0, 1000))
+            syncedClips.forEachIndexed { idx, clip ->
+                val rangeStartMs = effectiveRanges.getOrNull(idx)?.first ?: 0L
+                val vol = if (clip.isMuted) 0f else clip.volume
+                params.setVolume(vol, atTime = CMTimeMake(rangeStartMs, 1000))
+            }
             audioMixParams.add(params)
         }
 
@@ -203,6 +205,8 @@ class IosVideoExporter(
         val sortedVideoOverlays = project.videoOverlays.sortedBy { it.zIndex }
         val preparedVideoOverlays = sortedVideoOverlays.mapNotNull { overlay ->
             val ovAsset = assetResolver.resolveAvAsset(overlay.sourceUri) ?: return@mapNotNull null
+            val effectiveOverlayDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+            val effectiveOverlayEnd = overlay.timelineStartMs + effectiveOverlayDur
             if (!overlay.isMuted && overlay.volume > 0.001f) {
                 val srcOvAudio = ovAsset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack
                 if (srcOvAudio != null) {
@@ -212,12 +216,19 @@ class IosVideoExporter(
                             CMTimeMake(overlay.trimStartMs, 1000),
                             CMTimeMake(overlay.trimmedDurationMs, 1000)
                         )
+                        val insertAt = CMTimeMake(overlay.timelineStartMs, 1000)
                         track.insertTimeRange(
                             range,
                             ofTrack = srcOvAudio,
-                            atTime = CMTimeMake(overlay.timelineStartMs, 1000),
+                            atTime = insertAt,
                             error = null
                         )
+                        if (effectiveOverlayDur != overlay.trimmedDurationMs) {
+                            track.scaleTimeRange(
+                                CMTimeRangeMake(insertAt, CMTimeMake(overlay.trimmedDurationMs, 1000)),
+                                toDuration = CMTimeMake(effectiveOverlayDur, 1000)
+                            )
+                        }
                         val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(track)
                         if (overlay.fadeInMs > 0L) {
                             params.setVolumeRampFromStartVolume(
@@ -225,15 +236,15 @@ class IosVideoExporter(
                                 toEndVolume = overlay.volume,
                                 timeRange = CMTimeRangeMake(
                                     CMTimeMake(overlay.timelineStartMs, 1000),
-                                    CMTimeMake(overlay.fadeInMs.coerceAtMost(overlay.trimmedDurationMs), 1000)
+                                    CMTimeMake(overlay.fadeInMs.coerceAtMost(effectiveOverlayDur), 1000)
                                 )
                             )
                         } else {
                             params.setVolume(overlay.volume, atTime = CMTimeMake(overlay.timelineStartMs, 1000))
                         }
                         if (overlay.fadeOutMs > 0L) {
-                            val fadeOutDur = overlay.fadeOutMs.coerceAtMost(overlay.trimmedDurationMs)
-                            val fadeOutStart = (overlay.timelineEndMs - fadeOutDur).coerceAtLeast(overlay.timelineStartMs)
+                            val fadeOutDur = overlay.fadeOutMs.coerceAtMost(effectiveOverlayDur)
+                            val fadeOutStart = (effectiveOverlayEnd - fadeOutDur).coerceAtLeast(overlay.timelineStartMs)
                             params.setVolumeRampFromStartVolume(
                                 startVolume = overlay.volume,
                                 toEndVolume = 0f,
@@ -254,7 +265,12 @@ class IosVideoExporter(
                 maximumSize = CGSizeMake(720.0, 720.0)
             }
             val ovFilter = lutBuilder.createColorCubeFilter(overlay.lutFilter, overlay.lutIntensity)
-            PreparedVideoOverlay(overlay = overlay, generator = generator, lutFilter = ovFilter)
+            PreparedVideoOverlay(
+                overlay = overlay,
+                effectiveDurationMs = effectiveOverlayDur,
+                generator = generator,
+                lutFilter = ovFilter
+            )
         }
 
         val textOverlays = project.textLayers.map { layer ->
@@ -279,9 +295,11 @@ class IosVideoExporter(
 
             for (prepared in preparedVideoOverlays) {
                 val ov = prepared.overlay
-                if (timeMs in ov.timelineStartMs..ov.timelineEndMs) {
-                    val offsetMs = (timeMs - ov.timelineStartMs).coerceIn(0L, ov.trimmedDurationMs)
-                    val srcTime = CMTimeMake(ov.trimStartMs + offsetMs, 1000)
+                val ovEndMs = ov.timelineStartMs + prepared.effectiveDurationMs
+                if (timeMs in ov.timelineStartMs..ovEndMs) {
+                    val offsetMs = (timeMs - ov.timelineStartMs).coerceIn(0L, prepared.effectiveDurationMs)
+                    val srcOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(ov, offsetMs)
+                    val srcTime = CMTimeMake(ov.trimStartMs + srcOffsetMs, 1000)
                     val cgImg = prepared.generator.copyCGImageAtTime(srcTime, actualTime = null, error = null)
                     if (cgImg != null) {
                         var ovCi = CIImage.imageWithCGImage(cgImg)
@@ -506,6 +524,7 @@ class IosVideoExporter(
 
     private data class PreparedVideoOverlay(
         val overlay: VideoOverlay,
+        val effectiveDurationMs: Long,
         val generator: AVAssetImageGenerator,
         val lutFilter: CIFilter?
     )

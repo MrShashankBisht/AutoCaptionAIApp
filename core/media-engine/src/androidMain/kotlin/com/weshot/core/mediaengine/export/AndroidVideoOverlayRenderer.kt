@@ -21,18 +21,20 @@ import androidx.media3.effect.OverlaySettings
 import com.weshot.core.domain.model.LutFilter
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
+import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
  * Renders a [VideoOverlay] track frame-by-frame into a Media3 [BitmapOverlay] with
- * per-overlay trim bounds, rounded corners, LUT color grading, and [EvaluateKeyframesUseCase]
- * animated position, scale, rotation, and opacity.
+ * per-overlay trim bounds, speed curve mapping, rounded corners, LUT color grading,
+ * and [EvaluateKeyframesUseCase] animated position, scale, rotation, and opacity.
  */
 @OptIn(UnstableApi::class)
 internal class AndroidVideoOverlayRenderer(
     private val context: Context,
-    private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase()
+    private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase(),
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
 ) {
     private val transparentOneByOne: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
@@ -45,8 +47,9 @@ internal class AndroidVideoOverlayRenderer(
         resolvedUri: String,
         canvasWidthPx: Int
     ): BitmapOverlay {
+        val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
         val startUs = overlay.timelineStartMs * 1_000L
-        val endUs = overlay.timelineEndMs * 1_000L
+        val endUs = (overlay.timelineStartMs + effectiveDurationMs) * 1_000L
         val baseTransform = overlay.baseTransform()
         val maxFrameDim = (canvasWidthPx * 0.65f).roundToInt().coerceIn(320, 720)
 
@@ -64,8 +67,9 @@ internal class AndroidVideoOverlayRenderer(
                     return transparentOneByOne
                 }
                 val timeOffsetMs = ((presentationTimeUs - startUs) / 1_000L)
-                    .coerceIn(0L, overlay.trimmedDurationMs)
-                val sourceMs = (overlay.trimStartMs + timeOffsetMs)
+                    .coerceIn(0L, effectiveDurationMs)
+                val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, timeOffsetMs)
+                val sourceMs = (overlay.trimStartMs + sourceOffsetMs)
                     .coerceIn(overlay.trimStartMs, overlay.trimEndMs)
                 val bucketMs = (sourceMs / FRAME_STEP_MS) * FRAME_STEP_MS
 

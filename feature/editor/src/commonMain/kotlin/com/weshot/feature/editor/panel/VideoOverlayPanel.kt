@@ -27,11 +27,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowDownToLine
 import com.composables.icons.lucide.ArrowUpToLine
+import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Diamond
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Plus
@@ -53,9 +57,11 @@ import com.weshot.core.domain.model.EvaluatedTransform
 import com.weshot.core.domain.model.KeyframeAnimationPreset
 import com.weshot.core.domain.model.KeyframeEasing
 import com.weshot.core.domain.model.LutFilter
+import com.weshot.core.domain.model.SpeedPoint
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoOverlaySubTab
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
+import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import kotlin.math.roundToInt
 
 /**
@@ -88,7 +94,14 @@ fun VideoOverlayPanel(
     onNextKeyframe: () -> Unit,
     onUpdateKeyframeTransform: ((EvaluatedTransform) -> EvaluatedTransform) -> Unit,
     onApplyKeyframePreset: (KeyframeAnimationPreset) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleLock: ((String) -> Unit)? = null,
+    onExtractOverlayAudio: (() -> Unit)? = null,
+    onPreviewSpeedCurve: ((String, List<SpeedPoint>) -> Unit)? = null,
+    onCommitSpeedCurve: ((String, List<SpeedPoint>) -> Unit)? = null,
+    onApplyQuickSpeed: ((String, Float) -> Unit)? = null,
+    onPlayheadScrub: ((Long) -> Unit)? = null,
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = androidx.compose.runtime.remember { EvaluateSpeedCurveUseCase() }
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -176,7 +189,7 @@ fun VideoOverlayPanel(
             ) {
                 when (activeSubTab) {
                     VideoOverlaySubTab.SETTINGS -> {
-                        // Quick actions: Front / Back / Duplicate / Delete
+                        // Quick actions: Front / Back / Copy / Lock / Delete
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -198,15 +211,23 @@ fun VideoOverlayPanel(
                                     label = "Copy",
                                     onClick = { onDuplicateOverlay(selectedOverlay.id) }
                                 )
+                                if (onToggleLock != null) {
+                                    OverlayActionChip(
+                                        icon = if (selectedOverlay.isLocked) Lucide.Lock else Lucide.LockOpen,
+                                        label = if (selectedOverlay.isLocked) "Unlock" else "Lock",
+                                        onClick = { onToggleLock(selectedOverlay.id) }
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onDeleteOverlay(selectedOverlay.id) },
+                                enabled = !selectedOverlay.isLocked,
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Lucide.Trash2,
                                     contentDescription = "Delete overlay",
-                                    tint = colors.destructiveRed,
+                                    tint = if (selectedOverlay.isLocked) colors.textDisabled else colors.destructiveRed,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -316,17 +337,29 @@ fun VideoOverlayPanel(
                                     color = colors.textSecondary
                                 )
                             }
-                            WeshotPillButton(
-                                text = if (selectedOverlay.isMuted) "Unmute" else "Mute",
-                                leadingIcon = if (selectedOverlay.isMuted) Lucide.VolumeX else Lucide.Volume2,
-                                variant = if (selectedOverlay.isMuted) WeshotPillVariant.Destructive else WeshotPillVariant.Secondary,
-                                size = WeshotPillSize.Compact,
-                                onClick = {
-                                    onCommitOverlay("Updating overlay audio...") { ov ->
-                                        ov.copy(isMuted = !ov.isMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                WeshotPillButton(
+                                    text = if (selectedOverlay.isMuted) "Unmute" else "Mute",
+                                    leadingIcon = if (selectedOverlay.isMuted) Lucide.VolumeX else Lucide.Volume2,
+                                    variant = if (selectedOverlay.isMuted) WeshotPillVariant.Destructive else WeshotPillVariant.Secondary,
+                                    size = WeshotPillSize.Compact,
+                                    onClick = {
+                                        onCommitOverlay(null) { ov ->
+                                            ov.copy(isMuted = !ov.isMuted)
+                                        }
                                     }
+                                )
+                                if (onExtractOverlayAudio != null) {
+                                    WeshotPillButton(
+                                        text = "Extract",
+                                        leadingIcon = Lucide.AudioLines,
+                                        variant = WeshotPillVariant.Outline,
+                                        size = WeshotPillSize.Compact,
+                                        enabled = !selectedOverlay.isLocked,
+                                        onClick = onExtractOverlayAudio
+                                    )
                                 }
-                            )
+                            }
                         }
 
                         WeshotLabeledSlider(
@@ -378,9 +411,22 @@ fun VideoOverlayPanel(
                         )
                     }
 
+                    VideoOverlaySubTab.SPEED -> {
+                        SpeedPanel(
+                            overlay = selectedOverlay,
+                            timelinePositionMs = currentPositionMs,
+                            onCurvePreview = { curve -> onPreviewSpeedCurve?.invoke(selectedOverlay.id, curve) },
+                            onCurveCommit = { curve -> onCommitSpeedCurve?.invoke(selectedOverlay.id, curve) },
+                            onApplyQuickSpeed = { factor -> onApplyQuickSpeed?.invoke(selectedOverlay.id, factor) },
+                            onPlayheadScrub = { targetMs -> onPlayheadScrub?.invoke(targetMs) },
+                            evaluateSpeedCurve = evaluateSpeedCurve
+                        )
+                    }
+
                     VideoOverlaySubTab.ANIMATE -> {
+                        val ovEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(selectedOverlay)
                         val relOffsetMs = (currentPositionMs - selectedOverlay.timelineStartMs)
-                            .coerceIn(0L, selectedOverlay.trimmedDurationMs)
+                            .coerceIn(0L, ovEffDur)
                         val evaluated = evaluateKeyframes.evaluate(
                             selectedOverlay.keyframes,
                             relOffsetMs,
@@ -404,13 +450,14 @@ fun VideoOverlayPanel(
             }
         }
 
-        // Sub-tabs bar (Settings | Audio | Filter | Animate)
+        // Sub-tabs bar (Settings | Audio | Filter | Speed | Animate)
         WeshotBottomToolBar {
             VideoOverlaySubTab.entries.forEach { tab ->
                 val icon = when (tab) {
                     VideoOverlaySubTab.SETTINGS -> Lucide.SlidersHorizontal
                     VideoOverlaySubTab.AUDIO -> Lucide.Volume2
                     VideoOverlaySubTab.FILTER -> Lucide.Sparkles
+                    VideoOverlaySubTab.SPEED -> Lucide.Gauge
                     VideoOverlaySubTab.ANIMATE -> Lucide.Diamond
                 }
                 WeshotToolItem(

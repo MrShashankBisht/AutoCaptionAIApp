@@ -90,11 +90,25 @@ class UpdateVideoOverlayUseCase(
         newTrimEndMs: Long?,
         updatedAtEpochMs: Long = project.updatedAtEpochMs
     ): Result<VideoProject> = updateOverlay(project, overlayId, updatedAtEpochMs) { overlay ->
-        val start = (newTrimStartMs ?: overlay.trimStartMs)
+        if (overlay.isLocked) return@updateOverlay overlay
+        val rawStart = (newTrimStartMs ?: overlay.trimStartMs)
             .coerceIn(0L, (newTrimEndMs ?: overlay.trimEndMs) - VideoOverlay.MIN_DURATION_MS)
+        // Prevent leading-edge trim from pushing timelineStartMs below 0ms
+        val minAllowedStart = (overlay.trimStartMs - overlay.timelineStartMs).coerceAtLeast(0L)
+        val start = rawStart.coerceAtLeast(minAllowedStart)
         val end = (newTrimEndMs ?: overlay.trimEndMs)
             .coerceIn(start + VideoOverlay.MIN_DURATION_MS, overlay.sourceDurationMs)
-        overlay.copy(trimStartMs = start, trimEndMs = end)
+        val deltaStart = start - overlay.trimStartMs
+        val nextTimelineStart = if (newTrimStartMs != null) {
+            (overlay.timelineStartMs + deltaStart).coerceAtLeast(0L)
+        } else {
+            overlay.timelineStartMs
+        }
+        overlay.copy(
+            trimStartMs = start,
+            trimEndMs = end,
+            timelineStartMs = nextTimelineStart
+        )
     }
 
     fun bringToFront(

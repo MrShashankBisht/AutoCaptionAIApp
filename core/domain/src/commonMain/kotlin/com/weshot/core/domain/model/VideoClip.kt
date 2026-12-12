@@ -23,7 +23,8 @@ data class VideoClip(
     val scale: Float = 1.0f,
     val rotationDeg: Float = 0.0f,
     val opacity: Float = 1.0f,
-    val keyframes: List<LayerKeyframe> = emptyList()
+    val keyframes: List<LayerKeyframe> = emptyList(),
+    val isLocked: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "VideoClip id must not be blank" }

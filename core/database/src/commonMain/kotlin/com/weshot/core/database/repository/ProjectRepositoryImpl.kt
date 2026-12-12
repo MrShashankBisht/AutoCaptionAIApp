@@ -3,6 +3,8 @@ package com.weshot.core.database.repository
 import com.weshot.core.database.dao.ProjectDao
 import com.weshot.core.database.mapper.ProjectMapper
 import com.weshot.core.database.seed.FirstLaunchSeeder
+import com.weshot.core.domain.engine.ApplyEngineTimelineUseCase
+import com.weshot.core.domain.engine.EngineApplyMode
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +21,7 @@ class ProjectRepositoryImpl(
     private val projectDao: ProjectDao,
     private val mapper: ProjectMapper = ProjectMapper(),
     private val firstLaunchSeeder: FirstLaunchSeeder = FirstLaunchSeeder(),
+    private val applyEngineTimeline: ApplyEngineTimelineUseCase = ApplyEngineTimelineUseCase(),
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val idGenerator: () -> String = { generateProjectId(nowEpochMs()) }
 ) : ProjectRepository {
@@ -72,6 +75,29 @@ class ProjectRepositoryImpl(
                 saveProject(firstLaunchSeeder.createDemoProject())
             }
         }
+    }
+
+    override suspend fun importEngineTimelineJson(
+        projectId: String,
+        rawJson: String,
+        mode: EngineApplyMode
+    ): Result<VideoProject> {
+        val existing = getProjectById(projectId)
+            ?: return Result.failure(IllegalArgumentException("Project '$projectId' not found"))
+        return applyEngineTimeline.applyJsonToProject(
+            project = existing,
+            rawJson = rawJson,
+            mode = mode,
+            updatedAtEpochMs = nowEpochMs()
+        ).onSuccess { updated ->
+            saveProject(updated)
+        }
+    }
+
+    override suspend fun exportProjectTimelineJson(projectId: String): Result<String> {
+        val existing = getProjectById(projectId)
+            ?: return Result.failure(IllegalArgumentException("Project '$projectId' not found"))
+        return Result.success(applyEngineTimeline.exportToResponseJson(existing))
     }
 
     private companion object {

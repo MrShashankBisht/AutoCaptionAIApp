@@ -31,6 +31,8 @@ import com.composables.icons.lucide.AlignLeft
 import com.composables.icons.lucide.AlignRight
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MoveHorizontal
 import com.composables.icons.lucide.MoveVertical
@@ -70,7 +72,8 @@ fun TextPanel(
     onPreviewLayer: ((TextLayer) -> TextLayer) -> Unit,
     onCommitLayer: ((TextLayer) -> TextLayer) -> Unit,
     onApplyStylePreset: (TextStylePreset) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleLock: ((String) -> Unit)? = null
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -106,6 +109,7 @@ fun TextPanel(
                         layer = selectedLayer,
                         onEditText = { onEditTextContent(selectedLayer.id) },
                         onAddLayer = onAddTextLayer,
+                        onToggleLock = onToggleLock?.let { fn -> { fn(selectedLayer.id) } },
                         onSelectFont = { fontId -> onCommitLayer { it.copy(fontId = fontId) } }
                     )
                     TextSubTab.ALIGN -> TextAlignTabContent(
@@ -184,6 +188,7 @@ private fun TextFontTabContent(
     layer: TextLayer,
     onEditText: () -> Unit,
     onAddLayer: () -> Unit,
+    onToggleLock: (() -> Unit)? = null,
     onSelectFont: (String) -> Unit
 ) {
     val colors = WeshotTheme.colors
@@ -231,6 +236,15 @@ private fun TextFontTabContent(
                 size = WeshotPillSize.Compact,
                 onClick = onAddLayer
             )
+            if (onToggleLock != null) {
+                WeshotPillButton(
+                    text = if (layer.isLocked) "Unlock" else "Lock",
+                    leadingIcon = if (layer.isLocked) Lucide.Lock else Lucide.LockOpen,
+                    variant = if (layer.isLocked) WeshotPillVariant.Primary else WeshotPillVariant.Outline,
+                    size = WeshotPillSize.Compact,
+                    onClick = onToggleLock
+                )
+            }
         }
 
         // Bundled OFL font picker wheel strip (Figma Frame 14)

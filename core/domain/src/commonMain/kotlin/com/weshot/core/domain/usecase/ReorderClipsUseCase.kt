@@ -67,8 +67,10 @@ class ReorderClipsUseCase(
         clipId: String,
         updatedAtEpochMs: Long = project.updatedAtEpochMs
     ): Result<VideoProject> {
-        if (project.clips.none { it.id == clipId }) {
-            return Result.failure(IllegalArgumentException("Clip '$clipId' not found"))
+        val target = project.clips.firstOrNull { it.id == clipId }
+            ?: return Result.failure(IllegalArgumentException("Clip '$clipId' not found"))
+        if (target.isLocked) {
+            return Result.failure(IllegalStateException("Clip '$clipId' is locked"))
         }
         if (project.clips.size <= 1) {
             return Result.failure(IllegalStateException("Cannot delete the last remaining clip"))

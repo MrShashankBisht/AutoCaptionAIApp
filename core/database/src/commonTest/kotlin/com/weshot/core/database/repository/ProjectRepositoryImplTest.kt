@@ -101,4 +101,48 @@ class ProjectRepositoryImplTest {
         assertNull(repo.getProjectById(original.id))
         assertTrue(repo.observeAllProjects().first().size == 1)
     }
+
+    @Test
+    fun `importEngineTimelineJson saves captions directly to database and exports json`() = runTest {
+        val dao = FakeProjectDao()
+        var time = 5_000L
+        val seeder = FirstLaunchSeeder(nowEpochMs = { time })
+        val repo = ProjectRepositoryImpl(
+            projectDao = dao,
+            mapper = ProjectMapper(),
+            firstLaunchSeeder = seeder,
+            nowEpochMs = { time }
+        )
+
+        val original = seeder.createDemoProject()
+        repo.saveProject(original)
+
+        val engineJson = """
+            {
+              "captions": [
+                {
+                  "id": "srv_cap_1",
+                  "text": "Auto Caption Line",
+                  "startMs": 200,
+                  "endMs": 2400,
+                  "style": {
+                    "fontId": "oswald",
+                    "textColorHex": "#FFFFFF"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        time = 6_000L
+        val updated = repo.importEngineTimelineJson(original.id, engineJson).getOrThrow()
+        assertTrue(updated.textLayers.any { it.id == "srv_cap_1" && it.text == "Auto Caption Line" })
+
+        val persisted = repo.getProjectById(original.id)
+        assertNotNull(persisted)
+        assertTrue(persisted.textLayers.any { it.id == "srv_cap_1" })
+
+        val exportedJson = repo.exportProjectTimelineJson(original.id).getOrThrow()
+        assertTrue(exportedJson.contains("Auto Caption Line"))
+    }
 }

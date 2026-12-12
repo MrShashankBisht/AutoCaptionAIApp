@@ -49,6 +49,7 @@ import com.composables.icons.lucide.Trash2
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
+import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.UpdateTextLayerUseCase
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,6 +93,7 @@ fun VideoOverlayCanvas(
     enableBuiltInGestures: Boolean = true,
     snapThresholdDp: Dp = WeshotTheme.spacing.magneticSnapThreshold,
     evaluateKeyframes: EvaluateKeyframesUseCase = remember { EvaluateKeyframesUseCase() },
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() },
     snapHelper: UpdateTextLayerUseCase = remember { UpdateTextLayerUseCase() }
 ) {
     val colors = WeshotTheme.colors
@@ -99,9 +101,12 @@ fun VideoOverlayCanvas(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
 
-    val visibleOverlays = remember(overlays, currentPositionMs) {
+    val visibleOverlays = remember(overlays, currentPositionMs, evaluateSpeedCurve) {
         overlays
-            .filter { currentPositionMs in it.timelineStartMs..it.timelineEndMs }
+            .filter {
+                val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(it)
+                currentPositionMs in it.timelineStartMs..(it.timelineStartMs + effDur)
+            }
             .sortedBy { it.zIndex }
     }
 
@@ -313,8 +318,9 @@ fun VideoOverlayCanvas(
         }
 
         visibleOverlays.forEach { overlay ->
+            val ovEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
             val timeOffsetMs = (currentPositionMs - overlay.timelineStartMs)
-                .coerceIn(0L, overlay.trimmedDurationMs)
+                .coerceIn(0L, ovEffDur)
             val evaluated = evaluateKeyframes.evaluate(
                 keyframes = overlay.keyframes,
                 timeOffsetMs = timeOffsetMs,
@@ -359,7 +365,7 @@ fun VideoOverlayCanvas(
                     overlaySurface(overlay.id, Modifier.fillMaxSize())
                 }
 
-                if (isSelected) {
+                if (isSelected && !overlay.isLocked) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -387,8 +393,9 @@ fun VideoOverlayCanvas(
             null
         }
         if (selectedEntry != null && canvasSize != IntSize.Zero) {
+            val selEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(selectedEntry)
             val timeOffsetMs = (currentPositionMs - selectedEntry.timelineStartMs)
-                .coerceIn(0L, selectedEntry.trimmedDurationMs)
+                .coerceIn(0L, selEffDur)
             val evaluated = evaluateKeyframes.evaluate(
                 keyframes = selectedEntry.keyframes,
                 timeOffsetMs = timeOffsetMs,

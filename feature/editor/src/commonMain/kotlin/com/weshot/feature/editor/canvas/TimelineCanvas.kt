@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -62,7 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowLeftRight
+import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Plus
@@ -70,6 +75,7 @@ import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.VolumeX
 import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.AudioClip
 import com.weshot.core.domain.model.LayerKeyframe
 import com.weshot.core.domain.model.TextLayer
@@ -288,46 +294,62 @@ fun TimelineCanvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(textTotalHeightDp)
-                    .graphicsLayer { translationX = centerOffsetPx }
             ) {
-                textLanes.forEachIndexed { laneIdx, lane ->
-                    val yPx = laneIdx * textLaneStridePx
-                    lane.forEach { layer ->
-                        key(layer.id) {
-                            val xPx = (layer.startMs * pixelsPerMs).roundToInt()
-                            val widthPx = ((layer.endMs - layer.startMs) * pixelsPerMs).coerceAtLeast(minPillPx)
-                            val isSelected = layer.id == selectedTextLayerId
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationX = centerOffsetPx }
+                ) {
+                    textLanes.forEachIndexed { laneIdx, lane ->
+                        val yPx = laneIdx * textLaneStridePx
+                        lane.forEach { layer ->
+                            key(layer.id) {
+                                val xPx = (layer.startMs * pixelsPerMs).roundToInt()
+                                val widthPx = ((layer.endMs - layer.startMs) * pixelsPerMs).coerceAtLeast(minPillPx)
+                                val isSelected = layer.id == selectedTextLayerId
 
-                            TimelineTextPill(
-                                layer = layer,
-                                xPx = xPx,
-                                yPx = yPx,
-                                widthDp = with(density) { widthPx.toDp() },
-                                heightDp = spacing.timelineTextTrackHeight,
-                                isSelected = isSelected,
-                                pixelsPerMs = pixelsPerMs,
-                                maxTimelineMs = totalDurationMs.coerceAtLeast(layer.endMs),
-                                snapTargetsMs = snapTargetsMs,
-                                snapThresholdMs = snapThresholdMs,
-                                onClick = { onSelectTextLayer(if (isSelected) null else layer.id) },
-                                onTrimPreview = onTrimTextLayerPreview,
-                                onTrimCommit = onTrimTextLayerCommit,
-                                onMovePreview = onMoveTextLayerPreview,
-                                onMoveCommit = onMoveTextLayerCommit,
-                                onHapticTick = onHapticTick
-                            )
+                                TimelineTextPill(
+                                    layer = layer,
+                                    xPx = xPx,
+                                    yPx = yPx,
+                                    widthDp = with(density) { widthPx.toDp() },
+                                    heightDp = spacing.timelineTextTrackHeight,
+                                    isSelected = isSelected,
+                                    pixelsPerMs = pixelsPerMs,
+                                    maxTimelineMs = totalDurationMs.coerceAtLeast(layer.endMs),
+                                    snapTargetsMs = snapTargetsMs,
+                                    snapThresholdMs = snapThresholdMs,
+                                    onClick = { onSelectTextLayer(if (isSelected) null else layer.id) },
+                                    onTrimPreview = onTrimTextLayerPreview,
+                                    onTrimCommit = onTrimTextLayerCommit,
+                                    onMovePreview = onMoveTextLayerPreview,
+                                    onMoveCommit = onMoveTextLayerCommit,
+                                    onHapticTick = onHapticTick
+                                )
+                            }
                         }
                     }
                 }
+                TimelineTrackHeaderIcon(
+                    icon = Lucide.Type,
+                    contentDescription = "Text track",
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .zIndex(4f)
+                )
             }
 
             // 3. Video Overlays track (multi-lane)
             if (project.videoOverlays.isNotEmpty()) {
-                val overlayLanes = remember(project.videoOverlays) {
+                val overlayLanes = remember(project.videoOverlays, speedCurveEvaluator) {
                     packIntoLanes(
                         items = project.videoOverlays,
                         laneProvider = { it.trackLane },
-                        rangeProvider = { it.timelineStartMs to it.timelineEndMs }
+                        rangeProvider = {
+                            val effDur = speedCurveEvaluator.calculateEffectiveDurationMs(it)
+                            it.timelineStartMs to (it.timelineStartMs + effDur)
+                        }
                     )
                 }
                 val overlayLaneHeight = 36.dp
@@ -339,35 +361,51 @@ fun TimelineCanvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(overlayTotalHeightDp)
-                        .graphicsLayer { translationX = centerOffsetPx }
                 ) {
-                    overlayLanes.forEachIndexed { laneIdx, lane ->
-                        val yPx = laneIdx * overlayLaneStridePx
-                        lane.forEach { overlay ->
-                            key(overlay.id) {
-                                val xPx = (overlay.timelineStartMs * pixelsPerMs).roundToInt()
-                                val widthPx = (overlay.trimmedDurationMs * pixelsPerMs).coerceAtLeast(minOverlayWidthPx)
-                                val isSelected = overlay.id == selectedOverlayId
-                                TimelineVideoOverlayPill(
-                                    overlay = overlay,
-                                    xPx = xPx,
-                                    yPx = yPx,
-                                    widthDp = with(density) { widthPx.toDp() },
-                                    heightDp = overlayLaneHeight,
-                                    pixelsPerMs = pixelsPerMs,
-                                    isSelected = isSelected,
-                                    snapTargetsMs = snapTargetsMs,
-                                    snapThresholdMs = snapThresholdMs,
-                                    onClick = { onSelectOverlay(if (isSelected) null else overlay.id) },
-                                    onTrimPreview = onTrimOverlayPreview,
-                                    onTrimCommit = onTrimOverlayCommit,
-                                    onMovePreview = onMoveOverlayPreview,
-                                    onMoveCommit = onMoveOverlayCommit,
-                                    onHapticTick = onHapticTick
-                                )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationX = centerOffsetPx }
+                    ) {
+                        overlayLanes.forEachIndexed { laneIdx, lane ->
+                            val yPx = laneIdx * overlayLaneStridePx
+                            lane.forEach { overlay ->
+                                key(overlay.id) {
+                                    val effectiveDurationMs = speedCurveEvaluator.calculateEffectiveDurationMs(overlay)
+                                    val xPx = (overlay.timelineStartMs * pixelsPerMs).roundToInt()
+                                    val widthPx = (effectiveDurationMs * pixelsPerMs).coerceAtLeast(minOverlayWidthPx)
+                                    val isSelected = overlay.id == selectedOverlayId
+                                    TimelineVideoOverlayPill(
+                                        overlay = overlay,
+                                        effectiveDurationMs = effectiveDurationMs,
+                                        xPx = xPx,
+                                        yPx = yPx,
+                                        widthDp = with(density) { widthPx.toDp() },
+                                        heightDp = overlayLaneHeight,
+                                        pixelsPerMs = pixelsPerMs,
+                                        isSelected = isSelected,
+                                        snapTargetsMs = snapTargetsMs,
+                                        snapThresholdMs = snapThresholdMs,
+                                        speedCurveEvaluator = speedCurveEvaluator,
+                                        onClick = { onSelectOverlay(if (isSelected) null else overlay.id) },
+                                        onTrimPreview = onTrimOverlayPreview,
+                                        onTrimCommit = onTrimOverlayCommit,
+                                        onMovePreview = onMoveOverlayPreview,
+                                        onMoveCommit = onMoveOverlayCommit,
+                                        onHapticTick = onHapticTick
+                                    )
+                                }
                             }
                         }
                     }
+                    TimelineTrackHeaderIcon(
+                        icon = Lucide.Layers,
+                        contentDescription = "Overlay track",
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 6.dp)
+                            .zIndex(4f)
+                    )
                 }
             }
 
@@ -376,88 +414,101 @@ fun TimelineCanvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(spacing.timelineVideoTrackHeight)
-                    .graphicsLayer { translationX = centerOffsetPx }
             ) {
-                val minClipWidthPx = with(density) { 36.dp.toPx() }
-                val clipWidthsPx = remember(clipLayouts, pixelsPerMs, minClipWidthPx) {
-                    clipLayouts.map { (it.effectiveDurationMs * pixelsPerMs).coerceAtLeast(minClipWidthPx) }
-                }
-                clipLayouts.forEachIndexed { index, layout ->
-                    val xPx = (layout.startMs * pixelsPerMs).roundToInt()
-                    val widthPx = clipWidthsPx[index]
-                    val isSelected = layout.clip.id == selectedClipId
-
-                    key(layout.clip.id) {
-                        TimelineVideoClipItem(
-                            clip = layout.clip,
-                            clipIndex = index,
-                            clipWidthsPx = clipWidthsPx,
-                            xPx = xPx,
-                            effectiveDurationMs = layout.effectiveDurationMs,
-                            widthPx = widthPx,
-                            pixelsPerMs = pixelsPerMs,
-                            isSelected = isSelected,
-                            frameExtractor = frameExtractor,
-                            speedCurveEvaluator = speedCurveEvaluator,
-                            onClick = { onSelectClip(if (isSelected) null else layout.clip.id) },
-                            onTrimPreview = { newStart, newEnd ->
-                                onTrimClipPreview(layout.clip.id, newStart, newEnd)
-                            },
-                            onTrimCommit = { onTrimClipCommit(layout.clip.id) },
-                            onMoveClip = onMoveClip,
-                            onHapticTick = onHapticTick
-                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationX = centerOffsetPx }
+                ) {
+                    val minClipWidthPx = with(density) { 36.dp.toPx() }
+                    val clipWidthsPx = remember(clipLayouts, pixelsPerMs, minClipWidthPx) {
+                        clipLayouts.map { (it.effectiveDurationMs * pixelsPerMs).coerceAtLeast(minClipWidthPx) }
                     }
+                    clipLayouts.forEachIndexed { index, layout ->
+                        val xPx = (layout.startMs * pixelsPerMs).roundToInt()
+                        val widthPx = clipWidthsPx[index]
+                        val isSelected = layout.clip.id == selectedClipId
 
-                    if (index < clipLayouts.lastIndex && onTransitionClick != null) {
-                        val boundaryX = ((layout.startMs + layout.effectiveDurationMs) * pixelsPerMs).roundToInt()
-                        val badgeHalfPx = with(density) { 11.dp.toPx().roundToInt() }
-                        val nextClip = clipLayouts[index + 1].clip
-                        key("tr_${layout.clip.id}") {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .offset { IntOffset(boundaryX - badgeHalfPx, 0) }
-                                    .align(Alignment.CenterStart)
-                                    .size(22.dp)
-                                    .clip(WeshotTheme.shapes.xs)
-                                    .background(colors.surfaceLightModal)
-                                    .border(1.dp, colors.backgroundPrimary, WeshotTheme.shapes.xs)
-                                    .clickable { onTransitionClick(layout.clip.id, nextClip.id) }
-                            ) {
-                                Icon(
-                                    imageVector = Lucide.ArrowLeftRight,
-                                    contentDescription = "Transition",
-                                    tint = colors.textOnLight,
-                                    modifier = Modifier.size(12.dp)
-                                )
+                        key(layout.clip.id) {
+                            TimelineVideoClipItem(
+                                clip = layout.clip,
+                                clipIndex = index,
+                                clipWidthsPx = clipWidthsPx,
+                                xPx = xPx,
+                                effectiveDurationMs = layout.effectiveDurationMs,
+                                widthPx = widthPx,
+                                pixelsPerMs = pixelsPerMs,
+                                isSelected = isSelected,
+                                frameExtractor = frameExtractor,
+                                speedCurveEvaluator = speedCurveEvaluator,
+                                onClick = { onSelectClip(if (isSelected) null else layout.clip.id) },
+                                onTrimPreview = { newStart, newEnd ->
+                                    onTrimClipPreview(layout.clip.id, newStart, newEnd)
+                                },
+                                onTrimCommit = { onTrimClipCommit(layout.clip.id) },
+                                onMoveClip = onMoveClip,
+                                onHapticTick = onHapticTick
+                            )
+                        }
+
+                        if (index < clipLayouts.lastIndex && onTransitionClick != null) {
+                            val boundaryX = ((layout.startMs + layout.effectiveDurationMs) * pixelsPerMs).roundToInt()
+                            val badgeHalfPx = with(density) { 11.dp.toPx().roundToInt() }
+                            val nextClip = clipLayouts[index + 1].clip
+                            key("tr_${layout.clip.id}") {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .offset { IntOffset(boundaryX - badgeHalfPx, 0) }
+                                        .align(Alignment.CenterStart)
+                                        .size(22.dp)
+                                        .clip(WeshotTheme.shapes.xs)
+                                        .background(colors.surfaceLightModal)
+                                        .border(1.dp, colors.backgroundPrimary, WeshotTheme.shapes.xs)
+                                        .clickable { onTransitionClick(layout.clip.id, nextClip.id) }
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.ArrowLeftRight,
+                                        contentDescription = "Transition",
+                                        tint = colors.textOnLight,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (onAddClipClick != null) {
-                    val endX = (totalDurationMs * pixelsPerMs).roundToInt() +
-                        with(density) { 12.dp.toPx().roundToInt() }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .offset { IntOffset(endX, 0) }
-                            .align(Alignment.CenterStart)
-                            .size(32.dp)
-                            .clip(WeshotTheme.shapes.circle)
-                            .background(colors.surfaceCard)
-                            .border(1.dp, colors.borderSubtle, WeshotTheme.shapes.circle)
-                            .clickable(onClick = onAddClipClick)
-                    ) {
-                        Icon(
-                            imageVector = Lucide.Plus,
-                            contentDescription = "Add clip",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    if (onAddClipClick != null) {
+                        val endX = (totalDurationMs * pixelsPerMs).roundToInt() +
+                            with(density) { 12.dp.toPx().roundToInt() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .offset { IntOffset(endX, 0) }
+                                .align(Alignment.CenterStart)
+                                .size(32.dp)
+                                .clip(WeshotTheme.shapes.circle)
+                                .background(colors.surfaceCard)
+                                .border(1.dp, colors.borderSubtle, WeshotTheme.shapes.circle)
+                                .clickable(onClick = onAddClipClick)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Plus,
+                                contentDescription = "Add clip",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
+                TimelineTrackHeaderIcon(
+                    icon = Lucide.Film,
+                    contentDescription = "Video track",
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .zIndex(4f)
+                )
             }
 
             // 5. Multi-lane Audio waveform tracks beneath video track
@@ -525,6 +576,14 @@ fun TimelineCanvas(
                         }
                     }
                 }
+                TimelineTrackHeaderIcon(
+                    icon = Lucide.Music,
+                    contentDescription = "Audio track",
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .zIndex(4f)
+                )
             }
         }
 
@@ -645,9 +704,12 @@ private fun TimelineTextPill(
     val currentOnHapticTick by rememberUpdatedState(onHapticTick)
 
     var dragAnchorStartMs by remember(layer.id) { mutableStateOf(layer.startMs) }
+    var trimAnchorStartMs by remember(layer.id) { mutableStateOf(layer.startMs) }
+    var trimAnchorEndMs by remember(layer.id) { mutableStateOf(layer.endMs) }
     var lastSnapEdgeMs by remember(layer.id) { mutableStateOf<Long?>(null) }
 
-    val handleExcludePx = if (isSelected && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
+    val canEdit = !layer.isLocked
+    val handleExcludePx = if (isSelected && canEdit && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
     val laneStepPx = with(density) { 28.dp.toPx() }
 
     DraggableTrackPillHost(
@@ -658,7 +720,7 @@ private fun TimelineTextPill(
         heightDp = heightDp,
         excludeEdgePx = handleExcludePx,
         laneStepPx = laneStepPx,
-        enabled = onMovePreview != null,
+        enabled = canEdit && onMovePreview != null,
         shape = shapes.sm,
         backgroundColor = if (isSelected) colors.accentPurple.copy(alpha = 0.22f) else colors.surfaceTimelineTrack,
         dragBackgroundColor = colors.accentPurple.copy(alpha = 0.34f),
@@ -693,7 +755,7 @@ private fun TimelineTextPill(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (isSelected && onTrimPreview != null) 14.dp else 8.dp)
+                .padding(horizontal = if (isSelected && canEdit && onTrimPreview != null) 16.dp else 8.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -706,6 +768,15 @@ private fun TimelineTextPill(
                     imageVector = Lucide.Type,
                     contentDescription = null,
                     tint = colors.textPrimary,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            if (layer.isLocked) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Lucide.Lock,
+                    contentDescription = "Locked",
+                    tint = colors.accentPurple,
                     modifier = Modifier.size(11.dp)
                 )
             }
@@ -728,17 +799,19 @@ private fun TimelineTextPill(
             )
         }
 
-        if (isSelected && !isMovingTrack && onTrimPreview != null) {
+        if (isSelected && canEdit && !isMovingTrack && onTrimPreview != null) {
             TimelineTrimHandle(
                 isLeading = true,
                 onDragStart = {
+                    trimAnchorStartMs = currentLayer.startMs
+                    trimAnchorEndMs = currentLayer.endMs
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
                     val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val candidateStart = (currentLayer.startMs + deltaMs)
-                        .coerceIn(0L, currentLayer.endMs - TextLayer.MIN_DURATION_MS)
+                    val candidateStart = (trimAnchorStartMs + deltaMs)
+                        .coerceIn(0L, trimAnchorEndMs - TextLayer.MIN_DURATION_MS)
                     currentOnTrimPreview?.invoke(currentLayer.id, candidateStart, null)
                     candidateStart
                 },
@@ -752,14 +825,16 @@ private fun TimelineTextPill(
             TimelineTrimHandle(
                 isLeading = false,
                 onDragStart = {
+                    trimAnchorStartMs = currentLayer.startMs
+                    trimAnchorEndMs = currentLayer.endMs
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
                     val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val upperBound = maxOf(currentMaxTimelineMs, currentLayer.endMs + 2_000L)
-                    val candidateEnd = (currentLayer.endMs + deltaMs)
-                        .coerceIn(currentLayer.startMs + TextLayer.MIN_DURATION_MS, upperBound)
+                    val upperBound = maxOf(currentMaxTimelineMs, trimAnchorEndMs + 2_000L)
+                    val candidateEnd = (trimAnchorEndMs + deltaMs)
+                        .coerceIn(trimAnchorStartMs + TextLayer.MIN_DURATION_MS, upperBound)
                     currentOnTrimPreview?.invoke(currentLayer.id, null, candidateEnd)
                     candidateEnd
                 },
@@ -853,7 +928,11 @@ private fun TimelineVideoClipItem(
     var dragAnchorXPx by remember(clip.id) { mutableIntStateOf(xPx) }
     var dragShiftXPx by remember(clip.id) { mutableFloatStateOf(0f) }
     var swapOffsetAccumPx by remember(clip.id) { mutableFloatStateOf(0f) }
-    val handleExcludePx = if (isSelected) with(density) { 16.dp.toPx() } else 0f
+    var trimAnchorStartMs by remember(clip.id) { mutableStateOf(clip.trimStartMs) }
+    var trimAnchorEndMs by remember(clip.id) { mutableStateOf(clip.trimEndMs) }
+    var trimAnchorRatio by remember(clip.id) { mutableStateOf(effectiveToSourceRatio) }
+    val canEdit = !clip.isLocked
+    val handleExcludePx = if (isSelected && canEdit) with(density) { 16.dp.toPx() } else 0f
 
     Box(
         modifier = Modifier
@@ -864,7 +943,7 @@ private fun TimelineVideoClipItem(
             .clickable(onClick = onClick)
             .longPressTrackMove(
                 key = clip.id,
-                enabled = onMoveClip != null && clipWidthsPx.size > 1,
+                enabled = canEdit && onMoveClip != null && clipWidthsPx.size > 1,
                 excludeEdgePx = handleExcludePx,
                 laneStepPx = Float.MAX_VALUE,
                 onDragStart = {
@@ -964,6 +1043,41 @@ private fun TimelineVideoClipItem(
             }
         }
 
+        // Top-left video icon + mute/lock status badge inside clip
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = if (isSelected && canEdit) 16.dp else 5.dp, top = 4.dp)
+                .clip(shapes.xs)
+                .background(colors.badgeScrim)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = Lucide.Film,
+                contentDescription = "Video clip",
+                tint = if (isSelected) colors.accentPurple else colors.textPrimary,
+                modifier = Modifier.size(10.dp)
+            )
+            if (clip.isMuted || clip.volume <= 0.001f) {
+                Icon(
+                    imageVector = Lucide.VolumeX,
+                    contentDescription = "Muted",
+                    tint = colors.destructiveRed,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+            if (clip.isLocked) {
+                Icon(
+                    imageVector = Lucide.Lock,
+                    contentDescription = "Locked",
+                    tint = colors.accentPurple,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
+
         // Speed badge indicator when clip uses non-1x speed curve
         val hasSpeedWarp = remember(clip.speedCurve, speedCurveEvaluator) {
             abs(speedCurveEvaluator.calculateEffectiveDurationMs(clip) - clip.sourceTrimmedDurationMs) > 40L
@@ -973,7 +1087,7 @@ private fun TimelineVideoClipItem(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = if (isSelected) 16.dp else 6.dp, bottom = 4.dp)
+                    .padding(start = if (isSelected && canEdit) 16.dp else 6.dp, bottom = 4.dp)
                     .clip(shapes.xs)
                     .background(colors.badgeScrim)
                     .padding(horizontal = 4.dp, vertical = 1.dp)
@@ -1004,52 +1118,85 @@ private fun TimelineVideoClipItem(
                     .border(2.dp, colors.accentPurple, shapes.sm)
             )
 
-            TimelineTrimHandle(
-                isLeading = true,
-                onDragStart = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    currentOnHapticTick?.invoke()
-                },
-                onDeltaPx = { totalDeltaPx ->
-                    val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * currentRatio).roundToLong()
-                    val candidateStart = (currentClip.trimStartMs + deltaSourceMs)
-                        .coerceIn(0L, currentClip.trimEndMs - VideoClip.MIN_CLIP_DURATION_MS)
-                    currentOnTrimPreview(candidateStart, null)
-                    candidateStart
-                },
-                onDragEnd = { currentOnTrimCommit() },
-                onHapticStep = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    currentOnHapticTick?.invoke()
-                },
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
+            if (canEdit) {
+                TimelineTrimHandle(
+                    isLeading = true,
+                    onDragStart = {
+                        trimAnchorStartMs = currentClip.trimStartMs
+                        trimAnchorEndMs = currentClip.trimEndMs
+                        trimAnchorRatio = currentRatio
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnHapticTick?.invoke()
+                    },
+                    onDeltaPx = { totalDeltaPx ->
+                        val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * trimAnchorRatio).roundToLong()
+                        val candidateStart = (trimAnchorStartMs + deltaSourceMs)
+                            .coerceIn(0L, trimAnchorEndMs - VideoClip.MIN_CLIP_DURATION_MS)
+                        currentOnTrimPreview(candidateStart, null)
+                        candidateStart
+                    },
+                    onDragEnd = { currentOnTrimCommit() },
+                    onHapticStep = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnHapticTick?.invoke()
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
 
-            TimelineTrimHandle(
-                isLeading = false,
-                onDragStart = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    currentOnHapticTick?.invoke()
-                },
-                onDeltaPx = { totalDeltaPx ->
-                    val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * currentRatio).roundToLong()
-                    val candidateEnd = (currentClip.trimEndMs + deltaSourceMs)
-                        .coerceIn(
-                            currentClip.trimStartMs + VideoClip.MIN_CLIP_DURATION_MS,
-                            currentClip.sourceDurationMs
-                        )
-                    currentOnTrimPreview(null, candidateEnd)
-                    candidateEnd
-                },
-                onDragEnd = { currentOnTrimCommit() },
-                onHapticStep = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    currentOnHapticTick?.invoke()
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
+                TimelineTrimHandle(
+                    isLeading = false,
+                    onDragStart = {
+                        trimAnchorStartMs = currentClip.trimStartMs
+                        trimAnchorEndMs = currentClip.trimEndMs
+                        trimAnchorRatio = currentRatio
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnHapticTick?.invoke()
+                    },
+                    onDeltaPx = { totalDeltaPx ->
+                        val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * trimAnchorRatio).roundToLong()
+                        val candidateEnd = (trimAnchorEndMs + deltaSourceMs)
+                            .coerceIn(
+                                trimAnchorStartMs + VideoClip.MIN_CLIP_DURATION_MS,
+                                currentClip.sourceDurationMs
+                            )
+                        currentOnTrimPreview(null, candidateEnd)
+                        candidateEnd
+                    },
+                    onDragEnd = { currentOnTrimCommit() },
+                    onHapticStep = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnHapticTick?.invoke()
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
         }
         }
+    }
+}
+
+@Composable
+private fun TimelineTrackHeaderIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = WeshotTheme.colors
+    val shapes = WeshotTheme.shapes
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(22.dp)
+            .clip(shapes.xs)
+            .background(colors.backgroundPrimary.copy(alpha = 0.78f))
+            .border(1.dp, colors.borderSubtle.copy(alpha = 0.8f), shapes.xs)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(12.dp)
+        )
     }
 }
 
@@ -1068,6 +1215,7 @@ private fun TimelineTrimHandle(
     } else {
         RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)
     }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1076,12 +1224,22 @@ private fun TimelineTrimHandle(
             .fillMaxHeight()
             .clip(handleShape)
             .background(colors.accentPurple)
+            .onGloballyPositioned { handleCoords = it }
             .pointerInput(isLeading) {
                 var accumulatedDeltaPx = 0f
+                var dragStartWindowX = 0f
+                var hasWindowAnchor = false
                 var lastTickBucket = Long.MIN_VALUE
                 detectHorizontalDragGestures(
-                    onDragStart = {
+                    onDragStart = { startOffset ->
                         accumulatedDeltaPx = 0f
+                        val coords = handleCoords
+                        if (coords != null && coords.isAttached) {
+                            dragStartWindowX = coords.localToWindow(startOffset).x
+                            hasWindowAnchor = true
+                        } else {
+                            hasWindowAnchor = false
+                        }
                         lastTickBucket = Long.MIN_VALUE
                         onDragStart()
                     },
@@ -1090,7 +1248,13 @@ private fun TimelineTrimHandle(
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         accumulatedDeltaPx += dragAmount
-                        val snappedMs = onDeltaPx(accumulatedDeltaPx)
+                        val coords = handleCoords
+                        val totalDeltaPx = if (hasWindowAnchor && coords != null && coords.isAttached) {
+                            coords.localToWindow(change.position).x - dragStartWindowX
+                        } else {
+                            accumulatedDeltaPx
+                        }
+                        val snappedMs = onDeltaPx(totalDeltaPx)
                         val tickBucket = snappedMs / 100L
                         if (lastTickBucket != Long.MIN_VALUE && tickBucket != lastTickBucket) {
                             onHapticStep()
@@ -1113,6 +1277,7 @@ private fun TimelineTrimHandle(
 @Composable
 private fun TimelineVideoOverlayPill(
     overlay: VideoOverlay,
+    effectiveDurationMs: Long,
     xPx: Int,
     yPx: Int,
     widthDp: androidx.compose.ui.unit.Dp,
@@ -1121,6 +1286,7 @@ private fun TimelineVideoOverlayPill(
     isSelected: Boolean,
     snapTargetsMs: List<Long>,
     snapThresholdMs: Long,
+    speedCurveEvaluator: EvaluateSpeedCurveUseCase,
     onClick: () -> Unit,
     onTrimPreview: ((overlayId: String, newTrimStartMs: Long?, newTrimEndMs: Long?) -> Unit)?,
     onTrimCommit: ((overlayId: String) -> Unit)?,
@@ -1135,6 +1301,7 @@ private fun TimelineVideoOverlayPill(
     val haptic = LocalHapticFeedback.current
 
     val currentOverlay by rememberUpdatedState(overlay)
+    val currentEffectiveDurationMs by rememberUpdatedState(effectiveDurationMs)
     val currentPixelsPerMs by rememberUpdatedState(pixelsPerMs)
     val currentSnapTargets by rememberUpdatedState(snapTargetsMs)
     val currentSnapThreshold by rememberUpdatedState(snapThresholdMs)
@@ -1144,10 +1311,20 @@ private fun TimelineVideoOverlayPill(
     val currentOnMoveCommit by rememberUpdatedState(onMoveCommit)
     val currentOnHapticTick by rememberUpdatedState(onHapticTick)
 
+    val effectiveToSourceRatio = remember(overlay.trimmedDurationMs, effectiveDurationMs) {
+        overlay.trimmedDurationMs.toDouble() / effectiveDurationMs.coerceAtLeast(1L).toDouble()
+    }
+    val currentRatio by rememberUpdatedState(effectiveToSourceRatio)
+
     var dragAnchorStartMs by remember(overlay.id) { mutableStateOf(overlay.timelineStartMs) }
+    var trimAnchorStartMs by remember(overlay.id) { mutableStateOf(overlay.trimStartMs) }
+    var trimAnchorEndMs by remember(overlay.id) { mutableStateOf(overlay.trimEndMs) }
+    var trimAnchorTimelineStartMs by remember(overlay.id) { mutableStateOf(overlay.timelineStartMs) }
+    var trimAnchorRatio by remember(overlay.id) { mutableStateOf(effectiveToSourceRatio) }
     var lastSnapEdgeMs by remember(overlay.id) { mutableStateOf<Long?>(null) }
 
-    val handleExcludePx = if (isSelected && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
+    val canEdit = !overlay.isLocked
+    val handleExcludePx = if (isSelected && canEdit && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
     val laneStepPx = with(density) { 30.dp.toPx() }
 
     DraggableTrackPillHost(
@@ -1158,7 +1335,7 @@ private fun TimelineVideoOverlayPill(
         heightDp = heightDp,
         excludeEdgePx = handleExcludePx,
         laneStepPx = laneStepPx,
-        enabled = onMovePreview != null,
+        enabled = canEdit && onMovePreview != null,
         shape = shapes.sm,
         backgroundColor = if (isSelected) colors.accentPurple.copy(alpha = 0.28f) else colors.surfaceCard,
         dragBackgroundColor = colors.accentPurple.copy(alpha = 0.36f),
@@ -1176,7 +1353,7 @@ private fun TimelineVideoOverlayPill(
                 .coerceAtLeast(0L)
             val snapped = snapTimelinePosition(
                 candidateStartMs = rawStart,
-                durationMs = currentOverlay.trimmedDurationMs,
+                durationMs = currentEffectiveDurationMs,
                 snapTargetsMs = currentSnapTargets,
                 thresholdMs = currentSnapThreshold
             )
@@ -1189,48 +1366,93 @@ private fun TimelineVideoOverlayPill(
         },
         onDragEnd = { currentOnMoveCommit?.invoke(currentOverlay.id) }
     ) { isMovingTrack ->
+        val hasSpeedWarp = remember(overlay.speedCurve, effectiveDurationMs, overlay.trimmedDurationMs) {
+            abs(effectiveDurationMs - overlay.trimmedDurationMs) > 40L
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (isSelected && onTrimPreview != null) 14.dp else 8.dp)
+                .padding(horizontal = if (isSelected && canEdit && onTrimPreview != null) 16.dp else 8.dp)
         ) {
-            Icon(
-                imageVector = if (overlay.isMuted) Lucide.VolumeX else Lucide.Film,
-                contentDescription = null,
-                tint = if (isSelected) colors.accentPurple else colors.textSecondary,
-                modifier = Modifier.size(13.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(shapes.xs)
+                    .background(if (isSelected) colors.accentPurple else colors.surfaceControlPill)
+            ) {
+                Icon(
+                    imageVector = Lucide.Layers,
+                    contentDescription = "Overlay",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            if (overlay.isMuted) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Lucide.VolumeX,
+                    contentDescription = "Muted",
+                    tint = colors.destructiveRed,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            if (overlay.isLocked) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Lucide.Lock,
+                    contentDescription = "Locked",
+                    tint = colors.accentPurple,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = overlay.title,
                 style = typography.microBadge,
                 color = colors.textPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            if (hasSpeedWarp && widthDp > 76.dp) {
+                val midSpeed = speedCurveEvaluator.interpolateSpeed(overlay.speedCurve, 0.5f)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = formatClipSpeedBadge(midSpeed),
+                    style = typography.microBadge,
+                    color = colors.accentPurple
+                )
+            }
         }
 
         if (overlay.keyframes.isNotEmpty()) {
+            val ovScale = effectiveDurationMs.toFloat() / overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat()
             KeyframeDiamondsOverlay(
                 keyframes = overlay.keyframes,
-                pixelsPerMs = pixelsPerMs,
+                pixelsPerMs = pixelsPerMs * ovScale,
                 diamondColor = colors.accentMagenta,
                 modifier = Modifier.matchParentSize()
             )
         }
 
-        if (isSelected && !isMovingTrack && onTrimPreview != null) {
+        if (isSelected && canEdit && !isMovingTrack && onTrimPreview != null) {
             TimelineTrimHandle(
                 isLeading = true,
                 onDragStart = {
+                    trimAnchorStartMs = currentOverlay.trimStartMs
+                    trimAnchorEndMs = currentOverlay.trimEndMs
+                    trimAnchorTimelineStartMs = currentOverlay.timelineStartMs
+                    trimAnchorRatio = currentRatio
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
-                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val candidateStart = (currentOverlay.trimStartMs + deltaMs)
-                        .coerceIn(0L, currentOverlay.trimEndMs - VideoOverlay.MIN_DURATION_MS)
+                    val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * trimAnchorRatio).roundToLong()
+                    val minAllowedStart = (trimAnchorStartMs - trimAnchorTimelineStartMs).coerceAtLeast(0L)
+                    val candidateStart = (trimAnchorStartMs + deltaSourceMs)
+                        .coerceIn(minAllowedStart, trimAnchorEndMs - VideoOverlay.MIN_DURATION_MS)
                     currentOnTrimPreview?.invoke(currentOverlay.id, candidateStart, null)
                     candidateStart
                 },
@@ -1244,13 +1466,17 @@ private fun TimelineVideoOverlayPill(
             TimelineTrimHandle(
                 isLeading = false,
                 onDragStart = {
+                    trimAnchorStartMs = currentOverlay.trimStartMs
+                    trimAnchorEndMs = currentOverlay.trimEndMs
+                    trimAnchorTimelineStartMs = currentOverlay.timelineStartMs
+                    trimAnchorRatio = currentRatio
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
-                    val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val candidateEnd = (currentOverlay.trimEndMs + deltaMs)
-                        .coerceIn(currentOverlay.trimStartMs + VideoOverlay.MIN_DURATION_MS, currentOverlay.sourceDurationMs)
+                    val deltaSourceMs = ((totalDeltaPx / currentPixelsPerMs) * trimAnchorRatio).roundToLong()
+                    val candidateEnd = (trimAnchorEndMs + deltaSourceMs)
+                        .coerceIn(trimAnchorStartMs + VideoOverlay.MIN_DURATION_MS, currentOverlay.sourceDurationMs)
                     currentOnTrimPreview?.invoke(currentOverlay.id, null, candidateEnd)
                     candidateEnd
                 },
@@ -1330,9 +1556,13 @@ private fun TimelineAudioClipItem(
     }
 
     var dragAnchorStartMs by remember(audioClip.id) { mutableStateOf(audioClip.startMs) }
+    var trimAnchorStartMs by remember(audioClip.id) { mutableStateOf(audioClip.startMs) }
+    var trimAnchorEndMs by remember(audioClip.id) { mutableStateOf(audioClip.endMs) }
+    var trimAnchorSourceStartMs by remember(audioClip.id) { mutableStateOf(audioClip.sourceStartMs) }
     var lastSnapEdgeMs by remember(audioClip.id) { mutableStateOf<Long?>(null) }
 
-    val handleExcludePx = if (isSelected && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
+    val canEdit = !audioClip.isLocked
+    val handleExcludePx = if (isSelected && canEdit && onTrimPreview != null) with(density) { 16.dp.toPx() } else 0f
     val laneStepPx = with(density) { 32.dp.toPx() }
 
     DraggableTrackPillHost(
@@ -1343,7 +1573,7 @@ private fun TimelineAudioClipItem(
         heightDp = heightDp,
         excludeEdgePx = handleExcludePx,
         laneStepPx = laneStepPx,
-        enabled = onMovePreview != null,
+        enabled = canEdit && onMovePreview != null,
         shape = shapes.sm,
         backgroundColor = colors.surfaceTimelineTrack,
         dragBackgroundColor = barAccent.copy(alpha = 0.22f),
@@ -1407,7 +1637,7 @@ private fun TimelineAudioClipItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = if (isSelected && onTrimPreview != null) 16.dp else 6.dp, top = 4.dp, end = 6.dp)
+                .padding(start = if (isSelected && canEdit && onTrimPreview != null) 16.dp else 6.dp, top = 4.dp, end = 6.dp)
                 .clip(shapes.xs)
                 .background(colors.badgeScrim)
                 .padding(horizontal = 5.dp, vertical = 2.dp)
@@ -1415,13 +1645,23 @@ private fun TimelineAudioClipItem(
             Icon(
                 imageVector = when {
                     audioClip.isMuted -> Lucide.VolumeX
+                    audioClip.category == AudioCategory.EXTRACTED -> Lucide.AudioLines
                     audioClip.isSfx -> Lucide.Sparkles
                     else -> Lucide.Music
                 },
-                contentDescription = null,
+                contentDescription = "Audio",
                 tint = barAccent,
-                modifier = Modifier.size(10.dp)
+                modifier = Modifier.size(11.dp)
             )
+            if (audioClip.isLocked) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Icon(
+                    imageVector = Lucide.Lock,
+                    contentDescription = "Locked",
+                    tint = colors.accentPurple,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = audioClip.title,
@@ -1432,17 +1672,21 @@ private fun TimelineAudioClipItem(
             )
         }
 
-        if (isSelected && !isMovingTrack && onTrimPreview != null) {
+        if (isSelected && canEdit && !isMovingTrack && onTrimPreview != null) {
             TimelineTrimHandle(
                 isLeading = true,
                 onDragStart = {
+                    trimAnchorStartMs = currentAudio.startMs
+                    trimAnchorEndMs = currentAudio.endMs
+                    trimAnchorSourceStartMs = currentAudio.sourceStartMs
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
                     val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val candidateStart = (currentAudio.startMs + deltaMs)
-                        .coerceIn(0L, currentAudio.endMs - AudioClip.MIN_DURATION_MS)
+                    val minStartBySource = (trimAnchorStartMs - trimAnchorSourceStartMs).coerceAtLeast(0L)
+                    val candidateStart = (trimAnchorStartMs + deltaMs)
+                        .coerceIn(minStartBySource, trimAnchorEndMs - AudioClip.MIN_DURATION_MS)
                     currentOnTrimPreview?.invoke(currentAudio.id, candidateStart, null)
                     candidateStart
                 },
@@ -1456,15 +1700,19 @@ private fun TimelineAudioClipItem(
             TimelineTrimHandle(
                 isLeading = false,
                 onDragStart = {
+                    trimAnchorStartMs = currentAudio.startMs
+                    trimAnchorEndMs = currentAudio.endMs
+                    trimAnchorSourceStartMs = currentAudio.sourceStartMs
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     currentOnHapticTick?.invoke()
                 },
                 onDeltaPx = { totalDeltaPx ->
                     val deltaMs = (totalDeltaPx / currentPixelsPerMs).roundToLong()
-                    val maxEnd = currentAudio.startMs +
-                        (currentAudio.sourceDurationMs - currentAudio.sourceStartMs).coerceAtLeast(currentAudio.durationMs + 2_000L)
-                    val candidateEnd = (currentAudio.endMs + deltaMs)
-                        .coerceIn(currentAudio.startMs + AudioClip.MIN_DURATION_MS, maxEnd)
+                    val maxEnd = trimAnchorStartMs +
+                        (currentAudio.sourceDurationMs - trimAnchorSourceStartMs)
+                            .coerceAtLeast((trimAnchorEndMs - trimAnchorStartMs) + 2_000L)
+                    val candidateEnd = (trimAnchorEndMs + deltaMs)
+                        .coerceIn(trimAnchorStartMs + AudioClip.MIN_DURATION_MS, maxEnd)
                     currentOnTrimPreview?.invoke(currentAudio.id, null, candidateEnd)
                     candidateEnd
                 },
@@ -1711,8 +1959,9 @@ private fun <T> packIntoLanes(
     if (items.isEmpty()) return emptyList()
     return items
         .groupBy { laneProvider(it).coerceAtLeast(0) }
-        .toSortedMap()
-        .values
+        .entries
+        .sortedBy { it.key }
+        .map { it.value }
         .flatMap { group ->
             val sorted = group.sortedBy { rangeProvider(it).first }
             val lanes = ArrayList<MutableList<T>>()

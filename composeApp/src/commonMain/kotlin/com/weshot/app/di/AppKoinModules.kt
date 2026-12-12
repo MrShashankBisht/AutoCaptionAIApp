@@ -2,6 +2,7 @@ package com.weshot.app.di
 
 import com.weshot.core.database.di.databaseModule
 import com.weshot.core.designsystem.resources.WeshotBundledResources
+import com.weshot.core.domain.engine.ApplyEngineTimelineUseCase
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.ReorderClipsUseCase
@@ -28,6 +29,7 @@ val domainModule: Module = module {
     single { ReorderClipsUseCase(evaluateSpeedCurve = get()) }
     single { EvaluateKeyframesUseCase() }
     single { UpdateVideoOverlayUseCase() }
+    single { ApplyEngineTimelineUseCase(evaluateKeyframes = get(), evaluateSpeedCurve = get()) }
 }
 
 val bundledAssetsModule: Module = module {
@@ -69,13 +71,15 @@ val editorModule: Module = module {
             videoExporter = get(),
             frameExtractor = get(),
             mediaPicker = get(),
+            audioExtractor = get(),
             splitVideoClip = get(),
             trimVideoClip = get(),
             evaluateSpeedCurve = get(),
             updateTextLayer = get(),
             reorderClips = get(),
             evaluateKeyframes = get(),
-            updateVideoOverlay = get()
+            updateVideoOverlay = get(),
+            applyEngineTimeline = get()
         )
     }
 }

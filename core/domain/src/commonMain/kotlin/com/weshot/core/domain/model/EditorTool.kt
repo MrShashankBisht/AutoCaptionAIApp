@@ -18,6 +18,7 @@ enum class VideoOverlaySubTab(val label: String) {
     SETTINGS("Settings"),
     AUDIO("Audio"),
     FILTER("Filter"),
+    SPEED("Speed"),
     ANIMATE("Animate")
 }
 

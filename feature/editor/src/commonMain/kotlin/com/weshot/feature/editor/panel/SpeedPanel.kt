@@ -25,6 +25,7 @@ import com.weshot.core.designsystem.component.WeshotSegmentedControl
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.domain.model.SpeedPoint
 import com.weshot.core.domain.model.VideoClip
+import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.feature.editor.canvas.SpeedCurveEditorPanel
 import kotlin.math.abs
@@ -49,6 +50,61 @@ fun SpeedPanel(
     modifier: Modifier = Modifier,
     evaluateSpeedCurve: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() }
 ) {
+    SpeedPanel(
+        speedCurve = clip.speedCurve,
+        sourceTrimmedDurationMs = clip.sourceTrimmedDurationMs,
+        timelineStartMs = clip.timelineStartMs,
+        targetLabel = "Base Video",
+        timelinePositionMs = timelinePositionMs,
+        onCurvePreview = onCurvePreview,
+        onCurveCommit = onCurveCommit,
+        onApplyQuickSpeed = onApplyQuickSpeed,
+        onPlayheadScrub = onPlayheadScrub,
+        modifier = modifier,
+        evaluateSpeedCurve = evaluateSpeedCurve
+    )
+}
+
+@Composable
+fun SpeedPanel(
+    overlay: VideoOverlay,
+    timelinePositionMs: Long,
+    onCurvePreview: (List<SpeedPoint>) -> Unit,
+    onCurveCommit: (List<SpeedPoint>) -> Unit,
+    onApplyQuickSpeed: (Float) -> Unit,
+    onPlayheadScrub: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() }
+) {
+    SpeedPanel(
+        speedCurve = overlay.speedCurve,
+        sourceTrimmedDurationMs = overlay.trimmedDurationMs,
+        timelineStartMs = overlay.timelineStartMs,
+        targetLabel = overlay.title,
+        timelinePositionMs = timelinePositionMs,
+        onCurvePreview = onCurvePreview,
+        onCurveCommit = onCurveCommit,
+        onApplyQuickSpeed = onApplyQuickSpeed,
+        onPlayheadScrub = onPlayheadScrub,
+        modifier = modifier,
+        evaluateSpeedCurve = evaluateSpeedCurve
+    )
+}
+
+@Composable
+fun SpeedPanel(
+    speedCurve: List<SpeedPoint>,
+    sourceTrimmedDurationMs: Long,
+    timelineStartMs: Long,
+    targetLabel: String,
+    timelinePositionMs: Long,
+    onCurvePreview: (List<SpeedPoint>) -> Unit,
+    onCurveCommit: (List<SpeedPoint>) -> Unit,
+    onApplyQuickSpeed: (Float) -> Unit,
+    onPlayheadScrub: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = remember { EvaluateSpeedCurveUseCase() }
+) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
     val shapes = WeshotTheme.shapes
@@ -56,17 +112,21 @@ fun SpeedPanel(
 
     var activeTab by remember { mutableStateOf(SpeedEditorTab.CURVE) }
 
-    val clipEffectiveDuration = remember(clip, evaluateSpeedCurve) {
-        evaluateSpeedCurve.calculateEffectiveDurationMs(clip).coerceAtLeast(1L)
+    val clipEffectiveDuration = remember(sourceTrimmedDurationMs, speedCurve, evaluateSpeedCurve) {
+        evaluateSpeedCurve.calculateEffectiveDurationMs(sourceTrimmedDurationMs, speedCurve).coerceAtLeast(1L)
     }
-    val playheadNormalized = remember(timelinePositionMs, clip, evaluateSpeedCurve) {
-        val effectiveOffset = (timelinePositionMs - clip.timelineStartMs).coerceIn(0L, clipEffectiveDuration)
-        val sourceOffset = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(clip, effectiveOffset)
-        (sourceOffset.toFloat() / clip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    val playheadNormalized = remember(timelinePositionMs, timelineStartMs, sourceTrimmedDurationMs, speedCurve, evaluateSpeedCurve) {
+        val effectiveOffset = (timelinePositionMs - timelineStartMs).coerceIn(0L, clipEffectiveDuration)
+        val sourceOffset = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
+            sourceDurationMs = sourceTrimmedDurationMs,
+            speedCurve = speedCurve,
+            effectiveOffsetMs = effectiveOffset
+        )
+        (sourceOffset.toFloat() / sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
     }
 
-    val uniformSpeed = remember(clip.speedCurve) {
-        val distinct = clip.speedCurve.map { it.speedMultiplier }.distinct()
+    val uniformSpeed = remember(speedCurve) {
+        val distinct = speedCurve.map { it.speedMultiplier }.distinct()
         if (distinct.size == 1) distinct.first() else null
     }
 
@@ -88,14 +148,18 @@ fun SpeedPanel(
         when (activeTab) {
             SpeedEditorTab.CURVE -> {
                 SpeedCurveEditorPanel(
-                    speedCurve = clip.speedCurve,
+                    speedCurve = speedCurve,
                     playheadNormalizedTime = playheadNormalized,
                     onCurvePreview = onCurvePreview,
                     onCurveCommit = onCurveCommit,
                     onPlayheadScrub = { normT ->
-                        val srcOffset = (normT * clip.sourceTrimmedDurationMs).toLong()
-                        val effOffset = evaluateSpeedCurve.mapSourceOffsetToEffectiveOffsetMs(clip, srcOffset)
-                        onPlayheadScrub(clip.timelineStartMs + effOffset)
+                        val srcOffset = (normT * sourceTrimmedDurationMs).toLong()
+                        val effOffset = evaluateSpeedCurve.mapSourceOffsetToEffectiveOffsetMs(
+                            sourceDurationMs = sourceTrimmedDurationMs,
+                            speedCurve = speedCurve,
+                            sourceOffsetMs = srcOffset
+                        )
+                        onPlayheadScrub(timelineStartMs + effOffset)
                     },
                     speedCurveEvaluator = evaluateSpeedCurve
                 )
@@ -107,7 +171,7 @@ fun SpeedPanel(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Uniform clip speed (${formatSpeedChip(uniformSpeed ?: 1f)})",
+                        text = "$targetLabel speed (${formatSpeedChip(uniformSpeed ?: 1f)})",
                         style = typography.labelMedium,
                         color = colors.textSecondary
                     )
