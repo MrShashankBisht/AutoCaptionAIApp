@@ -26,3 +26,8 @@ Before writing or modifying ANY code, you MUST execute this 4-step loop:
 - Always produce a structured **Implementation Plan Artifact** before editing multi-module files.
 - Never proceed to the next `/phase-*` workflow until the current phase's `./gradlew` verification command exits with code `0` and `PROJECT_STATE.md` is updated.
 - Keep all preview fixtures isolated in `:preview-catalog` so `:composeApp` debug builds compile rapidly.
+
+## BACKEND & SYNC AMENDMENT
+- The client apps remain **100% Offline-First**: all editing, rendering, and local storage work without network access.
+- The `:server` module is an optional **Kotlin Spring Boot (Gradle)** cloud-sync backend providing Google/LinkedIn OAuth2 login, user profiles, and JSON project backup/CRUD.
+- Asset storage remains **local-only** for now; S3 fields (`s3Bucket`, `s3ObjectKey`, `s3Region`) must exist in the schema and DTOs as nullable, unused placeholders.

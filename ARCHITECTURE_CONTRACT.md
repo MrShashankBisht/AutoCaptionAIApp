@@ -452,3 +452,38 @@ composeResources/
   - Pointer hover highlights, horizontal/vertical resize cursors on trim handles and `WeshotSplitDivider`, and right-click context menus (`Split`, `Duplicate`, `Reset Speed`, `Lock/Unlock`, `Delete`).
   - Native macOS/Windows `MenuBar` (`File`, `Edit`, `View`) and OS file Drag-and-Drop in `composeApp/src/desktopMain`.
   - Web webpack/Vite dev server headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), PWA `manifest.json`, and offline Service Worker (`sw.js`) in `composeApp/src/wasmJsMain`.
+
+---
+
+## 9. Optional Cloud-Sync Backend (`:server` — Kotlin Spring Boot)
+
+The `:server` module is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17) backend for multi-device JSON `VideoProject` backup and sync. Client modules (`:core:*`, `:feature:*`, `:preview-catalog`, `:composeApp`) remain 100% offline-first and have zero dependency on `:server`.
+
+### 9.1 Stack & Infrastructure
+- **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), PostgreSQL 16 (`server/docker-compose.yml`), Flyway migrations (`V1__init.sql`), SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`).
+- **Configuration (`server/src/main/resources/application.yml`):** Parameterized via `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `DB_URL`, `DB_USER`, `DB_PASSWORD`.
+
+### 9.2 Database Schema (`V1__init.sql`)
+- `users`: `id` (UUID PK), `email` (unique), `display_name`, `avatar_url`, `bio`, `created_at`, `updated_at`.
+- `user_auth_providers`: `id` (UUID PK), `user_id` (FK `ON DELETE CASCADE`), `provider` (`GOOGLE` | `LINKEDIN`), `provider_user_id`, unique `(provider, provider_user_id)`.
+- `refresh_tokens`: `id` (UUID PK), `user_id` (FK `ON DELETE CASCADE`), `token_hash` (SHA-256 hex, unique), `expires_at`, `revoked`, `created_at`.
+- `projects`: `id` (UUID PK), `user_id` (FK `ON DELETE CASCADE`), `title`, `project_json` (`JSONB`), `version` (`BIGINT` optimistic lock counter), `client_updated_at`, `created_at`, `updated_at`, `deleted_at` (nullable soft delete).
+- `project_assets`: `id` (UUID PK), `project_id` (FK `ON DELETE CASCADE`), `asset_type` (`VIDEO` | `AUDIO` | `IMAGE`), `local_storage_path`, `storage_provider` (default `'LOCAL'`), `s3_bucket` (nullable, unused), `s3_object_key` (nullable, unused), `s3_region` (nullable, unused), `created_at`.
+
+### 9.3 REST Endpoints & Security Contract
+All protected routes require `Authorization: Bearer <jwt>` (stateless `HS256` JWT Resource Server) and return RFC 7807 `ProblemDetail` (`application/problem+json`) on errors (`400`, `401`, `403`, `404`, `409`).
+
+| Group | Method & Path | Auth | Behavior |
+| :--- | :--- | :--- | :--- |
+| **Auth** | `POST /api/v1/auth/oauth/{provider}` | Public | Verifies Google or LinkedIn token/code via `OAuth2TokenVerifier`, upserts `users` + `user_auth_providers`, issues `{ accessToken, refreshToken, expiresInSeconds, user }` |
+| **Auth** | `POST /api/v1/auth/refresh` | Public | Validates & revokes previous refresh token, rotates new `{ accessToken, refreshToken }` |
+| **Auth** | `POST /api/v1/auth/logout` | Public | Revokes active refresh token (`204 No Content`) |
+| **Profile** | `GET /api/v1/users/me` | Bearer JWT | Returns current `UserProfileResponse` + `linkedProviders` |
+| **Profile** | `PATCH /api/v1/users/me` | Bearer JWT | Updates `displayName`, `avatarUrl`, `bio` |
+| **Profile** | `DELETE /api/v1/users/me` | Bearer JWT | Deletes user account and cascades tokens/projects (`204 No Content`) |
+| **Projects** | `GET /api/v1/projects` | Bearer JWT | Paginated (`page`, `size`), excludes soft-deleted, optional `updatedAfter` delta filter |
+| **Projects** | `GET /api/v1/projects/{id}` | Bearer JWT | Enforces owner check (`403` if non-owner, `404` if missing/deleted) |
+| **Projects** | `POST /api/v1/projects` | Bearer JWT | Persists `projectJson` + `LOCAL` asset paths (`s3*` forced `null`), returns `201 Created` |
+| **Projects** | `PUT /api/v1/projects/{id}` | Bearer JWT | Enforces owner check + `expectedVersion` optimistic lock (`409 Conflict` on mismatch), bumps `version` |
+| **Projects** | `DELETE /api/v1/projects/{id}` | Bearer JWT | Soft-deletes project by setting `deleted_at` (`204 No Content`) |
+| **Ops** | `GET /actuator/health`, `GET /swagger-ui.html` | Public | Health probe and OpenAPI Swagger UI |
