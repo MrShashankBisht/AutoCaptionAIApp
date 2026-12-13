@@ -10,7 +10,8 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 NGINX_SRC="${1:-${REPO_ROOT}/infrastructure/nginx/shashankbisht.com.nginx.conf}"
 NGINX_DEST="/etc/nginx/nginx.conf"
