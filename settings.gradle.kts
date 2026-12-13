@@ -28,15 +28,23 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "WESHOT"
-enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+val serverOnly = providers.gradleProperty("serverOnly").orNull?.toBoolean() == true
 
-include(":core:domain")
-include(":core:designsystem")
-include(":core:database")
-include(":core:media-engine")
-include(":feature:projects")
-include(":feature:editor")
-include(":preview-catalog")
-include(":composeApp")
-include(":server")
+if (serverOnly) {
+    rootProject.name = "WESHOT-SERVER"
+    rootProject.buildFileName = "infrastructure/docker/build.server.gradle.kts"
+    include(":server")
+} else {
+    rootProject.name = "WESHOT"
+    enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
+    include(":core:domain")
+    include(":core:designsystem")
+    include(":core:database")
+    include(":core:media-engine")
+    include(":feature:projects")
+    include(":feature:editor")
+    include(":preview-catalog")
+    include(":composeApp")
+    include(":server")
+}

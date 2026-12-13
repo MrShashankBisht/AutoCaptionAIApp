@@ -1,0 +1,89 @@
+# WESHOT Server — REST API & Operations Guide
+
+The `:server` module provides an optional stateless cloud-sync REST API built with **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17), **PostgreSQL 16**, **Flyway**, **HS256 JWT Bearer authentication**, and **RFC 7807 `ProblemDetail`** error responses.
+
+---
+
+## 1. Environment Base URLs
+
+| Environment | Branch | Direct Loopback | Public HTTPS Base URL | Swagger UI |
+| :--- | :--- | :--- | :--- | :--- |
+| **Development** | `development` | `http://127.0.0.1:8301` | `https://www.shashankbisht.com/weshot-dev` | `https://www.shashankbisht.com/weshot-dev/swagger-ui.html` |
+| **Staging** | `staging` | `http://127.0.0.1:8302` | `https://www.shashankbisht.com/weshot-staging` | `https://www.shashankbisht.com/weshot-staging/swagger-ui.html` |
+| **Production** | `main` | `http://127.0.0.1:8303` | `https://www.shashankbisht.com/weshot` | `https://www.shashankbisht.com/weshot/swagger-ui.html` |
+
+*(Shortcut `/docs` redirects to `/swagger-ui.html` in every environment, e.g., `https://www.shashankbisht.com/weshot/docs`.)*
+
+---
+
+## 2. Endpoints Reference
+
+### Public Discovery, Health & OpenAPI
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Service metadata JSON (`service`, `status`, `environment`, `version`, `docs`, `health`) |
+| `GET` | `/actuator/health` | Overall Spring Boot Actuator health status |
+| `GET` | `/actuator/health/liveness` | Container liveness probe |
+| `GET` | `/actuator/health/readiness` | Readiness probe (verifies PostgreSQL DB connection) |
+| `GET` | `/actuator/info` | Application name, version, and environment metadata |
+| `GET` | `/swagger-ui.html` | Interactive Swagger UI |
+| `GET` | `/v3/api-docs` | OpenAPI 3 JSON specification (`X-Forwarded-Prefix` aware) |
+
+### Authentication (`/api/v1/auth`) — Public
+| Method | Path | Request Body | Behavior |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/oauth/{provider}` | `{"token":"...","isAuthorizationCode":false,"redirectUri":null}` | Supports `google` and `linkedin`. Verifies token/code against OIDC endpoints, upserts `users` + `user_auth_providers`, issues `{ accessToken, refreshToken, tokenType, expiresInSeconds, user }`. |
+| `POST` | `/api/v1/auth/refresh` | `{"refreshToken":"..."}` | Validates non-revoked, non-expired refresh token (SHA-256 hashed in DB), revokes old token, and rotates a new `{ accessToken, refreshToken }`. |
+| `POST` | `/api/v1/auth/logout` | `{"refreshToken":"..."}` | Revokes active refresh token (`204 No Content`). |
+
+### User Profile (`/api/v1/users/me`) — Bearer JWT Required
+| Method | Path | Request Body | Behavior |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/users/me` | — | Returns authenticated `UserProfileResponse` + `linkedProviders`. |
+| `PATCH` | `/api/v1/users/me` | `{"displayName":"...","avatarUrl":"...","bio":"..."}` | Updates profile fields; trims values and rejects blank `displayName`. |
+| `DELETE` | `/api/v1/users/me` | — | Permanently deletes user account and cascades `user_auth_providers`, `refresh_tokens`, and `projects` (`204 No Content`). |
+
+### Projects (`/api/v1/projects`) — Bearer JWT Required
+| Method | Path | Request / Query | Behavior |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/projects` | `?page=0&size=20&updatedAfter=<ISO-8601>` | Paginated list (`size` clamped `1..100`) of non-deleted projects owned by the caller, sorted by `updatedAt DESC`. |
+| `GET` | `/api/v1/projects/{id}` | Path UUID | Returns project snapshot + `LOCAL` asset paths (`403` if non-owner, `404` if missing/soft-deleted). |
+| `POST` | `/api/v1/projects` | `{"title":"...","projectJson":"{...}","clientUpdatedAt":"...","assets":[...]}` | Validates `projectJson` is a valid JSON object, persists `version = 0` and `LOCAL` asset references (`s3*` forced `null`), returns `201 Created`. |
+| `PUT` | `/api/v1/projects/{id}` | `{"title":"...","projectJson":"{...}","expectedVersion":0,"clientUpdatedAt":"...","assets":[...]}` | Enforces ownership + optimistic locking (`409 Conflict` if `expectedVersion != version`), bumps `version`, replaces assets. |
+| `DELETE` | `/api/v1/projects/{id}` | Path UUID | Soft-deletes project by setting `deleted_at` (`204 No Content`). |
+
+---
+
+## 3. RFC 7807 `ProblemDetail` Error Responses
+
+All error responses use `Content-Type: application/problem+json` with `status`, `title`, `detail`, and `instance`:
+
+| HTTP Status | Title | Trigger |
+| :--- | :--- | :--- |
+| `400 Bad Request` | `Bad Request` / `Validation Failed` / `Malformed Request Body` / `Invalid Parameter` | Unsupported OAuth provider, invalid/non-object `projectJson`, DTO validation error, malformed JSON body, invalid UUID |
+| `401 Unauthorized` | `Unauthorized` | Missing/expired/invalid JWT Bearer token, invalid OAuth2 token, revoked/expired refresh token |
+| `403 Forbidden` | `Forbidden` | Accessing, updating, or deleting another user's project |
+| `404 Not Found` | `Resource Not Found` | Deleted user, missing project, or soft-deleted project |
+| `405 Method Not Allowed` | `Method Not Allowed` | Unsupported HTTP verb on route |
+| `409 Conflict` | `Version Conflict` | Stale `expectedVersion` in `PUT /api/v1/projects/{id}` |
+
+---
+
+## 4. Quick Verification Commands
+
+```bash
+# Public health & metadata
+curl -fsS https://www.shashankbisht.com/weshot/
+curl -fsS https://www.shashankbisht.com/weshot/actuator/health/readiness
+
+# Google OAuth2 login
+curl -X POST https://www.shashankbisht.com/weshot/api/v1/auth/oauth/google \
+  -H "Content-Type: application/json" \
+  -d '{"token":"<GOOGLE_ID_OR_ACCESS_TOKEN>"}'
+
+# Create project snapshot
+curl -X POST https://www.shashankbisht.com/weshot/api/v1/projects \
+  -H "Authorization: Bearer <ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Demo","projectJson":"{\"id\":\"p1\",\"clips\":[]}","assets":[{"assetType":"VIDEO","localStoragePath":"/Movies/demo.mp4"}]}'
+```

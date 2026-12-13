@@ -11,6 +11,8 @@ local.properties
 *.keystore
 .env
 .env.*
+!.env.example
+!.env.server.example
 
 # JetBrains IDEs / Android Studio / VS Code
 .idea/

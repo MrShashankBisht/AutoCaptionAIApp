@@ -460,8 +460,9 @@ composeResources/
 The `:server` module is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17) backend for multi-device JSON `VideoProject` backup and sync. Client modules (`:core:*`, `:feature:*`, `:preview-catalog`, `:composeApp`) remain 100% offline-first and have zero dependency on `:server`.
 
 ### 9.1 Stack & Infrastructure
-- **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), PostgreSQL 16 (`server/docker-compose.yml`), Flyway migrations (`V1__init.sql`), SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`).
-- **Configuration (`server/src/main/resources/application.yml`):** Parameterized via `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `DB_URL`, `DB_USER`, `DB_PASSWORD`.
+- **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), isolated server builds via `settings.server.gradle.kts` / `-PserverOnly=true` + `infrastructure/docker/server.Dockerfile`, PostgreSQL 16 (`infrastructure/docker/docker-compose.server.yml` and local `server/docker-compose.yml`), Flyway migrations (`V1__init.sql`), SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/info`), and root discovery (`GET /` via `ServiceInfoController`).
+- **Configuration (`server/src/main/resources/application.yml` & `.env.server.example`):** Parameterized via `APP_ENV`, `SERVER_PORT`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `JWT_ISSUER`, `DB_URL`, `DB_USER`, `DB_PASSWORD`, `CORS_ORIGINS`, and `SWAGGER_ENABLED`. Enables `server.forward-headers-strategy: framework` (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`), graceful shutdown, and Hikari pool limits.
+- **Nginx & 3-Environment GitFlow CI/CD:** `infrastructure/nginx/shashankbisht.com.nginx.conf` proxies `/weshot-dev/` (`127.0.0.1:8301`), `/weshot-staging/` (`127.0.0.1:8302`), and `/weshot/` (`127.0.0.1:8303`) with `X-Forwarded-Prefix`. GitHub Actions workflows (`.github/workflows/server-ci.yml`, `.github/workflows/server-cd.yml`) validate unit tests, live PostgreSQL 16 integration tests, Docker build, and `nginx -t` across `development` → `staging` → `main` and deploy via `scripts/deploy-server.sh`.
 
 ### 9.2 Database Schema (`V1__init.sql`)
 - `users`: `id` (UUID PK), `email` (unique), `display_name`, `avatar_url`, `bio`, `created_at`, `updated_at`.
@@ -471,7 +472,7 @@ The `:server` module is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3
 - `project_assets`: `id` (UUID PK), `project_id` (FK `ON DELETE CASCADE`), `asset_type` (`VIDEO` | `AUDIO` | `IMAGE`), `local_storage_path`, `storage_provider` (default `'LOCAL'`), `s3_bucket` (nullable, unused), `s3_object_key` (nullable, unused), `s3_region` (nullable, unused), `created_at`.
 
 ### 9.3 REST Endpoints & Security Contract
-All protected routes require `Authorization: Bearer <jwt>` (stateless `HS256` JWT Resource Server) and return RFC 7807 `ProblemDetail` (`application/problem+json`) on errors (`400`, `401`, `403`, `404`, `409`).
+All protected routes require `Authorization: Bearer <jwt>` (stateless `HS256` JWT Resource Server), enforce configurable CORS (`CORS_ORIGINS`), validate `projectJson` as a JSON object in `ProjectService`, and return RFC 7807 `ProblemDetail` (`application/problem+json`) on errors (`400`, `401`, `403`, `404`, `405`, `409`).
 
 | Group | Method & Path | Auth | Behavior |
 | :--- | :--- | :--- | :--- |
@@ -483,7 +484,7 @@ All protected routes require `Authorization: Bearer <jwt>` (stateless `HS256` JW
 | **Profile** | `DELETE /api/v1/users/me` | Bearer JWT | Deletes user account and cascades tokens/projects (`204 No Content`) |
 | **Projects** | `GET /api/v1/projects` | Bearer JWT | Paginated (`page`, `size`), excludes soft-deleted, optional `updatedAfter` delta filter |
 | **Projects** | `GET /api/v1/projects/{id}` | Bearer JWT | Enforces owner check (`403` if non-owner, `404` if missing/deleted) |
-| **Projects** | `POST /api/v1/projects` | Bearer JWT | Persists `projectJson` + `LOCAL` asset paths (`s3*` forced `null`), returns `201 Created` |
+| **Projects** | `POST /api/v1/projects` | Bearer JWT | Validates `projectJson` JSON object, persists `LOCAL` asset paths (`s3*` forced `null`), returns `201 Created` |
 | **Projects** | `PUT /api/v1/projects/{id}` | Bearer JWT | Enforces owner check + `expectedVersion` optimistic lock (`409 Conflict` on mismatch), bumps `version` |
 | **Projects** | `DELETE /api/v1/projects/{id}` | Bearer JWT | Soft-deletes project by setting `deleted_at` (`204 No Content`) |
-| **Ops** | `GET /actuator/health`, `GET /swagger-ui.html` | Public | Health probe and OpenAPI Swagger UI |
+| **Ops** | `GET /`, `GET /actuator/health/**`, `GET /actuator/info`, `GET /swagger-ui.html`, `GET /v3/api-docs` | Public | Service discovery JSON, liveness/readiness probes, and OpenAPI Swagger UI (`X-Forwarded-Prefix` aware) |

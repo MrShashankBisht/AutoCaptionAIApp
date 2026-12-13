@@ -1,5 +1,7 @@
 package com.weshot.server.service
 
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.weshot.server.domain.ProjectAssetEntity
 import com.weshot.server.domain.ProjectEntity
 import com.weshot.server.dto.CreateProjectRequest
@@ -8,6 +10,7 @@ import com.weshot.server.dto.ProjectAssetRequest
 import com.weshot.server.dto.ProjectResponse
 import com.weshot.server.dto.UpdateProjectRequest
 import com.weshot.server.exception.ForbiddenAccessException
+import com.weshot.server.exception.InvalidRequestException
 import com.weshot.server.exception.OptimisticConflictException
 import com.weshot.server.exception.ResourceNotFoundException
 import com.weshot.server.repository.ProjectAssetRepository
@@ -22,7 +25,8 @@ import java.util.UUID
 @Service
 class ProjectService(
     private val projectRepository: ProjectRepository,
-    private val projectAssetRepository: ProjectAssetRepository
+    private val projectAssetRepository: ProjectAssetRepository,
+    private val objectMapper: ObjectMapper = ObjectMapper()
 ) {
 
     @Transactional(readOnly = true)
@@ -64,6 +68,7 @@ class ProjectService(
 
     @Transactional
     fun createProject(userId: UUID, request: CreateProjectRequest): ProjectResponse {
+        validateProjectJson(request.projectJson)
         val now = Instant.now()
         val project = projectRepository.save(
             ProjectEntity(
@@ -82,6 +87,7 @@ class ProjectService(
 
     @Transactional
     fun updateProject(userId: UUID, projectId: UUID, request: UpdateProjectRequest): ProjectResponse {
+        validateProjectJson(request.projectJson)
         val existing = loadOwnedProject(userId, projectId)
         if (existing.version != request.expectedVersion) {
             throw OptimisticConflictException(
@@ -109,6 +115,17 @@ class ProjectService(
         existing.deletedAt = now
         existing.updatedAt = now
         projectRepository.save(existing)
+    }
+
+    private fun validateProjectJson(rawJson: String) {
+        val parsed = try {
+            objectMapper.readTree(rawJson)
+        } catch (_: JsonProcessingException) {
+            throw InvalidRequestException("projectJson must be valid JSON")
+        }
+        if (parsed == null || !parsed.isObject) {
+            throw InvalidRequestException("projectJson must be a JSON object")
+        }
     }
 
     private fun loadOwnedProject(userId: UUID, projectId: UUID): ProjectEntity {

@@ -1,0 +1,102 @@
+name: Server CI
+
+on:
+  pull_request:
+    branches: [development, staging, main]
+  push:
+    branches: [development, staging, main]
+
+concurrency:
+  group: server-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-test-and-jar:
+    name: Server Unit, MockMvc & PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: weshot_test
+          POSTGRES_USER: weshot
+          POSTGRES_PASSWORD: weshot_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U weshot -d weshot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Prepare server-only Gradle runner
+        run: |
+          chmod +x gradlew
+          rm -f gradle/gradle-daemon-jvm.properties
+
+      - name: Run :server unit & MockMvc integration tests (H2 PostgreSQL mode)
+        run: ./gradlew -PserverOnly=true :server:test --no-daemon
+
+      - name: Run :server integration tests against live PostgreSQL 16 + Flyway
+        env:
+          SPRING_PROFILES_ACTIVE: postgres-test
+          POSTGRES_TEST_URL: jdbc:postgresql://127.0.0.1:5432/weshot_test
+          POSTGRES_TEST_USER: weshot
+          POSTGRES_TEST_PASSWORD: weshot_ci_password
+        run: ./gradlew -PserverOnly=true :server:test --tests "com.weshot.server.controller.WeshotApiIntegrationTest" --rerun-tasks --no-daemon
+
+      - name: Build :server Spring Boot fat JAR
+        run: ./gradlew -PserverOnly=true :server:bootJar --no-daemon -x test
+
+  docker-and-nginx-validate:
+    name: Docker Build & Nginx Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build :server Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infrastructure/docker/server.Dockerfile
+          push: false
+          load: true
+          tags: weshot-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate docker-compose.server.yml
+        run: |
+          cp .env.server.example .env
+          POSTGRES_PASSWORD=ci_validation_only \
+          COMPOSE_PROJECT_NAME=weshot-ci \
+          docker compose -f infrastructure/docker/docker-compose.server.yml config -q
+          rm -f .env
+
+      - name: Validate Nginx configuration syntax
+        run: |
+          mkdir -p /tmp/nginx-certs /tmp/nginx-html
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
+            -keyout /tmp/nginx-certs/privkey.pem \
+            -out /tmp/nginx-certs/fullchain.pem \
+            -subj "/CN=shashankbisht.com"
+          docker run --rm \
+            -v "${PWD}/infrastructure/nginx/shashankbisht.com.nginx.conf:/tmp/nginx.conf.src:ro" \
+            -v "/tmp/nginx-certs:/etc/letsencrypt/live/shashankbisht.com:ro" \
+            -v "/tmp/nginx-html:/var/www/html:ro" \
+            nginx:1.27-alpine sh -c "cp /tmp/nginx.conf.src /etc/nginx/nginx.conf && nginx -t"

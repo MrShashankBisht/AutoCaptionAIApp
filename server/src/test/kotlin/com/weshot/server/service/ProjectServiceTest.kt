@@ -7,6 +7,7 @@ import com.weshot.server.dto.CreateProjectRequest
 import com.weshot.server.dto.ProjectAssetRequest
 import com.weshot.server.dto.UpdateProjectRequest
 import com.weshot.server.exception.ForbiddenAccessException
+import com.weshot.server.exception.InvalidRequestException
 import com.weshot.server.exception.OptimisticConflictException
 import com.weshot.server.exception.ResourceNotFoundException
 import com.weshot.server.repository.ProjectAssetRepository
@@ -184,6 +185,22 @@ class ProjectServiceTest {
         assertEquals(1, page.totalElements)
         assertEquals(project.id, page.items.single().id)
         assertEquals(1, page.items.single().assets.size)
+    }
+
+    @Test
+    fun `createProject rejects invalid or non-object projectJson`() {
+        assertThrows(InvalidRequestException::class.java) {
+            projectService.createProject(
+                ownerId,
+                CreateProjectRequest(title = "Broken", projectJson = "{not-json")
+            )
+        }
+        assertThrows(InvalidRequestException::class.java) {
+            projectService.createProject(
+                ownerId,
+                CreateProjectRequest(title = "Scalar", projectJson = "\"just-a-string\"")
+            )
+        }
     }
 
     private fun sampleProject(userId: UUID, version: Long = 0L) = ProjectEntity(

@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-weshot}
+      POSTGRES_USER: ${POSTGRES_USER:-weshot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - weshot_net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-weshot} -d ${POSTGRES_DB:-weshot}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  server:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/server.Dockerfile
+    image: ${COMPOSE_PROJECT_NAME:-weshot-prod}-server:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      SERVER_PORT: 8080
+      APP_ENV: ${APP_ENV:-prod}
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-weshot}
+      DB_USER: ${POSTGRES_USER:-weshot}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${HOST_API_PORT:-8303}:8080"
+    networks:
+      - weshot_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+    name: ${COMPOSE_PROJECT_NAME:-weshot-prod}_postgres_data
+
+networks:
+  weshot_net:
+    name: ${COMPOSE_PROJECT_NAME:-weshot-prod}_net

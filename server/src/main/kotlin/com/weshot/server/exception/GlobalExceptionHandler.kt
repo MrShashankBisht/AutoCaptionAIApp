@@ -3,9 +3,13 @@ package com.weshot.server.exception
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.net.URI
 
 class ResourceNotFoundException(message: String) : RuntimeException(message)
@@ -42,6 +46,22 @@ class GlobalExceptionHandler {
         val details = ex.bindingResult.fieldErrors.joinToString("; ") { "${it.field}: ${it.defaultMessage}" }
         return buildProblem(HttpStatus.BAD_REQUEST, "Validation Failed", details.ifBlank { "Invalid request" }, request)
     }
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun handleUnreadableMessage(ex: HttpMessageNotReadableException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.BAD_REQUEST, "Malformed Request Body", "Request body is missing or malformed JSON", request)
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException::class)
+    fun handleTypeMismatch(ex: MethodArgumentTypeMismatchException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.BAD_REQUEST, "Invalid Parameter", "Invalid value for parameter '${ex.name}'", request)
+
+    @ExceptionHandler(MissingServletRequestParameterException::class)
+    fun handleMissingParam(ex: MissingServletRequestParameterException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.BAD_REQUEST, "Missing Parameter", "Required parameter '${ex.parameterName}' is missing", request)
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
+    fun handleMethodNotSupported(ex: HttpRequestMethodNotSupportedException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.METHOD_NOT_ALLOWED, "Method Not Allowed", ex.message, request)
 
     private fun buildProblem(
         status: HttpStatus,

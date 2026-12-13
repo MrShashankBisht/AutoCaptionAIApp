@@ -1,6 +1,7 @@
 package com.weshot.server.security
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpStatus
@@ -12,17 +13,42 @@ import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.web.cors.CorsConfiguration
+import org.springframework.web.cors.CorsConfigurationSource
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 import java.net.URI
 
 @Configuration
 @EnableWebSecurity
 class SecurityConfig(
     private val jwtTokenProvider: JwtTokenProvider,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    @param:Value("\${weshot.security.cors.allowed-origins:}")
+    private val allowedOriginsRaw: String
 ) {
 
     @Bean
     fun jwtDecoder(): JwtDecoder = jwtTokenProvider.jwtDecoder
+
+    @Bean
+    fun corsConfigurationSource(): CorsConfigurationSource {
+        val origins = allowedOriginsRaw
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        val config = CorsConfiguration().apply {
+            allowedOrigins = origins
+            allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+            allowedHeaders = listOf("Authorization", "Content-Type", "X-Requested-With")
+            exposedHeaders = listOf("Location")
+            allowCredentials = true
+            maxAge = 3600L
+        }
+        return UrlBasedCorsConfigurationSource().apply {
+            registerCorsConfiguration("/**", config)
+        }
+    }
 
     @Bean
     fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
@@ -40,13 +66,18 @@ class SecurityConfig(
         }
 
         http
+            .cors { }
             .csrf { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .exceptionHandling { it.authenticationEntryPoint(unauthorizedEntryPoint) }
             .authorizeHttpRequests { auth ->
                 auth.requestMatchers(
+                    "/",
+                    "/error",
                     "/api/v1/auth/**",
                     "/actuator/health",
+                    "/actuator/health/**",
+                    "/actuator/info",
                     "/swagger-ui.html",
                     "/swagger-ui/**",
                     "/v3/api-docs/**"

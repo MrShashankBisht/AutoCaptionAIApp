@@ -53,6 +53,27 @@ class WeshotApiIntegrationTest {
         mockMvc.perform(get("/actuator/health"))
             .andExpect(status().isOk)
 
+        mockMvc.perform(get("/actuator/health/liveness"))
+            .andExpect(status().isOk)
+
+        mockMvc.perform(get("/actuator/health/readiness"))
+            .andExpect(status().isOk)
+
+        mockMvc.perform(get("/"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.service").value("weshot-server"))
+            .andExpect(jsonPath("$.status").value("UP"))
+
+        mockMvc.perform(
+            get("/v3/api-docs")
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", "www.shashankbisht.com")
+                .header("X-Forwarded-Port", "443")
+                .header("X-Forwarded-Prefix", "/weshot-dev")
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.servers[0].url").value("https://www.shashankbisht.com/weshot-dev"))
+
         mockMvc.perform(get("/api/v1/users/me"))
             .andExpect(status().isUnauthorized)
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -189,6 +210,37 @@ class WeshotApiIntegrationTest {
     fun `project CRUD enforces ownership optimistic locking delta sync and soft delete`() {
         val ownerToken = loginAs("owner-${UUID.randomUUID()}@weshot.app", AuthProvider.GOOGLE, "owner-sub-${UUID.randomUUID()}")
         val otherToken = loginAs("other-${UUID.randomUUID()}@weshot.app", AuthProvider.LINKEDIN, "other-sub-${UUID.randomUUID()}")
+
+        // Malformed request body -> 400 ProblemDetail
+        mockMvc.perform(
+            post("/api/v1/projects")
+                .header("Authorization", "Bearer $ownerToken")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{not-valid-json")
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.title").value("Malformed Request Body"))
+
+        // Invalid projectJson payload -> 400 ProblemDetail
+        mockMvc.perform(
+            post("/api/v1/projects")
+                .header("Authorization", "Bearer $ownerToken")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(CreateProjectRequest(title = "Bad", projectJson = "{bad-json")))
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.title").value("Bad Request"))
+
+        // Invalid UUID path variable -> 400 ProblemDetail
+        mockMvc.perform(
+            get("/api/v1/projects/not-a-uuid")
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.title").value("Invalid Parameter"))
 
         val createRequest = CreateProjectRequest(
             title = "LIGHTHOUSE",

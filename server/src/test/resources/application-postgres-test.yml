@@ -1,0 +1,26 @@
+spring:
+  datasource:
+    url: ${POSTGRES_TEST_URL:jdbc:postgresql://localhost:5432/weshot_test}
+    username: ${POSTGRES_TEST_USER:weshot}
+    password: ${POSTGRES_TEST_PASSWORD:weshot_ci_password}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+weshot:
+  environment: postgres-test
+  security:
+    jwt:
+      secret: test-jwt-secret-key-with-at-least-32-bytes-length
+      issuer: weshot-server-test
+      access-token-ttl-seconds: 3600
+      refresh-token-ttl-seconds: 86400
+    cors:
+      allowed-origins: https://shashankbisht.com,https://www.shashankbisht.com,http://localhost:8080

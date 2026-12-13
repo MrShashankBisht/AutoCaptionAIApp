@@ -19,6 +19,7 @@
 | **Phase 8** | Improvements & Bug Fixes — Track/Item Icons, Engine JSON Data Flow (`EngineTimelineResponse`), Item Locking (`isLocked`), Trim Handle Anchoring, Play Transport Reliability, Single Timeline Selection, Overlay Speed, Base Video Volume & Parallel Audio Extraction (`AudioExtractorPort`) | **DONE** | `./gradlew :core:domain:jvmTest :core:database:testDebugUnitTest :core:media-engine:testDebugUnitTest :feature:projects:testDebugUnitTest :feature:editor:testDebugUnitTest :composeApp:assembleDebug :preview-catalog:assembleDebug :composeApp:compileKotlinIosSimulatorArm64` | `0` |
 | **Phase 9** | Desktop & Web Expansion — `jvm("desktop")` + `wasmJs` across all 8 modules, Room KMP OS app-data DB (`desktopMain`), IndexedDB + OPFS (`wasmJsMain`), JavaCV/FFmpeg LGPL Desktop engine + native `MenuBar`/DnD/`.icns`/`.ico`, WebGL2 + WebCodecs + local ISO-BMFF `WeshotMp4Muxer` + PWA (`manifest.json`/`sw.js`/COOP+COEP), `WeshotWindowSizeClass` 3-pane NLE & shortcuts | **DONE** | `./gradlew :core:domain:allTests :core:database:desktopTest :core:database:testDebugUnitTest :core:database:wasmJsBrowserTest :core:media-engine:desktopTest :core:media-engine:wasmJsBrowserTest :core:media-engine:testDebugUnitTest :feature:projects:desktopTest :feature:projects:wasmJsBrowserTest :feature:projects:testDebugUnitTest :feature:editor:desktopTest :feature:editor:wasmJsBrowserTest :feature:editor:testDebugUnitTest :composeApp:desktopTest :composeApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :preview-catalog:compileKotlinDesktop :preview-catalog:compileKotlinWasmJs :composeApp:wasmJsBrowserProductionWebpack :composeApp:createDistributable :composeApp:wasmJsBrowserDistribution` | `0` |
 | **Phase 8 (Backend)** | `/phase-8-spring-backend` — Kotlin Spring Boot `:server` (Google/LinkedIn OAuth2, JWT, Flyway PostgreSQL schema, User Profile & JSON Project CRUD with optimistic locking, RFC 7807 `ProblemDetail`, Swagger UI, Actuator) | **DONE** | `./gradlew :server:test :server:bootJar` (17/17 tests passed: 14 unit + 3 MockMvc integration) | `0` |
+| **Phase 10 (Server Infra & CI/CD)** | Server-Only Docker Isolation, Reverse-Proxy Hardening (`X-Forwarded-Prefix`, CORS, JSONB validation, probes), Unified Nginx Config (`/weshot-dev/`, `/weshot-staging/`, `/weshot/`), 3-Environment GitFlow CI/CD (`development` → `staging` → `main`), & Docs | **DONE** | `./gradlew -PserverOnly=true :server:test :server:bootJar` (`18/18` passed), live PostgreSQL 16 + Flyway integration (`3/3` passed), `nginx -t`, `docker compose config -q`, and 3-env live deployment smoke tests | `0` |
 
 ---
 
@@ -118,10 +119,18 @@
 - [x] Verified with 14 service unit tests (`ProjectServiceTest`, `UserProfileServiceTest`, `OAuth2AuthServiceTest`) and 3 end-to-end MockMvc integration tests (`WeshotApiIntegrationTest`); `./gradlew :server:test :server:bootJar` exited `0`.
 
 #### Exposed `:server` APIs (Phase 8 Backend)
-- `com.weshot.server.controller`: `AuthController` (`/api/v1/auth/oauth/{provider}`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`), `UserProfileController` (`/api/v1/users/me`), `ProjectController` (`/api/v1/projects`, `/api/v1/projects/{id}`).
+- `com.weshot.server.controller`: `AuthController` (`/api/v1/auth/oauth/{provider}`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`), `UserProfileController` (`/api/v1/users/me`), `ProjectController` (`/api/v1/projects`, `/api/v1/projects/{id}`), `ServiceInfoController` (`/`).
 - `com.weshot.server.service`: `OAuth2AuthService`, `UserProfileService`, `ProjectService`.
 - `com.weshot.server.security`: `SecurityConfig`, `JwtTokenProvider`, `OAuth2TokenVerifier`, `HttpOAuth2TokenVerifier`.
 - `com.weshot.server.exception`: `GlobalExceptionHandler` (RFC 7807 `ProblemDetail`).
+
+### Phase 10: Server-Only Deployment, Nginx & 3-Environment CI/CD (`development` → `staging` → `main`)
+- [x] Isolated `:server` Gradle builds via `settings.gradle.kts` (`-PserverOnly=true`), `settings.server.gradle.kts`, `infrastructure/docker/build.server.gradle.kts`, `.dockerignore`, `infrastructure/docker/server.Dockerfile`, and `infrastructure/docker/docker-compose.server.yml`.
+- [x] Hardened `:server` for Nginx subpath reverse proxy & production (`server.forward-headers-strategy: framework`, graceful shutdown, readiness/liveness probes, `ServiceInfoController`, `CORS_ORIGINS`, `projectJson` JSON object validation, RFC 7807 handlers, `application-postgres-test.yml`).
+- [x] Added unified Nginx configuration (`infrastructure/nginx/shashankbisht.com.nginx.conf` + `infrastructure/nginx/weshot.locations.conf`) routing `/weshot-dev/` (`127.0.0.1:8301`), `/weshot-staging/` (`127.0.0.1:8302`), and `/weshot/` (`127.0.0.1:8303`) while preserving existing host services.
+- [x] Added deployment & operational scripts (`scripts/deploy-server.sh`, `scripts/apply-nginx.sh`, `scripts/smoke-test-server.sh`) and `.env.server.example`.
+- [x] Configured GitHub Actions 3-environment GitFlow CI/CD (`.github/workflows/server-ci.yml` + `.github/workflows/server-cd.yml`) for `development` → `staging` → `main`.
+- [x] Updated project documentation (`README.md`, `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/SERVER_DEPLOYMENT_AND_CICD.md`, `docs/SERVER_API_GUIDE.md`).
 
 ---
 
