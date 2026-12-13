@@ -10,6 +10,7 @@ import com.weshot.core.domain.model.AspectRatio
 import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.AudioClip
 import com.weshot.core.domain.model.AudioPanelTab
+import com.weshot.core.domain.model.CloudCaptionMode
 import com.weshot.core.domain.model.CropMode
 import com.weshot.core.domain.model.EditorTool
 import com.weshot.core.domain.model.EvaluatedTransform
@@ -17,6 +18,7 @@ import com.weshot.core.domain.model.KeyframeAnimationPreset
 import com.weshot.core.domain.model.KeyframeEasing
 import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.LutFilter
+import com.weshot.core.domain.model.SavedTextStyle
 import com.weshot.core.domain.model.SpeedPoint
 import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.model.TextStylePreset
@@ -26,6 +28,9 @@ import com.weshot.core.domain.model.VideoOverlay
 import com.weshot.core.domain.model.VideoOverlaySubTab
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.AudioExtractorPort
+import com.weshot.core.domain.port.AutoCaptionPort
+import com.weshot.core.domain.port.CloudAuthPort
+import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportFps
 import com.weshot.core.domain.port.ExportProgress
@@ -34,12 +39,14 @@ import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalAudioItem
 import com.weshot.core.domain.port.LocalMediaImporterPort
 import com.weshot.core.domain.port.LocalMediaItem
+import com.weshot.core.domain.port.LocalMediaReaderPort
 import com.weshot.core.domain.port.MediaPickerPort
 import com.weshot.core.domain.port.MediaType
 import com.weshot.core.domain.port.PlaybackState
 import com.weshot.core.domain.port.VideoExporterPort
 import com.weshot.core.domain.port.VideoPlayerPort
 import com.weshot.core.domain.repository.ProjectRepository
+import com.weshot.core.domain.repository.TextStyleRepository
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.ReorderClipsUseCase
@@ -86,6 +93,10 @@ data class EditorUiState(
     val exportResolution: ExportResolution = ExportResolution.FHD_1080P,
     val exportFps: ExportFps = ExportFps.FPS_30,
     val exportProgress: ExportProgress = ExportProgress.Idle,
+    val savedTextStyles: List<SavedTextStyle> = emptyList(),
+    val isCloudSignedIn: Boolean = false,
+    val isAutoCaptionRunning: Boolean = false,
+    val autoCaptionStatus: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
@@ -159,6 +170,11 @@ class EditorViewModel(
     val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase(),
     private val updateVideoOverlay: UpdateVideoOverlayUseCase = UpdateVideoOverlayUseCase(),
     private val applyEngineTimeline: ApplyEngineTimelineUseCase = ApplyEngineTimelineUseCase(),
+    private val textStyleRepository: TextStyleRepository? = null,
+    private val autoCaptionPort: AutoCaptionPort? = null,
+    private val localMediaReader: LocalMediaReaderPort? = null,
+    private val cloudAuthPort: CloudAuthPort? = null,
+    private val cloudSyncPort: CloudSyncPort? = null,
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
@@ -184,6 +200,28 @@ class EditorViewModel(
     init {
         loadInitialProject()
         refreshDeviceLibraryAccess()
+        observeSavedTextStyles()
+        observeCloudSession()
+    }
+
+    private fun observeSavedTextStyles() {
+        val repo = textStyleRepository ?: return
+        viewModelScope.launch {
+            repo.observeAllStyles()
+                .catch { /* keep existing */ }
+                .collect { styles ->
+                    _uiState.update { it.copy(savedTextStyles = styles) }
+                }
+        }
+    }
+
+    private fun observeCloudSession() {
+        val auth = cloudAuthPort ?: return
+        viewModelScope.launch {
+            auth.sessionState.collect { session ->
+                _uiState.update { it.copy(isCloudSignedIn = session != null) }
+            }
+        }
     }
 
     private fun loadInitialProject() {
@@ -1722,6 +1760,192 @@ class EditorViewModel(
                 hasShadow = preset.hasShadow
             )
         }
+    }
+
+    fun saveCurrentLayerAsStyle(name: String) {
+        val repo = textStyleRepository ?: return
+        val layer = _uiState.value.selectedTextLayer ?: return
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        val now = nowEpochMs()
+        val style = SavedTextStyle(
+            id = generateUuidV4(),
+            name = trimmed.take(120),
+            fontId = layer.fontId,
+            fontSizeSp = layer.fontSizeSp,
+            letterSpacingEm = layer.letterSpacingEm,
+            lineHeightMultiplier = layer.lineHeightMultiplier,
+            alignment = layer.alignment,
+            textColorArgb = layer.textColorArgb,
+            borderColorArgb = layer.borderColorArgb,
+            hasShadow = layer.hasShadow,
+            opacity = layer.opacity,
+            scale = layer.scale,
+            defaultTrackLane = layer.trackLane,
+            updatedAtEpochMs = now,
+            isSynced = false
+        )
+        viewModelScope.launch {
+            runCatching { repo.saveStyle(style) }
+                .onSuccess {
+                    _uiState.update { it.copy(statusMessage = "Saved text style \"${style.name}\"") }
+                    if (cloudAuthPort?.sessionState?.value != null) {
+                        runCatching { cloudSyncPort?.syncTextStyles() }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Unable to save text style") }
+                }
+        }
+    }
+
+    fun applySavedTextStyle(style: SavedTextStyle) {
+        commitSelectedTextProperties { layer ->
+            layer.copy(
+                fontId = style.fontId,
+                fontSizeSp = style.fontSizeSp,
+                letterSpacingEm = style.letterSpacingEm,
+                lineHeightMultiplier = style.lineHeightMultiplier,
+                alignment = style.alignment,
+                textColorArgb = style.textColorArgb,
+                borderColorArgb = style.borderColorArgb,
+                hasShadow = style.hasShadow,
+                opacity = style.opacity,
+                scale = style.scale
+            )
+        }
+    }
+
+    fun deleteSavedTextStyle(styleId: String) {
+        val repo = textStyleRepository ?: return
+        viewModelScope.launch {
+            runCatching { repo.deleteStyle(styleId) }
+                .onSuccess {
+                    if (cloudAuthPort?.sessionState?.value != null) {
+                        runCatching { cloudSyncPort?.syncTextStyles() }
+                    }
+                }
+        }
+    }
+
+    fun generateAutoCaptions(
+        captionMode: CloudCaptionMode = CloudCaptionMode.MULTI_LAYER,
+        stylePreset: TextStylePreset? = null,
+        savedStyleId: String? = null,
+        languageMode: String = "auto"
+    ) {
+        if (_uiState.value.isAutoCaptionRunning) return
+        val store = historyStore ?: return
+        val extractor = audioExtractor ?: run {
+            _uiState.update { it.copy(errorMessage = "Audio extractor unavailable on this device") }
+            return
+        }
+        val reader = localMediaReader ?: run {
+            _uiState.update { it.copy(errorMessage = "Local media reader unavailable") }
+            return
+        }
+        val captionService = autoCaptionPort ?: run {
+            _uiState.update { it.copy(errorMessage = "Auto Caption cloud service unavailable") }
+            return
+        }
+        if (cloudAuthPort != null && cloudAuthPort.sessionState.value == null) {
+            _uiState.update { it.copy(errorMessage = "Sign in via Cloud on the Projects screen to run AI Auto Captions") }
+            return
+        }
+
+        val targetClip = _uiState.value.selectedClip ?: store.currentProject.clips.firstOrNull()
+        if (targetClip == null) {
+            _uiState.update { it.copy(errorMessage = "Add a video clip before generating captions") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAutoCaptionRunning = true,
+                    autoCaptionStatus = "Extracting audio from video...",
+                    errorMessage = null
+                )
+            }
+            val result = runCatching {
+                val extracted = extractor.extractAudioFromVideo(
+                    sourceUri = targetClip.sourceUri,
+                    outputId = "ai_cap_${nowEpochMs()}",
+                    title = "Auto Caption Audio"
+                ).getOrThrow()
+
+                _uiState.update { it.copy(autoCaptionStatus = "Reading extracted audio...") }
+                val bytes = reader.readBytes(extracted.audioUri).getOrThrow()
+                val isWav = extracted.audioUri.endsWith(".wav", ignoreCase = true)
+                val fileName = if (isWav) "audio.wav" else "audio.m4a"
+                val contentType = if (isWav) "audio/wav" else "audio/mp4"
+
+                val job = captionService.generateCaptionsFromAudio(
+                    audioBytes = bytes,
+                    fileName = fileName,
+                    contentType = contentType,
+                    projectId = store.currentProject.id,
+                    languageMode = languageMode,
+                    captionMode = captionMode,
+                    stylePreset = stylePreset?.id,
+                    textStyleId = savedStyleId,
+                    onStatusUpdate = { status ->
+                        _uiState.update { it.copy(autoCaptionStatus = status) }
+                    }
+                ).getOrThrow()
+
+                val timelineJson = job.engineTimelineJson
+                    ?: error("Transcription finished without caption timeline JSON")
+                val beforeCount = store.currentProject.textLayers.size
+                val updated = applyEngineTimeline.applyJsonToProject(
+                    project = store.currentProject,
+                    rawJson = timelineJson,
+                    mode = EngineApplyMode.MERGE,
+                    updatedAtEpochMs = nowEpochMs()
+                ).getOrThrow()
+                Triple(updated, updated.textLayers.size - beforeCount, job.detectedLanguage)
+            }
+
+            result.onSuccess { (updated, addedCount, lang) ->
+                val firstNewId = updated.textLayers.lastOrNull()?.id
+                _uiState.update {
+                    it.copy(
+                        isAutoCaptionRunning = false,
+                        autoCaptionStatus = null,
+                        selectedClipId = null,
+                        selectedOverlayId = null,
+                        selectedAudioClipId = null,
+                        selectedTextLayerId = firstNewId ?: it.selectedTextLayerId,
+                        statusMessage = "Generated $addedCount AI caption layer(s)${lang?.let { l -> " ($l)" } ?: ""}"
+                    )
+                }
+                commitAndSync(updated)
+                flushSave(updated, markConfirmed = false)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAutoCaptionRunning = false,
+                        autoCaptionStatus = null,
+                        errorMessage = err.message ?: "AI Auto Caption failed"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun generateUuidV4(): String {
+        val hex = "0123456789abcdef"
+        val bytes = ByteArray(16) { kotlin.random.Random.nextInt(256).toByte() }
+        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x40).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+        val sb = StringBuilder(36)
+        bytes.forEachIndexed { idx, b ->
+            if (idx == 4 || idx == 6 || idx == 8 || idx == 10) sb.append('-')
+            val v = b.toInt() and 0xFF
+            sb.append(hex[v ushr 4])
+            sb.append(hex[v and 0x0F])
+        }
+        return sb.toString()
     }
 
     fun duplicateTextLayer(layerId: String) {

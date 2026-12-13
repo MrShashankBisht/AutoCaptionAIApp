@@ -15,9 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +36,7 @@ import com.composables.icons.lucide.ALargeSmall
 import com.composables.icons.lucide.AlignCenter
 import com.composables.icons.lucide.AlignLeft
 import com.composables.icons.lucide.AlignRight
+import com.composables.icons.lucide.BookmarkPlus
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Lock
@@ -41,6 +49,7 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Type
+import com.composables.icons.lucide.X
 import com.weshot.core.designsystem.component.WeshotBottomToolBar
 import com.weshot.core.designsystem.component.WeshotLabeledSlider
 import com.weshot.core.designsystem.component.WeshotPillButton
@@ -51,6 +60,8 @@ import com.weshot.core.designsystem.theme.WeshotColors
 import com.weshot.core.designsystem.theme.WeshotOverlayFonts
 import com.weshot.core.designsystem.theme.WeshotTheme
 import com.weshot.core.designsystem.theme.rememberOverlayFontFamily
+import com.weshot.core.domain.model.CloudCaptionMode
+import com.weshot.core.domain.model.SavedTextStyle
 import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.TextLayer
 import com.weshot.core.domain.model.TextStylePreset
@@ -73,10 +84,18 @@ fun TextPanel(
     onCommitLayer: ((TextLayer) -> TextLayer) -> Unit,
     onApplyStylePreset: (TextStylePreset) -> Unit,
     modifier: Modifier = Modifier,
-    onToggleLock: ((String) -> Unit)? = null
+    onToggleLock: ((String) -> Unit)? = null,
+    savedStyles: List<SavedTextStyle> = emptyList(),
+    isAutoCaptionRunning: Boolean = false,
+    autoCaptionStatus: String? = null,
+    onSaveCurrentStyle: ((String) -> Unit)? = null,
+    onApplySavedStyle: ((SavedTextStyle) -> Unit)? = null,
+    onDeleteSavedStyle: ((String) -> Unit)? = null,
+    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)? = null
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
+    val typography = WeshotTheme.typography
 
     Column(
         verticalArrangement = Arrangement.spacedBy(spacing.md),
@@ -85,9 +104,39 @@ fun TextPanel(
             .background(colors.backgroundPrimary)
             .padding(top = spacing.sm)
     ) {
+        if (isAutoCaptionRunning || autoCaptionStatus != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.lg)
+                    .clip(WeshotTheme.shapes.sm)
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.accentPurple, WeshotTheme.shapes.sm)
+                    .padding(horizontal = spacing.md, vertical = spacing.sm)
+            ) {
+                if (isAutoCaptionRunning) {
+                    CircularProgressIndicator(
+                        color = colors.accentPurple,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = autoCaptionStatus ?: "Processing AI Auto Captions...",
+                    style = typography.labelMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         if (selectedLayer == null) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = spacing.lg, vertical = spacing.lg)
@@ -97,6 +146,15 @@ fun TextPanel(
                     leadingIcon = Lucide.Plus,
                     onClick = onAddTextLayer
                 )
+                if (onGenerateAutoCaptions != null) {
+                    WeshotPillButton(
+                        text = if (isAutoCaptionRunning) "Transcribing..." else "Auto Caption (AI)",
+                        leadingIcon = Lucide.Sparkles,
+                        variant = WeshotPillVariant.Primary,
+                        enabled = !isAutoCaptionRunning,
+                        onClick = { onGenerateAutoCaptions(CloudCaptionMode.MULTI_LAYER, null, null) }
+                    )
+                }
             }
         } else {
             Box(
@@ -155,7 +213,13 @@ fun TextPanel(
                     )
                     TextSubTab.STYLE -> TextStyleTabContent(
                         layer = selectedLayer,
-                        onApplyPreset = onApplyStylePreset
+                        savedStyles = savedStyles,
+                        isAutoCaptionRunning = isAutoCaptionRunning,
+                        onApplyPreset = onApplyStylePreset,
+                        onSaveCurrentStyle = onSaveCurrentStyle,
+                        onApplySavedStyle = onApplySavedStyle,
+                        onDeleteSavedStyle = onDeleteSavedStyle,
+                        onGenerateAutoCaptions = onGenerateAutoCaptions
                     )
                 }
             }
@@ -540,45 +604,174 @@ private fun TextTimingTabContent(
 @Composable
 private fun TextStyleTabContent(
     layer: TextLayer,
-    onApplyPreset: (TextStylePreset) -> Unit
+    savedStyles: List<SavedTextStyle>,
+    isAutoCaptionRunning: Boolean,
+    onApplyPreset: (TextStylePreset) -> Unit,
+    onSaveCurrentStyle: ((String) -> Unit)?,
+    onApplySavedStyle: ((SavedTextStyle) -> Unit)?,
+    onDeleteSavedStyle: ((String) -> Unit)?,
+    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)?
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
     val shapes = WeshotTheme.shapes
     val typography = WeshotTheme.typography
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-    ) {
-        TextStylePreset.entries.forEach { preset ->
-            val family = rememberOverlayFontFamily(preset.fontId)
-            val isSelected = layer.fontId == preset.fontId &&
-                (layer.textColorArgb and 0xFFFFFFFFL) == (preset.textColorArgb and 0xFFFFFFFFL)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .width(108.dp)
-                    .height(62.dp)
-                    .clip(shapes.sm)
-                    .background(colors.surfaceCard)
-                    .border(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) colors.accentPurple else colors.borderSubtle,
-                        shape = shapes.sm
-                    )
-                    .clickable { onApplyPreset(preset) }
-                    .padding(horizontal = spacing.sm)
+    var showSavePrompt by remember { mutableStateOf(false) }
+    var draftStyleName by remember { mutableStateOf("") }
+    var selectedPresetForAi by remember { mutableStateOf<TextStylePreset?>(null) }
+    var selectedSavedStyleIdForAi by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+        if (onSaveCurrentStyle != null || onGenerateAutoCaptions != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = preset.displayName,
-                    style = typography.bodyMedium.copy(fontFamily = family),
-                    color = Color(preset.textColorArgb),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                if (onSaveCurrentStyle != null) {
+                    WeshotPillButton(
+                        text = "Save Style",
+                        leadingIcon = Lucide.BookmarkPlus,
+                        variant = WeshotPillVariant.Outline,
+                        size = WeshotPillSize.Compact,
+                        onClick = { showSavePrompt = !showSavePrompt }
+                    )
+                }
+                if (onGenerateAutoCaptions != null) {
+                    WeshotPillButton(
+                        text = if (isAutoCaptionRunning) "Transcribing..." else "Auto Caption (AI)",
+                        leadingIcon = Lucide.Sparkles,
+                        variant = WeshotPillVariant.Primary,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isAutoCaptionRunning,
+                        onClick = {
+                            onGenerateAutoCaptions(
+                                CloudCaptionMode.MULTI_LAYER,
+                                selectedPresetForAi,
+                                selectedSavedStyleIdForAi
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        if (showSavePrompt && onSaveCurrentStyle != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = draftStyleName,
+                    onValueChange = { draftStyleName = it },
+                    singleLine = true,
+                    placeholder = { Text("Style name", style = typography.labelRegular) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.accentPurple,
+                        unfocusedBorderColor = colors.borderSubtle
+                    ),
+                    modifier = Modifier.weight(1f)
                 )
+                WeshotPillButton(
+                    text = "Save",
+                    variant = WeshotPillVariant.Primary,
+                    size = WeshotPillSize.Compact,
+                    enabled = draftStyleName.isNotBlank(),
+                    onClick = {
+                        onSaveCurrentStyle(draftStyleName.trim())
+                        draftStyleName = ""
+                        showSavePrompt = false
+                    }
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            savedStyles.forEach { saved ->
+                val family = rememberOverlayFontFamily(saved.fontId)
+                val isSelected = layer.fontId == saved.fontId &&
+                    (layer.textColorArgb and 0xFFFFFFFFL) == (saved.textColorArgb and 0xFFFFFFFFL)
+                Box(
+                    modifier = Modifier
+                        .width(116.dp)
+                        .height(62.dp)
+                        .clip(shapes.sm)
+                        .background(colors.surfaceSegmentedActive)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.sm
+                        )
+                        .clickable {
+                            selectedSavedStyleIdForAi = saved.id
+                            selectedPresetForAi = null
+                            onApplySavedStyle?.invoke(saved)
+                        }
+                        .padding(horizontal = spacing.sm)
+                ) {
+                    Text(
+                        text = saved.name,
+                        style = typography.bodyMedium.copy(fontFamily = family),
+                        color = Color(saved.textColorArgb),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    if (onDeleteSavedStyle != null) {
+                        Icon(
+                            imageVector = Lucide.X,
+                            contentDescription = "Delete style ${saved.name}",
+                            tint = colors.textSecondary,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp)
+                                .size(14.dp)
+                                .clickable { onDeleteSavedStyle(saved.id) }
+                        )
+                    }
+                }
+            }
+
+            TextStylePreset.entries.forEach { preset ->
+                val family = rememberOverlayFontFamily(preset.fontId)
+                val isSelected = layer.fontId == preset.fontId &&
+                    (layer.textColorArgb and 0xFFFFFFFFL) == (preset.textColorArgb and 0xFFFFFFFFL)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(108.dp)
+                        .height(62.dp)
+                        .clip(shapes.sm)
+                        .background(colors.surfaceCard)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.sm
+                        )
+                        .clickable {
+                            selectedPresetForAi = preset
+                            selectedSavedStyleIdForAi = null
+                            onApplyPreset(preset)
+                        }
+                        .padding(horizontal = spacing.sm)
+                ) {
+                    Text(
+                        text = preset.displayName,
+                        style = typography.bodyMedium.copy(fontFamily = family),
+                        color = Color(preset.textColorArgb),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

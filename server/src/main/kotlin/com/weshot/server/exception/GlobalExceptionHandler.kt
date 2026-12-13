@@ -10,6 +10,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.support.MissingServletRequestPartException
 import java.net.URI
 
 class ResourceNotFoundException(message: String) : RuntimeException(message)
@@ -17,6 +19,7 @@ class ForbiddenAccessException(message: String) : RuntimeException(message)
 class OptimisticConflictException(message: String) : RuntimeException(message)
 class InvalidRequestException(message: String) : RuntimeException(message)
 class UnauthorizedException(message: String) : RuntimeException(message)
+class WhisperIntegrationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -58,6 +61,18 @@ class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException::class)
     fun handleMissingParam(ex: MissingServletRequestParameterException, request: HttpServletRequest): ProblemDetail =
         buildProblem(HttpStatus.BAD_REQUEST, "Missing Parameter", "Required parameter '${ex.parameterName}' is missing", request)
+
+    @ExceptionHandler(MissingServletRequestPartException::class)
+    fun handleMissingPart(ex: MissingServletRequestPartException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.BAD_REQUEST, "Missing Multipart Part", "Required multipart part '${ex.requestPartName}' is missing", request)
+
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun handleMaxUploadSize(ex: MaxUploadSizeExceededException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.PAYLOAD_TOO_LARGE, "Payload Too Large", "Uploaded file exceeds maximum allowed size", request)
+
+    @ExceptionHandler(WhisperIntegrationException::class)
+    fun handleWhisperIntegration(ex: WhisperIntegrationException, request: HttpServletRequest): ProblemDetail =
+        buildProblem(HttpStatus.BAD_GATEWAY, "Transcription Upstream Error", ex.message, request)
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
     fun handleMethodNotSupported(ex: HttpRequestMethodNotSupportedException, request: HttpServletRequest): ProblemDetail =

@@ -3,6 +3,7 @@ package com.weshot.app.di
 import com.weshot.core.database.di.databaseModule
 import com.weshot.core.designsystem.resources.WeshotBundledResources
 import com.weshot.core.domain.engine.ApplyEngineTimelineUseCase
+import com.weshot.core.domain.model.AppEnvironmentConfig
 import com.weshot.core.domain.usecase.EvaluateKeyframesUseCase
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.core.domain.usecase.ReorderClipsUseCase
@@ -12,6 +13,7 @@ import com.weshot.core.domain.usecase.UpdateTextLayerUseCase
 import com.weshot.core.domain.usecase.UpdateVideoOverlayUseCase
 import com.weshot.core.mediaengine.asset.BundledAssetDelegate
 import com.weshot.core.mediaengine.di.mediaEngineModule
+import com.weshot.core.network.di.networkModule
 import com.weshot.feature.editor.EditorViewModel
 import com.weshot.feature.projects.MediaPickerViewModel
 import com.weshot.feature.projects.ProjectsViewModel
@@ -49,7 +51,10 @@ val projectsModule: Module = module {
         ProjectsViewModel(
             projectRepository = get(),
             frameExtractor = get(),
-            evaluateSpeedCurve = get()
+            evaluateSpeedCurve = get(),
+            cloudAuthPort = getOrNull(),
+            cloudSyncPort = getOrNull(),
+            environmentConfig = getOrNull() ?: AppEnvironmentConfig()
         )
     }
     viewModel {
@@ -81,7 +86,12 @@ val editorModule: Module = module {
             reorderClips = get(),
             evaluateKeyframes = get(),
             updateVideoOverlay = get(),
-            applyEngineTimeline = get()
+            applyEngineTimeline = get(),
+            textStyleRepository = getOrNull(),
+            autoCaptionPort = getOrNull(),
+            localMediaReader = getOrNull(),
+            cloudAuthPort = getOrNull(),
+            cloudSyncPort = getOrNull()
         )
     }
 }
@@ -90,6 +100,7 @@ val weshotModules: List<Module> = listOf(
     domainModule,
     bundledAssetsModule,
     databaseModule,
+    networkModule,
     mediaEngineModule,
     projectsModule,
     editorModule
@@ -97,11 +108,17 @@ val weshotModules: List<Module> = listOf(
 
 private var koinInitialized = false
 
-fun initWeshotKoin(appDeclaration: KoinAppDeclaration = {}) {
+fun initWeshotKoin(
+    environmentConfig: AppEnvironmentConfig = AppEnvironmentConfig(),
+    appDeclaration: KoinAppDeclaration = {}
+) {
     if (koinInitialized) return
     koinInitialized = true
+    val envModule = module {
+        single { environmentConfig }
+    }
     startKoin {
         appDeclaration()
-        modules(weshotModules)
+        modules(listOf(envModule) + weshotModules)
     }
 }

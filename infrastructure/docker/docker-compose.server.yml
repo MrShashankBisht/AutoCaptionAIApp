@@ -42,6 +42,8 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     ports:
       - "127.0.0.1:${HOST_API_PORT:-8303}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - weshot_net
     depends_on:

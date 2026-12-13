@@ -2,14 +2,19 @@ package com.weshot.feature.editor
 
 import com.weshot.core.domain.model.AspectRatio
 import com.weshot.core.domain.model.AudioCategory
+import com.weshot.core.domain.model.CloudCaptionMode
+import com.weshot.core.domain.model.CloudTranscriptionJob
 import com.weshot.core.domain.model.EditorTool
 import com.weshot.core.domain.model.KeyframeAnimationPreset
 import com.weshot.core.domain.model.KeyframeTargetType
 import com.weshot.core.domain.model.LutFilter
+import com.weshot.core.domain.model.SavedTextStyle
 import com.weshot.core.domain.model.SpeedPoint
+import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.AudioExtractorPort
+import com.weshot.core.domain.port.AutoCaptionPort
 import com.weshot.core.domain.port.ExportConfig
 import com.weshot.core.domain.port.ExportProgress
 import com.weshot.core.domain.port.ExtractedAudioResult
@@ -17,11 +22,13 @@ import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalAudioItem
 import com.weshot.core.domain.port.LocalMediaItem
+import com.weshot.core.domain.port.LocalMediaReaderPort
 import com.weshot.core.domain.port.MediaType
 import com.weshot.core.domain.port.PlaybackState
 import com.weshot.core.domain.port.VideoExporterPort
 import com.weshot.core.domain.port.VideoPlayerPort
 import com.weshot.core.domain.repository.ProjectRepository
+import com.weshot.core.domain.repository.TextStyleRepository
 import com.weshot.feature.editor.model.BundledAudioCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -444,6 +451,103 @@ class EditorViewModelTest {
         advanceUntilIdle()
         assertTrue(result.isSuccess)
         assertTrue(vm.uiState.value.project!!.textLayers.any { it.id == "eng_1" && it.text == "Synced Caption" })
+    }
+
+    @Test
+    fun `save custom text style and generate multi-layer AI captions from audio`() = runTest {
+        val repo = FakeProjectRepository()
+        val styleRepo = FakeTextStyleRepository()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = FakePlayerPort(),
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort(),
+            audioExtractor = object : AudioExtractorPort {
+                override suspend fun extractAudioFromVideo(
+                    sourceUri: String,
+                    outputId: String,
+                    title: String
+                ): Result<ExtractedAudioResult> = Result.success(
+                    ExtractedAudioResult("file:///extracted.m4a", 4_000L, title)
+                )
+            },
+            textStyleRepository = styleRepo,
+            autoCaptionPort = object : AutoCaptionPort {
+                override suspend fun generateCaptionsFromAudio(
+                    audioBytes: ByteArray,
+                    fileName: String,
+                    contentType: String,
+                    projectId: String?,
+                    languageMode: String,
+                    captionMode: CloudCaptionMode,
+                    stylePreset: String?,
+                    textStyleId: String?,
+                    onStatusUpdate: (String) -> Unit
+                ): Result<CloudTranscriptionJob> {
+                    assertTrue(audioBytes.isNotEmpty())
+                    return Result.success(
+                        CloudTranscriptionJob(
+                            id = "job-ai-1",
+                            status = "COMPLETED",
+                            detectedLanguage = "en",
+                            engineTimelineJson = """
+                                {
+                                  "schemaVersion": 1,
+                                  "textLayers": [
+                                    {"id":"cap_s_1","text":"Hello world","startMs":0,"endMs":1500,"fontId":"oswald","fontSizeSp":28.0,"trackLane":0,"offsetYNorm":0.8},
+                                    {"id":"cap_w_1","text":"Hello","startMs":0,"endMs":700,"fontId":"oswald","fontSizeSp":32.0,"trackLane":1,"offsetYNorm":0.68},
+                                    {"id":"cap_h_1","text":"CAPTIONS • EN","startMs":0,"endMs":2500,"fontId":"bebas_neue","fontSizeSp":22.0,"trackLane":2,"offsetYNorm":0.18}
+                                  ]
+                                }
+                            """.trimIndent()
+                        )
+                    )
+                }
+            },
+            localMediaReader = object : LocalMediaReaderPort {
+                override suspend fun readBytes(uri: String): Result<ByteArray> = Result.success("m4a-bytes".encodeToByteArray())
+            },
+            nowEpochMs = { 9_000L }
+        )
+        advanceUntilIdle()
+
+        // 1. Add and style a text layer, then save as custom style
+        vm.addDefaultTextLayer()
+        advanceUntilIdle()
+        vm.commitSelectedTextProperties { it.copy(fontId = "lobster", textColorArgb = 0xFFFFDF36L, alignment = TextAlignment.START) }
+        vm.saveCurrentLayerAsStyle("My Gold Script")
+        advanceUntilIdle()
+
+        val savedStyles = vm.uiState.value.savedTextStyles
+        assertEquals(1, savedStyles.size)
+        assertEquals("My Gold Script", savedStyles[0].name)
+        assertEquals("lobster", savedStyles[0].fontId)
+
+        // 2. Run Auto Caption (AI)
+        vm.generateAutoCaptions(captionMode = CloudCaptionMode.MULTI_LAYER, savedStyleId = savedStyles[0].id)
+        advanceUntilIdle()
+
+        val layers = vm.uiState.value.project!!.textLayers
+        assertTrue(layers.any { it.id == "cap_s_1" && it.trackLane == 0 })
+        assertTrue(layers.any { it.id == "cap_w_1" && it.trackLane == 1 })
+        assertTrue(layers.any { it.id == "cap_h_1" && it.trackLane == 2 })
+    }
+
+    private class FakeTextStyleRepository : TextStyleRepository {
+        private val rows = MutableStateFlow<List<SavedTextStyle>>(emptyList())
+        override fun observeAllStyles(): Flow<List<SavedTextStyle>> = rows
+        override suspend fun getStyleById(id: String): SavedTextStyle? = rows.value.firstOrNull { it.id == id }
+        override suspend fun saveStyle(style: SavedTextStyle) {
+            rows.value = rows.value.filterNot { it.id == style.id } + style
+        }
+        override suspend fun deleteStyle(id: String) {
+            rows.value = rows.value.filterNot { it.id == id }
+        }
+        override suspend fun getPendingSyncStyles(): List<Pair<SavedTextStyle, Boolean>> = emptyList()
+        override suspend fun markStyleSynced(id: String) = Unit
+        override suspend fun purgeDeletedStyle(id: String) = Unit
+        override suspend fun upsertFromRemote(styles: List<SavedTextStyle>) = Unit
     }
 
     private class FakeProjectRepository : ProjectRepository {

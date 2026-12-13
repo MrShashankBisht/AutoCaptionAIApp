@@ -6,9 +6,9 @@ WESHOT is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`)
 
 ## Repository Modules
 
-- `:core:domain`, `:core:designsystem`, `:core:database`, `:core:media-engine` — 100% offline-first KMP domain, dark UI kit, Room/IndexedDB persistence, and platform media engines
-- `:feature:projects`, `:feature:editor`, `:preview-catalog`, `:composeApp` — KMP screens, interactive canvases, and platform entry points
-- `:server` — Standalone **Kotlin Spring Boot + PostgreSQL 16** cloud-sync backend (Google/LinkedIn OAuth2, HS256 JWT + refresh token rotation, User Profile, JSON `VideoProject` CRUD with optimistic locking & soft delete)
+- `:core:domain`, `:core:designsystem`, `:core:database`, `:core:network`, `:core:media-engine` — Offline-first KMP domain, dark UI kit, Room v2 (`SavedTextStyleEntity` + project sync metadata) / IndexedDB persistence, Ktor 3 cloud client (`Auth`, `Sync`, `TextStyles`, `Transcriptions`), and platform media engines
+- `:feature:projects`, `:feature:editor`, `:preview-catalog`, `:composeApp` — KMP screens (with Cloud Sign-In, Sync Now, Save Text Style, and Auto Caption AI), interactive canvases, and 3-flavor Android (`development`, `staging`, `production`), iOS, Desktop, and Web entry points
+- `:server` — Standalone **Kotlin Spring Boot + PostgreSQL 16** cloud-sync & Whisper Studio integration backend (Google/LinkedIn OAuth2, HS256 JWT + refresh token rotation, User Profile, JSON `VideoProject` CRUD with optimistic locking, `/api/v1/text-styles` CRUD, and `/api/v1/transcriptions/audio` multi-layer `EngineTimelineResponse` generation)
 
 ---
 
@@ -46,3 +46,19 @@ docker compose -f infrastructure/docker/docker-compose.server.yml up -d --build
 | `main` | `prod` | `127.0.0.1:8303` | `https://www.shashankbisht.com/weshot/` |
 
 See [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) for Nginx activation (`sudo bash scripts/apply-nginx.sh`), GitHub Actions CI/CD secrets, and smoke testing (`scripts/smoke-test-server.sh`).
+
+---
+
+## Android 3-Environment Flavors (`composeApp`)
+
+| Branch | Android Flavor | Application ID | App Name | `BuildConfig.API_BASE_URL` |
+| :--- | :--- | :--- | :--- | :--- |
+| `development` | `development` | `com.weshot.app.dev` | `WESHOT Dev` | `https://www.shashankbisht.com/weshot-dev` |
+| `staging` | `staging` | `com.weshot.app.staging` | `WESHOT Staging` | `https://www.shashankbisht.com/weshot-staging` |
+| `main` | `production` | `com.weshot.app` | `WESHOT` | `https://www.shashankbisht.com/weshot` |
+
+```bash
+# Build all 3 flavor Debug & Release APKs
+./gradlew :composeApp:assembleDevelopmentDebug :composeApp:assembleStagingDebug :composeApp:assembleProductionDebug
+./gradlew :composeApp:assembleDevelopmentRelease :composeApp:assembleStagingRelease :composeApp:assembleProductionRelease
+```

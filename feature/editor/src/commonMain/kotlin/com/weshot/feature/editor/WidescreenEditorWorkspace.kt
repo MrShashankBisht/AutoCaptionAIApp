@@ -478,6 +478,15 @@ internal fun WidescreenEditorWorkspace(
                             onCommitLayer = viewModel::commitSelectedTextProperties,
                             onApplyStylePreset = viewModel::applyTextStylePreset,
                             onToggleLock = viewModel::toggleTextLock,
+                            savedStyles = state.savedTextStyles,
+                            isAutoCaptionRunning = state.isAutoCaptionRunning,
+                            autoCaptionStatus = state.autoCaptionStatus,
+                            onSaveCurrentStyle = viewModel::saveCurrentLayerAsStyle,
+                            onApplySavedStyle = viewModel::applySavedTextStyle,
+                            onDeleteSavedStyle = viewModel::deleteSavedTextStyle,
+                            onGenerateAutoCaptions = { mode, preset, styleId ->
+                                viewModel.generateAutoCaptions(mode, preset, styleId)
+                            },
                             modifier = Modifier.height(460.dp)
                         )
 

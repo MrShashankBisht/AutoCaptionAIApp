@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,17 +50,23 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Cloud
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Video
+import com.weshot.core.domain.model.AuthSession
+import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
 import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
@@ -94,7 +101,9 @@ fun ProjectsDashboardScreen(
     val spacing = WeshotTheme.spacing
     val typography = WeshotTheme.typography
 
-    val hasModalOpen = state.pendingDeleteProject != null || state.pendingRenameProject != null
+    val hasModalOpen = state.pendingDeleteProject != null ||
+        state.pendingRenameProject != null ||
+        state.showAccountDialog
 
     Box(
         modifier = modifier
@@ -108,6 +117,10 @@ fun ProjectsDashboardScreen(
                 .statusBarsPadding()
         ) {
             DashboardTopBar(
+                session = state.session,
+                isSyncing = state.isSyncing,
+                onAccountClick = viewModel::openAccountDialog,
+                onSyncClick = viewModel::syncNow,
                 onOpenPreviewCatalog = onOpenPreviewCatalog,
                 onCreateClick = onCreateNewProject
             )
@@ -225,6 +238,26 @@ fun ProjectsDashboardScreen(
                 .padding(bottom = spacing.xl)
         )
 
+        state.syncStatusMessage?.let { message ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = spacing.lg, end = spacing.lg)
+                    .clip(WeshotTheme.shapes.md)
+                    .background(colors.surfaceCard)
+                    .border(1.dp, colors.accentPurple, WeshotTheme.shapes.md)
+                    .clickable { viewModel.clearSyncStatus() }
+                    .padding(horizontal = spacing.md, vertical = spacing.sm)
+            ) {
+                Text(
+                    text = message,
+                    style = typography.labelMedium,
+                    color = colors.textPrimary
+                )
+            }
+        }
+
         state.errorMessage?.let { message ->
             Box(
                 modifier = Modifier
@@ -242,6 +275,21 @@ fun ProjectsDashboardScreen(
                     color = colors.destructiveRed
                 )
             }
+        }
+
+        // Account & Cloud Sync modal
+        if (state.showAccountDialog) {
+            AccountAndSyncDialog(
+                session = state.session,
+                environmentName = state.environmentName,
+                apiBaseUrl = state.apiBaseUrl,
+                isBusy = state.isAuthBusy || state.isSyncing,
+                onLogin = viewModel::loginWithOAuth,
+                onUpdateProfile = viewModel::updateProfile,
+                onSyncNow = viewModel::syncNow,
+                onLogout = viewModel::logout,
+                onDismiss = viewModel::dismissAccountDialog
+            )
         }
 
         // Rename modal
@@ -273,6 +321,10 @@ fun ProjectsDashboardScreen(
 
 @Composable
 private fun DashboardTopBar(
+    session: AuthSession?,
+    isSyncing: Boolean,
+    onAccountClick: () -> Unit,
+    onSyncClick: () -> Unit,
     onOpenPreviewCatalog: (() -> Unit)?,
     onCreateClick: () -> Unit
 ) {
@@ -287,10 +339,13 @@ private fun DashboardTopBar(
             .height(spacing.topBarHeight)
             .padding(horizontal = spacing.screenHorizontal)
     ) {
-        // Offline studio badge + #34C759 green status dot (Figma Frame 4)
+        // Profile / Cloud Account badge + status dot (Figma Frame 4)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.align(Alignment.CenterStart)
+            horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .clickable(onClick = onAccountClick)
         ) {
             Box(modifier = Modifier.size(40.dp)) {
                 Box(
@@ -299,11 +354,15 @@ private fun DashboardTopBar(
                         .size(40.dp)
                         .clip(shapes.circle)
                         .background(colors.surfaceCard)
-                        .border(1.dp, colors.borderSubtle, shapes.circle)
+                        .border(
+                            width = 1.dp,
+                            color = if (session != null) colors.accentPurple else colors.borderSubtle,
+                            shape = shapes.circle
+                        )
                 ) {
                     Icon(
-                        imageVector = Lucide.Film,
-                        contentDescription = "Offline Studio",
+                        imageVector = if (session != null) Lucide.User else Lucide.Film,
+                        contentDescription = "Cloud Account",
                         tint = colors.accentPurple,
                         modifier = Modifier.size(18.dp)
                     )
@@ -316,14 +375,14 @@ private fun DashboardTopBar(
                         .background(colors.backgroundPrimary)
                         .padding(2.dp)
                         .clip(shapes.circle)
-                        .background(colors.statusIndicatorGreen)
+                        .background(if (session != null) colors.statusIndicatorGreen else colors.textMuted)
                 )
             }
         }
 
         // Studio header title
         Text(
-            text = "Studio",
+            text = "WESHOT",
             style = typography.brandHeader,
             color = colors.textPrimary,
             modifier = Modifier.align(Alignment.Center)
@@ -335,6 +394,26 @@ private fun DashboardTopBar(
             horizontalArrangement = Arrangement.spacedBy(spacing.xs),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
+            IconButton(
+                onClick = if (session != null) onSyncClick else onAccountClick,
+                enabled = !isSyncing,
+                modifier = Modifier.size(36.dp)
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        color = colors.accentPurple,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (session != null) Lucide.RefreshCw else Lucide.Cloud,
+                        contentDescription = if (session != null) "Sync Cloud" else "Cloud Sign In",
+                        tint = if (session != null) colors.accentPurple else colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             if (onOpenPreviewCatalog != null) {
                 IconButton(
                     onClick = onOpenPreviewCatalog,
@@ -752,6 +831,230 @@ private fun RenameProjectDialog(
                     enabled = draftTitle.isNotBlank(),
                     onClick = { onConfirm(draftTitle) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountAndSyncDialog(
+    session: AuthSession?,
+    environmentName: String,
+    apiBaseUrl: String,
+    isBusy: Boolean,
+    onLogin: (OAuthProvider, String, Boolean, String?) -> Unit,
+    onUpdateProfile: (String, String) -> Unit,
+    onSyncNow: () -> Unit,
+    onLogout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = WeshotTheme.colors
+    val spacing = WeshotTheme.spacing
+    val shapes = WeshotTheme.shapes
+    val typography = WeshotTheme.typography
+
+    var selectedProvider by remember { mutableStateOf(OAuthProvider.GOOGLE) }
+    var oauthToken by remember { mutableStateOf("") }
+    var isAuthCode by remember { mutableStateOf(false) }
+    var redirectUri by remember { mutableStateOf("") }
+
+    var editDisplayName by remember(session?.user?.displayName) {
+        mutableStateOf(session?.user?.displayName.orEmpty())
+    }
+    var editBio by remember(session?.user?.bio) {
+        mutableStateOf(session?.user?.bio.orEmpty())
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.badgeScrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(horizontal = spacing.modalHorizontal)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(spacing.md),
+            modifier = Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+                .clip(shapes.dialog)
+                .background(colors.surfaceLightModal)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(spacing.xl)
+        ) {
+            Text(
+                text = if (session == null) "WESHOT Cloud Sign In" else "WESHOT Cloud & Profile",
+                style = typography.dialogTitle,
+                color = colors.textOnLight
+            )
+            Text(
+                text = "Env: $environmentName • $apiBaseUrl",
+                style = typography.microBadge,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (session == null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OAuthProvider.entries.forEach { provider ->
+                        val active = selectedProvider == provider
+                        WeshotPillButton(
+                            text = provider.displayName,
+                            variant = if (active) WeshotPillVariant.Primary else WeshotPillVariant.Outline,
+                            size = WeshotPillSize.Compact,
+                            onClick = { selectedProvider = provider },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = oauthToken,
+                    onValueChange = { oauthToken = it },
+                    singleLine = true,
+                    label = { Text(if (isAuthCode) "Authorization Code" else "${selectedProvider.displayName} ID / Access Token") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textOnLight,
+                        unfocusedTextColor = colors.textOnLight,
+                        focusedBorderColor = colors.accentPurple,
+                        unfocusedBorderColor = colors.borderMuted
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { isAuthCode = !isAuthCode }
+                ) {
+                    Checkbox(checked = isAuthCode, onCheckedChange = { isAuthCode = it })
+                    Text(
+                        text = "Exchange OAuth2 authorization code",
+                        style = typography.labelRegular,
+                        color = colors.textOnLight
+                    )
+                }
+                if (isAuthCode) {
+                    OutlinedTextField(
+                        value = redirectUri,
+                        onValueChange = { redirectUri = it },
+                        singleLine = true,
+                        label = { Text("Redirect URI") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.textOnLight,
+                            unfocusedTextColor = colors.textOnLight,
+                            focusedBorderColor = colors.accentPurple,
+                            unfocusedBorderColor = colors.borderMuted
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    text = "Offline editing works without signing in. Sign in to sync projects, text styles, and run AI Auto Captions.",
+                    style = typography.labelRegular,
+                    color = colors.textSecondary
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm, Alignment.End),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    WeshotPillButton(
+                        text = "Close",
+                        variant = WeshotPillVariant.Outline,
+                        size = WeshotPillSize.Compact,
+                        onClick = onDismiss
+                    )
+                    WeshotPillButton(
+                        text = if (isBusy) "Signing In..." else "Sign In",
+                        variant = WeshotPillVariant.Primary,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isBusy && oauthToken.isNotBlank(),
+                        onClick = { onLogin(selectedProvider, oauthToken, isAuthCode, redirectUri) }
+                    )
+                }
+            } else {
+                Text(
+                    text = "${session.user.email} (${session.user.linkedProviders.joinToString(", ")})",
+                    style = typography.labelMedium,
+                    color = colors.textSecondary
+                )
+                OutlinedTextField(
+                    value = editDisplayName,
+                    onValueChange = { editDisplayName = it },
+                    singleLine = true,
+                    label = { Text("Display Name") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textOnLight,
+                        unfocusedTextColor = colors.textOnLight,
+                        focusedBorderColor = colors.accentPurple,
+                        unfocusedBorderColor = colors.borderMuted
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = editBio,
+                    onValueChange = { editBio = it },
+                    maxLines = 2,
+                    label = { Text("Bio") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textOnLight,
+                        unfocusedTextColor = colors.textOnLight,
+                        focusedBorderColor = colors.accentPurple,
+                        unfocusedBorderColor = colors.borderMuted
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    WeshotPillButton(
+                        text = "Save Profile",
+                        variant = WeshotPillVariant.Dark,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isBusy && editDisplayName.isNotBlank(),
+                        onClick = { onUpdateProfile(editDisplayName, editBio) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    WeshotPillButton(
+                        text = if (isBusy) "Syncing..." else "Sync Now",
+                        leadingIcon = Lucide.RefreshCw,
+                        variant = WeshotPillVariant.Primary,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isBusy,
+                        onClick = onSyncNow,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    WeshotPillButton(
+                        text = "Sign Out",
+                        leadingIcon = Lucide.LogOut,
+                        variant = WeshotPillVariant.Outline,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isBusy,
+                        onClick = onLogout
+                    )
+                    WeshotPillButton(
+                        text = "Done",
+                        variant = WeshotPillVariant.Dark,
+                        size = WeshotPillSize.Compact,
+                        onClick = onDismiss
+                    )
+                }
             }
         }
     }

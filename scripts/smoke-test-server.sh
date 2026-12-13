@@ -151,6 +151,18 @@ PY
   assert_status "204" DELETE "/api/v1/projects/${PROJECT_ID}" -H "${AUTH_HDR}"
   assert_status "404" GET "/api/v1/projects/${PROJECT_ID}" -H "${AUTH_HDR}"
 
+  # Custom text style CRUD -> 201, 200, 200, 204
+  assert_status "201" POST "/api/v1/text-styles" -H "${AUTH_HDR}" -H "Content-Type: application/json" \
+    -d '{"name":"Smoke Style","fontId":"oswald","fontSizeSp":30.0,"textColorArgb":4294967295,"borderColorArgb":4278190080,"hasShadow":true}'
+  STYLE_ID="$(python3 -c 'import json; print(json.load(open("/tmp/weshot_smoke_body.txt"))["id"])')"
+  assert_status "200" GET "/api/v1/text-styles" -H "${AUTH_HDR}"
+  assert_status "200" PUT "/api/v1/text-styles/${STYLE_ID}" -H "${AUTH_HDR}" -H "Content-Type: application/json" \
+    -d '{"name":"Smoke Style v2","fontId":"poppins","fontSizeSp":28.0,"textColorArgb":4294967295}'
+  assert_status "204" DELETE "/api/v1/text-styles/${STYLE_ID}" -H "${AUTH_HDR}"
+
+  # Transcriptions listing -> 200
+  assert_status "200" GET "/api/v1/transcriptions?page=0&size=10" -H "${AUTH_HDR}"
+
   # Delete smoke user (cascades project row) -> 204, GET -> 404
   assert_status "204" DELETE "/api/v1/users/me" -H "${AUTH_HDR}"
   assert_status "404" GET "/api/v1/users/me" -H "${AUTH_HDR}"

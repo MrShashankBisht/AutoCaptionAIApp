@@ -31,8 +31,8 @@ Because this repository contains Android, iOS, Desktop (`jvm("desktop")`), and W
 
 Each environment runs an isolated Docker Compose stack ([`infrastructure/docker/docker-compose.server.yml`](../infrastructure/docker/docker-compose.server.yml)) with:
 - Its own PostgreSQL 16 container & persistent Docker volume (`${COMPOSE_PROJECT_NAME}_postgres_data`)
-- Its own Docker bridge network (`${COMPOSE_PROJECT_NAME}_net`)
-- Its own `.env` (`chmod 600`) with distinct `JWT_SECRET`, `POSTGRES_PASSWORD`, `HOST_API_PORT`, and OAuth2 client credentials.
+- Its own Docker bridge network (`${COMPOSE_PROJECT_NAME}_net`) and `extra_hosts: ["host.docker.internal:host-gateway"]` to reach host Whisper Studio APIs (`8201` dev, `8202` staging, `8203` prod)
+- Its own `.env` (`chmod 600`) with distinct `JWT_SECRET`, `POSTGRES_PASSWORD`, `HOST_API_PORT`, OAuth2 client credentials, and `WHISPER_API_BASE_URL` / `WHISPER_API_KEY` (or `WHISPER_SERVICE_EMAIL` / `WHISPER_SERVICE_PASSWORD`).
 
 ---
 
@@ -48,7 +48,7 @@ Each location forwards:
 - `X-Forwarded-Host $host`
 - `X-Forwarded-Port 443`
 - `X-Forwarded-Prefix /weshot[-dev|-staging]`
-- `client_max_body_size 32M`
+- `client_max_body_size 128M` (with `180s` read/send timeouts for audio uploads)
 
 Spring Boot sets `server.forward-headers-strategy: framework` in [`server/src/main/resources/application.yml`](../server/src/main/resources/application.yml), ensuring Swagger UI (`/weshot*/swagger-ui.html`, `/weshot*/docs`) and OpenAPI (`/weshot*/v3/api-docs`) automatically resolve the public subpath URL.
 
@@ -70,6 +70,9 @@ The script backs up `/etc/nginx/nginx.conf`, copies the updated configuration, r
 2. **[`.github/workflows/server-cd.yml`](../.github/workflows/server-cd.yml)** (`Server CD`):
    - Triggers automatically on `workflow_run` when `Server CI` succeeds for a `push` to `development`, `staging`, or `main`, or manually via `workflow_dispatch` (`development | staging | production`).
    - Deploys over SSH by executing `~/deployments/weshot-server/${ENV_ARG}/scripts/deploy-server.sh "${ENV_ARG}" "${SHA_ARG}"`.
+3. **[`.github/workflows/android-ci.yml`](../.github/workflows/android-ci.yml)** (`Android & KMP CI`):
+   - Triggers on `pull_request` and `push` to `development`, `staging`, `main`.
+   - Runs KMP & Android unit tests (`:core:domain`, `:core:database`, `:core:network`, `:core:media-engine`, `:feature:projects`, `:feature:editor`, `:composeApp`) and builds Debug + Release APKs for all 3 Android flavors (`development`, `staging`, `production`).
 
 ### GitHub Environments, Secrets & Branch Protection
 Create three GitHub Environments under **Settings → Environments**:

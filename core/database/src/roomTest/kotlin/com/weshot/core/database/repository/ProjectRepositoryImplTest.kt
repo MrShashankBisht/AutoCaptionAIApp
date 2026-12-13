@@ -1,9 +1,13 @@
 package com.weshot.core.database.repository
 
 import com.weshot.core.database.dao.ProjectDao
+import com.weshot.core.database.dao.SavedTextStyleDao
 import com.weshot.core.database.entity.ProjectEntity
+import com.weshot.core.database.entity.SavedTextStyleEntity
 import com.weshot.core.database.mapper.ProjectMapper
 import com.weshot.core.database.seed.FirstLaunchSeeder
+import com.weshot.core.domain.model.SavedTextStyle
+import com.weshot.core.domain.model.TextAlignment
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -22,6 +26,12 @@ class ProjectRepositoryImplTest {
 
         override fun observeAll(): Flow<List<ProjectEntity>> =
             rows.map { map -> map.values.sortedByDescending { it.updatedAtEpochMs } }
+
+        override suspend fun getAll(): List<ProjectEntity> =
+            rows.value.values.sortedByDescending { it.updatedAtEpochMs }
+
+        override suspend fun getDirty(): List<ProjectEntity> =
+            rows.value.values.filter { it.isDirty }.sortedBy { it.updatedAtEpochMs }
 
         override suspend fun getById(id: String): ProjectEntity? = rows.value[id]
 
@@ -144,5 +154,92 @@ class ProjectRepositoryImplTest {
 
         val exportedJson = repo.exportProjectTimelineJson(original.id).getOrThrow()
         assertTrue(exportedJson.contains("Auto Caption Line"))
+    }
+
+    private class FakeSavedTextStyleDao : SavedTextStyleDao {
+        private val rows = MutableStateFlow<Map<String, SavedTextStyleEntity>>(emptyMap())
+
+        override fun observeActive(): Flow<List<SavedTextStyleEntity>> =
+            rows.map { m -> m.values.filter { !it.isDeleted }.sortedByDescending { it.updatedAtEpochMs } }
+
+        override suspend fun getById(id: String): SavedTextStyleEntity? =
+            rows.value[id]?.takeIf { !it.isDeleted }
+
+        override suspend fun getPendingSync(): List<SavedTextStyleEntity> =
+            rows.value.values.filter { !it.isSynced || it.isDeleted }
+
+        override suspend fun upsert(entity: SavedTextStyleEntity) {
+            rows.value = rows.value + (entity.id to entity)
+        }
+
+        override suspend fun upsertAll(entities: List<SavedTextStyleEntity>) {
+            rows.value = rows.value + entities.associateBy { it.id }
+        }
+
+        override suspend fun markSynced(id: String) {
+            rows.value[id]?.let { rows.value = rows.value + (id to it.copy(isSynced = true)) }
+        }
+
+        override suspend fun softDelete(id: String, updatedAtEpochMs: Long) {
+            rows.value[id]?.let {
+                rows.value = rows.value + (id to it.copy(isDeleted = true, isSynced = false, updatedAtEpochMs = updatedAtEpochMs))
+            }
+        }
+
+        override suspend fun hardDelete(id: String) {
+            rows.value = rows.value - id
+        }
+    }
+
+    @Test
+    fun `text style repository persists, soft deletes synced styles, and tracks project sync metadata`() = runTest {
+        val projectDao = FakeProjectDao()
+        val styleDao = FakeSavedTextStyleDao()
+        var now = 10_000L
+        val seeder = FirstLaunchSeeder(nowEpochMs = { now })
+        val projectRepo = ProjectRepositoryImpl(
+            projectDao = projectDao,
+            firstLaunchSeeder = seeder,
+            nowEpochMs = { now }
+        )
+        val styleRepo = TextStyleRepositoryImpl(dao = styleDao, nowEpochMs = { now })
+
+        val proj = seeder.createDemoProject()
+        projectRepo.saveProject(proj)
+        assertEquals(1, projectRepo.getDirtyProjectsWithMetadata().size)
+
+        projectRepo.markProjectSynced(proj.id, remoteId = "srv-uuid-1", remoteVersion = 0L, syncedAtEpochMs = 10_500L)
+        assertEquals(0, projectRepo.getDirtyProjectsWithMetadata().size)
+        val meta = projectRepo.getSyncMetadata(proj.id)
+        assertEquals("srv-uuid-1", meta?.remoteId)
+        assertEquals(0L, meta?.remoteVersion)
+
+        // Saving local edit marks dirty while preserving remoteId/remoteVersion
+        projectRepo.saveProject(proj.copy(title = "Edited", updatedAtEpochMs = 11_000L))
+        val dirty = projectRepo.getDirtyProjectsWithMetadata()
+        assertEquals(1, dirty.size)
+        assertEquals("srv-uuid-1", dirty[0].second.remoteId)
+        assertEquals(0L, dirty[0].second.remoteVersion)
+
+        val style = SavedTextStyle(
+            id = "st-1",
+            name = "My Neon",
+            fontId = "oswald",
+            fontSizeSp = 30f,
+            alignment = TextAlignment.CENTER,
+            textColorArgb = 0xFF7A78FFL,
+            updatedAtEpochMs = 10_000L,
+            isSynced = false
+        )
+        styleRepo.saveStyle(style)
+        assertEquals(1, styleRepo.observeAllStyles().first().size)
+        styleRepo.markStyleSynced("st-1")
+        assertTrue(styleRepo.getPendingSyncStyles().isEmpty())
+
+        styleRepo.deleteStyle("st-1")
+        assertTrue(styleRepo.observeAllStyles().first().isEmpty())
+        val pending = styleRepo.getPendingSyncStyles()
+        assertEquals(1, pending.size)
+        assertTrue(pending[0].second)
     }
 }

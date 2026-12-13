@@ -7,6 +7,11 @@ spring:
   application:
     name: weshot-server
 
+  servlet:
+    multipart:
+      max-file-size: ${MAX_UPLOAD_FILE_SIZE:100MB}
+      max-request-size: ${MAX_UPLOAD_REQUEST_SIZE:100MB}
+
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
@@ -70,6 +75,15 @@ weshot:
       refresh-token-ttl-seconds: ${JWT_REFRESH_TOKEN_TTL_SECONDS:2592000}
     cors:
       allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:3000,https://shashankbisht.com,https://www.shashankbisht.com}
+  whisper:
+    base-url: ${WHISPER_API_BASE_URL:http://host.docker.internal:8201/api/v1}
+    api-key: ${WHISPER_API_KEY:}
+    service-email: ${WHISPER_SERVICE_EMAIL:}
+    service-password: ${WHISPER_SERVICE_PASSWORD:}
+    default-model: ${WHISPER_DEFAULT_MODEL:}
+    timeout-seconds: ${WHISPER_TIMEOUT_SECONDS:120}
+    poll-interval-ms: ${WHISPER_POLL_INTERVAL_MS:1000}
+    max-poll-seconds: ${WHISPER_MAX_POLL_SECONDS:300}
 
 management:
   endpoints:

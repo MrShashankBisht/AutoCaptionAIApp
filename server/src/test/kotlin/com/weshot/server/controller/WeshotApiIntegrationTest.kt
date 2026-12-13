@@ -4,27 +4,40 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.weshot.server.domain.AssetType
 import com.weshot.server.domain.AuthProvider
+import com.weshot.server.domain.TextAlignment
 import com.weshot.server.dto.CreateProjectRequest
 import com.weshot.server.dto.OAuthLoginRequest
 import com.weshot.server.dto.ProjectAssetRequest
 import com.weshot.server.dto.RefreshTokenRequest
 import com.weshot.server.dto.UpdateProjectRequest
 import com.weshot.server.dto.UpdateUserProfileRequest
+import com.weshot.server.dto.UpsertTextStyleRequest
 import com.weshot.server.security.OAuth2TokenVerifier
 import com.weshot.server.security.VerifiedOAuthUser
+import com.weshot.server.whisper.WhisperJobDetailResponse
+import com.weshot.server.whisper.WhisperJobResponse
+import com.weshot.server.whisper.WhisperMediaFileDto
+import com.weshot.server.whisper.WhisperMediaUploadResponse
+import com.weshot.server.whisper.WhisperResultSummaryDto
+import com.weshot.server.whisper.WhisperSegmentDto
+import com.weshot.server.whisper.WhisperStudioClient
+import com.weshot.server.whisper.WhisperWordDto
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
+import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -47,6 +60,9 @@ class WeshotApiIntegrationTest {
 
     @MockitoBean
     private lateinit var oauth2TokenVerifier: OAuth2TokenVerifier
+
+    @MockitoBean
+    private lateinit var whisperStudioClient: WhisperStudioClient
 
     @Test
     fun `protected endpoints return 401 ProblemDetail when unauthenticated while health is public`() {
@@ -361,6 +377,199 @@ class WeshotApiIntegrationTest {
             .andExpect(jsonPath("$.totalElements").value(0))
     }
 
+    @Test
+    fun `text styles CRUD and Whisper audio transcription multi-layer flow work end to end`() {
+        val ownerToken = loginAs("cap-owner-${UUID.randomUUID()}@weshot.app", AuthProvider.GOOGLE, "cap-owner-${UUID.randomUUID()}")
+        val otherToken = loginAs("cap-other-${UUID.randomUUID()}@weshot.app", AuthProvider.LINKEDIN, "cap-other-${UUID.randomUUID()}")
+
+        // Unauthenticated requests -> 401
+        mockMvc.perform(get("/api/v1/text-styles"))
+            .andExpect(status().isUnauthorized)
+        mockMvc.perform(get("/api/v1/transcriptions"))
+            .andExpect(status().isUnauthorized)
+
+        // Create custom text style -> 201
+        val clientStyleId = UUID.randomUUID()
+        val createStyleReq = UpsertTextStyleRequest(
+            id = clientStyleId,
+            name = "Cyber Neon",
+            fontId = "oswald",
+            fontSizeSp = 32f,
+            letterSpacingEm = 0.04f,
+            lineHeightMultiplier = 1.25f,
+            alignment = TextAlignment.CENTER,
+            textColorArgb = 0xFF7A78FF,
+            borderColorArgb = 0xFFFFFFFF,
+            hasShadow = true,
+            opacity = 0.95f,
+            scale = 1.1f,
+            defaultTrackLane = 0,
+            animationPreset = "POP"
+        )
+        mockMvc.perform(
+            post("/api/v1/text-styles")
+                .header("Authorization", "Bearer $ownerToken")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createStyleReq))
+        )
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.id").value(clientStyleId.toString()))
+            .andExpect(jsonPath("$.name").value("Cyber Neon"))
+
+        // List text styles
+        mockMvc.perform(
+            get("/api/v1/text-styles")
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].id").value(clientStyleId.toString()))
+
+        // Update text style
+        mockMvc.perform(
+            put("/api/v1/text-styles/$clientStyleId")
+                .header("Authorization", "Bearer $ownerToken")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createStyleReq.copy(name = "Cyber Neon v2")))
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.name").value("Cyber Neon v2"))
+
+        // Other user cannot update or delete -> 403
+        mockMvc.perform(
+            delete("/api/v1/text-styles/$clientStyleId")
+                .header("Authorization", "Bearer $otherToken")
+        )
+            .andExpect(status().isForbidden)
+
+        // Stub WhisperStudioClient
+        val mediaId = UUID.randomUUID()
+        val whisperJobId = UUID.randomUUID()
+        val resultId = UUID.randomUUID()
+        `when`(
+            whisperStudioClient.uploadAudio(
+                anyNonNull(ByteArray(0)),
+                anyNonNull(""),
+                nullableAny(),
+                nullableAny()
+            )
+        ).thenReturn(
+            WhisperMediaUploadResponse(
+                mediaFile = WhisperMediaFileDto(id = mediaId, originalFilename = "voice.m4a", status = "ready")
+            )
+        )
+        `when`(
+            whisperStudioClient.createTranscriptionJob(
+                anyNonNull(mediaId),
+                anyNonNull("auto"),
+                nullableAny()
+            )
+        ).thenReturn(
+            WhisperJobResponse(id = whisperJobId, mediaFileId = mediaId, status = "queued")
+        )
+        `when`(whisperStudioClient.getTranscriptionJob(whisperJobId))
+            .thenReturn(
+                WhisperJobDetailResponse(
+                    id = whisperJobId,
+                    status = "completed",
+                    result = WhisperResultSummaryDto(id = resultId, detectedLanguage = "en", fullText = "Hello WESHOT")
+                )
+            )
+        `when`(whisperStudioClient.getSegmentsByResult(resultId))
+            .thenReturn(
+                listOf(
+                    WhisperSegmentDto(
+                        segmentIndex = 0,
+                        startSec = 0.0,
+                        endSec = 1.6,
+                        text = "Hello WESHOT",
+                        words = listOf(
+                            WhisperWordDto(wordIndex = 0, word = "Hello", startSec = 0.0, endSec = 0.7),
+                            WhisperWordDto(wordIndex = 1, word = "WESHOT", startSec = 0.8, endSec = 1.6)
+                        )
+                    )
+                )
+            )
+
+        // Empty audio file -> 400 ProblemDetail
+        val emptyAudio = MockMultipartFile("file", "empty.m4a", "audio/mp4", ByteArray(0))
+        mockMvc.perform(
+            multipart("/api/v1/transcriptions/audio")
+                .file(emptyAudio)
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+
+        // Valid audio upload -> 202 Accepted
+        val audioFile = MockMultipartFile("file", "voice.m4a", "audio/mp4", "fake-m4a-bytes".toByteArray())
+        val acceptBody = mockMvc.perform(
+            multipart("/api/v1/transcriptions/audio")
+                .file(audioFile)
+                .param("captionMode", "MULTI_LAYER")
+                .param("textStyleId", clientStyleId.toString())
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isAccepted)
+            .andReturn().response.contentAsString
+
+        val jobId = objectMapper.readTree(acceptBody)["id"].asText()
+
+        // Poll until async executor finishes (up to 5s)
+        var completedBody = ""
+        var completed = false
+        for (i in 1..50) {
+            val pollResp = mockMvc.perform(
+                get("/api/v1/transcriptions/$jobId")
+                    .header("Authorization", "Bearer $ownerToken")
+            )
+                .andExpect(status().isOk)
+                .andReturn().response.contentAsString
+            val statusText = objectMapper.readTree(pollResp)["status"].asText()
+            if (statusText == "COMPLETED") {
+                completed = true
+                completedBody = pollResp
+                break
+            }
+            Thread.sleep(50)
+        }
+        assertTrue(completed, "Expected transcription job to reach COMPLETED, last body: $completedBody")
+
+        val jobJson = objectMapper.readTree(completedBody)
+        assertEquals("en", jobJson["detectedLanguage"].asText())
+        val timelineNode = objectMapper.readTree(jobJson["engineTimelineJson"].asText())
+        val lanes = timelineNode["textLayers"].map { it["trackLane"].asInt() }.toSet()
+        assertEquals(setOf(0, 1, 2), lanes)
+
+        // Other user cannot poll owner's job -> 403
+        mockMvc.perform(
+            get("/api/v1/transcriptions/$jobId")
+                .header("Authorization", "Bearer $otherToken")
+        )
+            .andExpect(status().isForbidden)
+
+        // List jobs
+        mockMvc.perform(
+            get("/api/v1/transcriptions?page=0&size=10")
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.totalElements").value(1))
+
+        // Delete text style -> 204, excluded from list
+        mockMvc.perform(
+            delete("/api/v1/text-styles/$clientStyleId")
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isNoContent)
+
+        mockMvc.perform(
+            get("/api/v1/text-styles")
+                .header("Authorization", "Bearer $ownerToken")
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(0))
+    }
+
     private fun loginAs(email: String, provider: AuthProvider, sub: String): String {
         val rawToken = "mock-token-$sub"
         `when`(oauth2TokenVerifier.verify(provider, rawToken, false, null))
@@ -384,4 +593,11 @@ class WeshotApiIntegrationTest {
         assertTrue(token.isNotBlank())
         return token
     }
+
+    private fun <T> anyNonNull(fallback: T): T {
+        Mockito.any<T>()
+        return fallback
+    }
+
+    private fun <T> nullableAny(): T? = Mockito.any()
 }

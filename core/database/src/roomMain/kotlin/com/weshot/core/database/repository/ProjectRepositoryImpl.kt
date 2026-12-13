@@ -5,6 +5,7 @@ import com.weshot.core.database.mapper.ProjectMapper
 import com.weshot.core.database.seed.FirstLaunchSeeder
 import com.weshot.core.domain.engine.ApplyEngineTimelineUseCase
 import com.weshot.core.domain.engine.EngineApplyMode
+import com.weshot.core.domain.model.ProjectSyncMetadata
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.flow.Flow
@@ -15,7 +16,8 @@ import kotlinx.datetime.Clock
 import kotlin.random.Random
 
 /**
- * Room KMP implementation of [ProjectRepository] storing offline [VideoProject] snapshots.
+ * Room KMP implementation of [ProjectRepository] storing offline [VideoProject] snapshots
+ * along with cloud-sync metadata (`remoteId`, `remoteVersion`, `isDirty`).
  */
 class ProjectRepositoryImpl(
     private val projectDao: ProjectDao,
@@ -37,7 +39,8 @@ class ProjectRepositoryImpl(
         projectDao.getById(id)?.let(mapper::toDomain)
 
     override suspend fun saveProject(project: VideoProject) {
-        projectDao.upsert(mapper.toEntity(project))
+        val existing = projectDao.getById(project.id)
+        projectDao.upsert(mapper.toEntity(project = project, existing = existing, isDirty = true))
     }
 
     override suspend fun duplicateProject(id: String): VideoProject? {
@@ -98,6 +101,50 @@ class ProjectRepositoryImpl(
         val existing = getProjectById(projectId)
             ?: return Result.failure(IllegalArgumentException("Project '$projectId' not found"))
         return Result.success(applyEngineTimeline.exportToResponseJson(existing))
+    }
+
+    override suspend fun getSyncMetadata(projectId: String): ProjectSyncMetadata? =
+        projectDao.getById(projectId)?.let(mapper::toSyncMetadata)
+
+    override suspend fun getDirtyProjectsWithMetadata(): List<Pair<VideoProject, ProjectSyncMetadata>> =
+        projectDao.getDirty().mapNotNull { entity ->
+            val domain = mapper.toDomain(entity) ?: return@mapNotNull null
+            domain to mapper.toSyncMetadata(entity)
+        }
+
+    override suspend fun getAllSyncMetadata(): List<ProjectSyncMetadata> =
+        projectDao.getAll().map(mapper::toSyncMetadata)
+
+    override suspend fun markProjectSynced(
+        projectId: String,
+        remoteId: String,
+        remoteVersion: Long,
+        syncedAtEpochMs: Long
+    ) {
+        val existing = projectDao.getById(projectId) ?: return
+        projectDao.upsert(
+            existing.copy(
+                remoteId = remoteId,
+                remoteVersion = remoteVersion,
+                isDirty = false,
+                lastSyncedAtEpochMs = syncedAtEpochMs
+            )
+        )
+    }
+
+    override suspend fun upsertSyncedFromRemote(
+        project: VideoProject,
+        remoteId: String,
+        remoteVersion: Long,
+        syncedAtEpochMs: Long
+    ) {
+        val entity = mapper.toEntity(project = project, existing = null, isDirty = false).copy(
+            remoteId = remoteId,
+            remoteVersion = remoteVersion,
+            isDirty = false,
+            lastSyncedAtEpochMs = syncedAtEpochMs
+        )
+        projectDao.upsert(entity)
     }
 
     private companion object {

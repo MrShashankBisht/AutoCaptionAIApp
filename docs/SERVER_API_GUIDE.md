@@ -52,6 +52,21 @@ The `:server` module provides an optional stateless cloud-sync REST API built wi
 | `PUT` | `/api/v1/projects/{id}` | `{"title":"...","projectJson":"{...}","expectedVersion":0,"clientUpdatedAt":"...","assets":[...]}` | Enforces ownership + optimistic locking (`409 Conflict` if `expectedVersion != version`), bumps `version`, replaces assets. |
 | `DELETE` | `/api/v1/projects/{id}` | Path UUID | Soft-deletes project by setting `deleted_at` (`204 No Content`). |
 
+### Custom Text Styles (`/api/v1/text-styles`) — Bearer JWT Required
+| Method | Path | Request / Query | Behavior |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/text-styles` | `?updatedAfter=<ISO-8601>` | Lists non-deleted saved custom text styles owned by the caller, sorted by `updatedAt DESC`. |
+| `POST` | `/api/v1/text-styles` | `{"id":"<optional-uuid>","name":"...","fontId":"oswald","fontSizeSp":30.0,"textColorArgb":4294967295,...}` | Creates or upserts (by optional client UUID) a saved text style (`201 Created`). |
+| `PUT` | `/api/v1/text-styles/{id}` | Same body | Updates an existing owned text style (`403` if non-owner, `404` if missing/deleted). |
+| `DELETE` | `/api/v1/text-styles/{id}` | Path UUID | Soft-deletes a text style (`204 No Content`). |
+
+### Whisper Studio Auto-Captions (`/api/v1/transcriptions`) — Bearer JWT Required
+| Method | Path | Request / Query | Behavior |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/transcriptions/audio` | `multipart/form-data` (`file`, optional `projectId`, `languageMode=auto`, `captionMode=MULTI_LAYER`, `stylePreset`, `textStyleId`, `headerText`) | Validates file (`100MB` Spring Boot / `128M` Nginx limit), creates `PENDING` job, returns `202 Accepted`, and asynchronously uploads + polls Whisper Studio (`/files/upload` → `/transcriptions` → `/segments/by-result/{id}`) to populate `engineTimelineJson` (`trackLane=0` sentences, `trackLane=1` words, `trackLane=2` top header). |
+| `GET` | `/api/v1/transcriptions/{id}` | Path UUID | Polls job status (`PENDING`, `UPLOADING`, `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`) and returns `engineTimelineJson` (`403` if non-owner). |
+| `GET` | `/api/v1/transcriptions` | `?page=0&size=20` | Paginated list of transcription jobs owned by the caller. |
+
 ---
 
 ## 3. RFC 7807 `ProblemDetail` Error Responses
@@ -66,6 +81,8 @@ All error responses use `Content-Type: application/problem+json` with `status`, 
 | `404 Not Found` | `Resource Not Found` | Deleted user, missing project, or soft-deleted project |
 | `405 Method Not Allowed` | `Method Not Allowed` | Unsupported HTTP verb on route |
 | `409 Conflict` | `Version Conflict` | Stale `expectedVersion` in `PUT /api/v1/projects/{id}` |
+| `413 Payload Too Large` | `Payload Too Large` | Multipart audio upload exceeds `100MB` |
+| `502 Bad Gateway` | `Transcription Upstream Error` | Whisper Studio API authentication or upstream error |
 
 ---
 

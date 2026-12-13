@@ -2,7 +2,12 @@ package com.weshot.feature.projects
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.weshot.core.domain.model.AppEnvironmentConfig
+import com.weshot.core.domain.model.AuthSession
+import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.CloudAuthPort
+import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
@@ -30,26 +35,53 @@ data class ProjectsUiState(
     val thumbnails: Map<String, ByteArray> = emptyMap(),
     val pendingDeleteProject: ProjectCardUiModel? = null,
     val pendingRenameProject: ProjectCardUiModel? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val session: AuthSession? = null,
+    val environmentName: String = "production",
+    val apiBaseUrl: String = "https://www.shashankbisht.com/weshot",
+    val isSyncing: Boolean = false,
+    val isAuthBusy: Boolean = false,
+    val showAccountDialog: Boolean = false,
+    val syncStatusMessage: String? = null
 )
 
 /**
- * State holder for [ProjectsDashboardScreen], orchestrating offline Room KMP
- * draft seeding, observation, cover thumbnail extraction, and CRUD actions.
+ * State holder for [ProjectsDashboardScreen], orchestrating Room KMP draft seeding,
+ * observation, cover thumbnail extraction, CRUD actions, OAuth2 login, and Cloud Sync.
  */
 class ProjectsViewModel(
     private val projectRepository: ProjectRepository,
     private val frameExtractor: FrameExtractorPort,
-    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
+    private val cloudAuthPort: CloudAuthPort? = null,
+    private val cloudSyncPort: CloudSyncPort? = null,
+    environmentConfig: AppEnvironmentConfig = AppEnvironmentConfig()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ProjectsUiState())
+    private val _uiState = MutableStateFlow(
+        ProjectsUiState(
+            environmentName = environmentConfig.envName,
+            apiBaseUrl = environmentConfig.apiBaseUrl,
+            session = cloudAuthPort?.sessionState?.value
+        )
+    )
     val uiState: StateFlow<ProjectsUiState> = _uiState.asStateFlow()
 
     private val requestedCoverKeys = mutableSetOf<String>()
 
     init {
         seedAndObserveProjects()
+        observeCloudSession()
+    }
+
+    private fun observeCloudSession() {
+        val auth = cloudAuthPort ?: return
+        viewModelScope.launch {
+            auth.restoreSession()
+            auth.sessionState.collect { session ->
+                _uiState.update { it.copy(session = session) }
+            }
+        }
     }
 
     private fun seedAndObserveProjects() {
@@ -79,6 +111,127 @@ class ProjectsViewModel(
                     extractMissingCovers(projects)
                 }
         }
+    }
+
+    fun openAccountDialog() {
+        _uiState.update { it.copy(showAccountDialog = true) }
+    }
+
+    fun dismissAccountDialog() {
+        _uiState.update { it.copy(showAccountDialog = false) }
+    }
+
+    fun loginWithOAuth(
+        provider: OAuthProvider,
+        token: String,
+        isAuthorizationCode: Boolean = false,
+        redirectUri: String? = null
+    ) {
+        val auth = cloudAuthPort ?: return
+        val trimmed = token.trim()
+        if (trimmed.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Please enter a ${provider.displayName} OAuth2 token or code") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
+            auth.loginWithOAuth(
+                provider = provider,
+                token = trimmed,
+                isAuthorizationCode = isAuthorizationCode,
+                redirectUri = redirectUri?.trim()?.takeIf { it.isNotEmpty() }
+            ).onSuccess { session ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        session = session,
+                        syncStatusMessage = "Signed in as ${session.user.displayName}"
+                    )
+                }
+                syncNow()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        errorMessage = err.message ?: "${provider.displayName} sign-in failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateProfile(displayName: String, bio: String) {
+        val auth = cloudAuthPort ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
+            auth.updateProfile(
+                displayName = displayName.trim().takeIf { it.isNotEmpty() },
+                bio = bio.trim()
+            ).onSuccess { profile ->
+                _uiState.update { state ->
+                    state.copy(
+                        isAuthBusy = false,
+                        session = state.session?.copy(user = profile),
+                        syncStatusMessage = "Profile updated"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        errorMessage = err.message ?: "Unable to update profile"
+                    )
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        val auth = cloudAuthPort ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true) }
+            auth.logout()
+            _uiState.update {
+                it.copy(
+                    isAuthBusy = false,
+                    session = null,
+                    showAccountDialog = false,
+                    syncStatusMessage = "Signed out (offline editing remains active)"
+                )
+            }
+        }
+    }
+
+    fun syncNow() {
+        val sync = cloudSyncPort ?: return
+        if (_uiState.value.session == null) {
+            _uiState.update { it.copy(showAccountDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true, errorMessage = null) }
+            sync.syncAll()
+                .onSuccess { summary ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            syncStatusMessage = "Synced ${summary.pushedCount} pushed, ${summary.pulledCount} pulled, ${summary.stylesSyncedCount} styles"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            errorMessage = err.message ?: "Cloud sync failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearSyncStatus() {
+        _uiState.update { it.copy(syncStatusMessage = null) }
     }
 
     fun requestRename(project: ProjectCardUiModel) {

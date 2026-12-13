@@ -1,7 +1,14 @@
 package com.weshot.feature.projects
 
+import com.weshot.core.domain.model.AppEnvironmentConfig
+import com.weshot.core.domain.model.AuthSession
+import com.weshot.core.domain.model.CloudSyncSummary
+import com.weshot.core.domain.model.CloudUserProfile
+import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.CloudAuthPort
+import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalMediaAlbum
@@ -100,6 +107,84 @@ class ProjectsAndMediaPickerViewModelTest {
         assertEquals("file:///a.mp4", saved.clips[1].sourceUri)
         assertEquals(3_000L, saved.clips[1].timelineStartMs)
         assertNull(vm.uiState.value.selectionOrderOf("m2"))
+    }
+
+    @Test
+    fun projectsViewModel_oauthLoginProfileUpdateAndCloudSyncWork() = runTest {
+        val repo = InMemoryProjectRepository()
+        val auth = FakeCloudAuthPort()
+        val sync = FakeCloudSyncPort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = auth,
+            cloudSyncPort = sync,
+            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/weshot-dev", "development")
+        )
+        advanceUntilIdle()
+
+        assertEquals("development", vm.uiState.value.environmentName)
+        assertNull(vm.uiState.value.session)
+
+        vm.loginWithOAuth(OAuthProvider.GOOGLE, "token-123")
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.session)
+        assertEquals("Editor", vm.uiState.value.session?.user?.displayName)
+        assertTrue(sync.syncCalls >= 1)
+
+        vm.updateProfile("Pro Editor", "Filmmaker")
+        advanceUntilIdle()
+        assertEquals("Pro Editor", vm.uiState.value.session?.user?.displayName)
+
+        vm.logout()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.session)
+    }
+
+    private class FakeCloudAuthPort : CloudAuthPort {
+        override val sessionState = MutableStateFlow<AuthSession?>(null)
+        override suspend fun restoreSession(): AuthSession? = sessionState.value
+        override suspend fun loginWithOAuth(
+            provider: OAuthProvider,
+            token: String,
+            isAuthorizationCode: Boolean,
+            redirectUri: String?
+        ): Result<AuthSession> {
+            val session = AuthSession(
+                accessToken = "acc",
+                refreshToken = "ref",
+                expiresInSeconds = 3600L,
+                user = CloudUserProfile("u1", "editor@weshot.app", "Editor", linkedProviders = listOf(provider.name))
+            )
+            sessionState.value = session
+            return Result.success(session)
+        }
+
+        override suspend fun refreshProfile(): Result<CloudUserProfile> =
+            Result.success(sessionState.value!!.user)
+
+        override suspend fun updateProfile(displayName: String?, avatarUrl: String?, bio: String?): Result<CloudUserProfile> {
+            val current = sessionState.value!!
+            val updated = current.user.copy(displayName = displayName ?: current.user.displayName, bio = bio)
+            sessionState.value = current.copy(user = updated)
+            return Result.success(updated)
+        }
+
+        override suspend fun logout(): Result<Unit> {
+            sessionState.value = null
+            return Result.success(Unit)
+        }
+    }
+
+    private class FakeCloudSyncPort : CloudSyncPort {
+        var syncCalls = 0
+        override suspend fun syncAll(): Result<CloudSyncSummary> {
+            syncCalls++
+            return Result.success(CloudSyncSummary(pushedCount = 1, pulledCount = 0, conflictsResolved = 0, stylesSyncedCount = 2))
+        }
+
+        override suspend fun syncTextStyles(): Result<Int> = Result.success(2)
     }
 
     private class InMemoryProjectRepository : ProjectRepository {

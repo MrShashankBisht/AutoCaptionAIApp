@@ -26,6 +26,27 @@ enum class AssetType {
     IMAGE
 }
 
+enum class TextAlignment {
+    START,
+    CENTER,
+    END
+}
+
+enum class TranscriptionStatus {
+    PENDING,
+    UPLOADING,
+    QUEUED,
+    PROCESSING,
+    COMPLETED,
+    FAILED
+}
+
+enum class CaptionMode {
+    SENTENCE_ONLY,
+    WORD_ONLY,
+    MULTI_LAYER
+}
+
 @Entity
 @Table(name = "users")
 class UserEntity(
@@ -167,4 +188,120 @@ class ProjectAssetEntity(
 
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant = Instant.now()
+)
+
+@Entity
+@Table(name = "user_text_styles")
+class UserTextStyleEntity(
+    @Id
+    @Column(name = "id", nullable = false, updatable = false)
+    val id: UUID = UUID.randomUUID(),
+
+    @Column(name = "user_id", nullable = false, updatable = false)
+    val userId: UUID,
+
+    @Column(name = "name", nullable = false, length = 120)
+    var name: String,
+
+    @Column(name = "font_id", nullable = false, length = 64)
+    var fontId: String,
+
+    @Column(name = "font_size_sp", nullable = false)
+    var fontSizeSp: Float,
+
+    @Column(name = "letter_spacing_em", nullable = false)
+    var letterSpacingEm: Float = 0f,
+
+    @Column(name = "line_height_multiplier", nullable = false)
+    var lineHeightMultiplier: Float = 1.2f,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "alignment", nullable = false, length = 16)
+    var alignment: TextAlignment = TextAlignment.CENTER,
+
+    @Column(name = "text_color_argb", nullable = false)
+    var textColorArgb: Long,
+
+    @Column(name = "border_color_argb")
+    var borderColorArgb: Long? = null,
+
+    @Column(name = "has_shadow", nullable = false)
+    var hasShadow: Boolean = false,
+
+    @Column(name = "opacity", nullable = false)
+    var opacity: Float = 1.0f,
+
+    @Column(name = "scale", nullable = false)
+    var scale: Float = 1.0f,
+
+    @Column(name = "default_track_lane", nullable = false)
+    var defaultTrackLane: Int = 0,
+
+    @Column(name = "animation_preset", length = 32)
+    var animationPreset: String? = null,
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    val createdAt: Instant = Instant.now(),
+
+    @Column(name = "updated_at", nullable = false)
+    var updatedAt: Instant = Instant.now(),
+
+    @Column(name = "deleted_at")
+    var deletedAt: Instant? = null
+)
+
+@Entity
+@Table(name = "transcription_jobs")
+class TranscriptionJobEntity(
+    @Id
+    @Column(name = "id", nullable = false, updatable = false)
+    val id: UUID = UUID.randomUUID(),
+
+    @Column(name = "user_id", nullable = false, updatable = false)
+    val userId: UUID,
+
+    @Column(name = "project_id")
+    var projectId: UUID? = null,
+
+    @Column(name = "whisper_job_id")
+    var whisperJobId: UUID? = null,
+
+    @Column(name = "whisper_media_file_id")
+    var whisperMediaFileId: UUID? = null,
+
+    @Column(name = "whisper_result_id")
+    var whisperResultId: UUID? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    var status: TranscriptionStatus = TranscriptionStatus.PENDING,
+
+    @Column(name = "language_mode", nullable = false, length = 32)
+    var languageMode: String = "auto",
+
+    @Column(name = "detected_language", length = 32)
+    var detectedLanguage: String? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "caption_mode", nullable = false, length = 32)
+    var captionMode: CaptionMode = CaptionMode.MULTI_LAYER,
+
+    @Column(name = "style_preset", length = 64)
+    var stylePreset: String? = null,
+
+    @Column(name = "text_style_id")
+    var textStyleId: UUID? = null,
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "engine_timeline_json", columnDefinition = "jsonb")
+    var engineTimelineJson: String? = null,
+
+    @Column(name = "error_message")
+    var errorMessage: String? = null,
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    val createdAt: Instant = Instant.now(),
+
+    @Column(name = "updated_at", nullable = false)
+    var updatedAt: Instant = Instant.now()
 )

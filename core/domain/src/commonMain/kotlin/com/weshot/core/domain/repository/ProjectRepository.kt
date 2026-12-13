@@ -1,6 +1,7 @@
 package com.weshot.core.domain.repository
 
 import com.weshot.core.domain.engine.EngineApplyMode
+import com.weshot.core.domain.model.ProjectSyncMetadata
 import com.weshot.core.domain.model.VideoProject
 import kotlinx.coroutines.flow.Flow
 
@@ -26,4 +27,26 @@ interface ProjectRepository {
     /** Serializes the project's timeline into engine-compatible JSON. */
     suspend fun exportProjectTimelineJson(projectId: String): Result<String> =
         Result.failure(UnsupportedOperationException("Not implemented"))
+
+    suspend fun getSyncMetadata(projectId: String): ProjectSyncMetadata? = null
+
+    suspend fun getDirtyProjectsWithMetadata(): List<Pair<VideoProject, ProjectSyncMetadata>> = emptyList()
+
+    suspend fun getAllSyncMetadata(): List<ProjectSyncMetadata> = emptyList()
+
+    suspend fun markProjectSynced(
+        projectId: String,
+        remoteId: String,
+        remoteVersion: Long,
+        syncedAtEpochMs: Long
+    ) = Unit
+
+    suspend fun upsertSyncedFromRemote(
+        project: VideoProject,
+        remoteId: String,
+        remoteVersion: Long,
+        syncedAtEpochMs: Long
+    ) {
+        saveProject(project)
+    }
 }

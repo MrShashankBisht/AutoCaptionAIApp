@@ -77,6 +77,7 @@ kotlin {
             implementation(projects.core.domain)
             implementation(projects.core.designsystem)
             implementation(projects.core.database)
+            implementation(projects.core.network)
             implementation(projects.core.mediaEngine)
             implementation(projects.feature.projects)
             implementation(projects.feature.editor)
@@ -112,6 +113,34 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    flavorDimensions += "env"
+    productFlavors {
+        create("development") {
+            dimension = "env"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            resValue("string", "app_name", "WESHOT Dev")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-dev\"")
+            buildConfigField("String", "ENV_NAME", "\"development\"")
+        }
+        create("staging") {
+            dimension = "env"
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            resValue("string", "app_name", "WESHOT Staging")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-staging\"")
+            buildConfigField("String", "ENV_NAME", "\"staging\"")
+        }
+        create("production") {
+            dimension = "env"
+            resValue("string", "app_name", "WESHOT")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot\"")
+            buildConfigField("String", "ENV_NAME", "\"production\"")
         }
     }
     buildTypes {
