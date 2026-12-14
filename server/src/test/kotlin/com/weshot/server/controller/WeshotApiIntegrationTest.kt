@@ -450,6 +450,7 @@ class WeshotApiIntegrationTest {
                 anyNonNull(ByteArray(0)),
                 anyNonNull(""),
                 nullableAny(),
+                nullableAny(),
                 nullableAny()
             )
         ).thenReturn(
@@ -461,12 +462,13 @@ class WeshotApiIntegrationTest {
             whisperStudioClient.createTranscriptionJob(
                 anyNonNull(mediaId),
                 anyNonNull("auto"),
+                nullableAny(),
                 nullableAny()
             )
         ).thenReturn(
             WhisperJobResponse(id = whisperJobId, mediaFileId = mediaId, status = "queued")
         )
-        `when`(whisperStudioClient.getTranscriptionJob(whisperJobId))
+        `when`(whisperStudioClient.getTranscriptionJob(anyNonNull(whisperJobId), nullableAny()))
             .thenReturn(
                 WhisperJobDetailResponse(
                     id = whisperJobId,
@@ -474,7 +476,7 @@ class WeshotApiIntegrationTest {
                     result = WhisperResultSummaryDto(id = resultId, detectedLanguage = "en", fullText = "Hello WESHOT")
                 )
             )
-        `when`(whisperStudioClient.getSegmentsByResult(resultId))
+        `when`(whisperStudioClient.getSegmentsByResult(anyNonNull(resultId), nullableAny()))
             .thenReturn(
                 listOf(
                     WhisperSegmentDto(

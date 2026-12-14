@@ -24,18 +24,20 @@ interface WhisperStudioClient {
         audioBytes: ByteArray,
         filename: String,
         contentType: String?,
-        projectId: UUID? = null
+        projectId: UUID? = null,
+        userJwt: String? = null
     ): WhisperMediaUploadResponse
 
     fun createTranscriptionJob(
         mediaFileId: UUID,
         languageMode: String = "auto",
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        userJwt: String? = null
     ): WhisperJobResponse
 
-    fun getTranscriptionJob(jobId: UUID): WhisperJobDetailResponse
+    fun getTranscriptionJob(jobId: UUID, userJwt: String? = null): WhisperJobDetailResponse
 
-    fun getSegmentsByResult(resultId: UUID): List<WhisperSegmentDto>
+    fun getSegmentsByResult(resultId: UUID, userJwt: String? = null): List<WhisperSegmentDto>
 }
 
 @Configuration
@@ -74,7 +76,8 @@ class HttpWhisperStudioClient(
         audioBytes: ByteArray,
         filename: String,
         contentType: String?,
-        projectId: UUID?
+        projectId: UUID?,
+        userJwt: String?
     ): WhisperMediaUploadResponse {
         val safeFilename = filename.ifBlank { "audio.m4a" }
         val mediaType = runCatching {
@@ -94,7 +97,7 @@ class HttpWhisperStudioClient(
             }
         }
 
-        return executeWhisperCall("upload audio") { headers ->
+        return executeWhisperCall("upload audio", userJwt) { headers ->
             restClient.post()
                 .uri("/files/upload")
                 .headers { it.addAll(headers) }
@@ -109,7 +112,8 @@ class HttpWhisperStudioClient(
     override fun createTranscriptionJob(
         mediaFileId: UUID,
         languageMode: String,
-        idempotencyKey: String?
+        idempotencyKey: String?,
+        userJwt: String?
     ): WhisperJobResponse {
         val request = WhisperCreateJobRequest(
             mediaFileId = mediaFileId,
@@ -119,7 +123,7 @@ class HttpWhisperStudioClient(
             vadEnabled = true,
             conditionOnPreviousText = false
         )
-        return executeWhisperCall("create transcription job") { headers ->
+        return executeWhisperCall("create transcription job", userJwt) { headers ->
             restClient.post()
                 .uri("/transcriptions")
                 .headers { h ->
@@ -136,8 +140,8 @@ class HttpWhisperStudioClient(
         }
     }
 
-    override fun getTranscriptionJob(jobId: UUID): WhisperJobDetailResponse =
-        executeWhisperCall("fetch transcription job $jobId") { headers ->
+    override fun getTranscriptionJob(jobId: UUID, userJwt: String?): WhisperJobDetailResponse =
+        executeWhisperCall("fetch transcription job $jobId", userJwt) { headers ->
             restClient.get()
                 .uri("/transcriptions/{jobId}", jobId)
                 .headers { it.addAll(headers) }
@@ -146,12 +150,12 @@ class HttpWhisperStudioClient(
                 ?: throw WhisperIntegrationException("Whisper job detail returned empty body")
         }
 
-    override fun getSegmentsByResult(resultId: UUID): List<WhisperSegmentDto> {
+    override fun getSegmentsByResult(resultId: UUID, userJwt: String?): List<WhisperSegmentDto> {
         val allSegments = mutableListOf<WhisperSegmentDto>()
         var page = 1
         var totalPages = 1
         while (page <= totalPages) {
-            val response = executeWhisperCall("fetch segments page $page for result $resultId") { headers ->
+            val response = executeWhisperCall("fetch segments page $page for result $resultId", userJwt) { headers ->
                 restClient.get()
                     .uri { uriBuilder ->
                         uriBuilder.path("/segments/by-result/{resultId}")
@@ -172,8 +176,8 @@ class HttpWhisperStudioClient(
         return allSegments.sortedBy { it.segmentIndex }
     }
 
-    private fun <T> executeWhisperCall(operation: String, block: (HttpHeaders) -> T): T {
-        val headers = resolveAuthHeaders()
+    private fun <T> executeWhisperCall(operation: String, userJwt: String? = null, block: (HttpHeaders) -> T): T {
+        val headers = resolveAuthHeaders(userJwt)
         return try {
             block(headers)
         } catch (ex: WhisperIntegrationException) {
@@ -183,8 +187,13 @@ class HttpWhisperStudioClient(
         }
     }
 
-    private fun resolveAuthHeaders(): HttpHeaders {
+    private fun resolveAuthHeaders(userJwt: String? = null): HttpHeaders {
         val headers = HttpHeaders()
+        val forwardedToken = userJwt?.trim().orEmpty()
+        if (forwardedToken.isNotEmpty()) {
+            headers.setBearerAuth(forwardedToken)
+            return headers
+        }
         val apiKey = properties.apiKey.trim()
         if (apiKey.isNotEmpty()) {
             headers.set("X-API-Key", apiKey)

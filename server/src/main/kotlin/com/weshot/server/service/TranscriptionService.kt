@@ -51,7 +51,8 @@ class TranscriptionService(
         captionMode: CaptionMode = CaptionMode.MULTI_LAYER,
         stylePreset: String? = null,
         textStyleId: UUID? = null,
-        headerText: String? = null
+        headerText: String? = null,
+        userJwt: String? = null
     ): TranscriptionJobResponse {
         if (file.isEmpty) {
             throw InvalidRequestException("Uploaded audio file must not be empty")
@@ -76,7 +77,8 @@ class TranscriptionService(
                 audioBytes = audioBytes,
                 filename = originalFilename,
                 contentType = contentType,
-                headerText = headerText
+                headerText = headerText,
+                userJwt = userJwt
             )
         }, transcriptionTaskExecutor)
 
@@ -130,7 +132,8 @@ class TranscriptionService(
         audioBytes: ByteArray,
         filename: String,
         contentType: String?,
-        headerText: String? = null
+        headerText: String? = null,
+        userJwt: String? = null
     ) {
         try {
             val job = loadJobOrNull(jobId) ?: return
@@ -142,7 +145,8 @@ class TranscriptionService(
                 audioBytes = audioBytes,
                 filename = filename,
                 contentType = contentType,
-                projectId = job.projectId
+                projectId = job.projectId,
+                userJwt = userJwt
             )
             val mediaFileId = uploadResp.resolvedMediaFileId()
 
@@ -154,7 +158,8 @@ class TranscriptionService(
             val whisperJob = whisperStudioClient.createTranscriptionJob(
                 mediaFileId = mediaFileId,
                 languageMode = job.languageMode,
-                idempotencyKey = jobId.toString()
+                idempotencyKey = jobId.toString(),
+                userJwt = userJwt
             )
 
             updateJobState(jobId) {
@@ -164,14 +169,14 @@ class TranscriptionService(
 
             val deadline = Instant.now().plusSeconds(whisperProperties.maxPollSeconds.coerceAtLeast(10))
             val pollSleepMs = whisperProperties.pollIntervalMs.coerceIn(50L, 5000L)
-            var detail = whisperStudioClient.getTranscriptionJob(whisperJob.id)
+            var detail = whisperStudioClient.getTranscriptionJob(whisperJob.id, userJwt = userJwt)
 
             while (isNonTerminalWhisperStatus(detail.status)) {
                 if (Instant.now().isAfter(deadline)) {
                     throw IllegalStateException("Whisper transcription timed out after ${whisperProperties.maxPollSeconds}s")
                 }
                 Thread.sleep(pollSleepMs)
-                detail = whisperStudioClient.getTranscriptionJob(whisperJob.id)
+                detail = whisperStudioClient.getTranscriptionJob(whisperJob.id, userJwt = userJwt)
             }
 
             if (detail.status.equals("failed", ignoreCase = true) ||
@@ -182,7 +187,7 @@ class TranscriptionService(
 
             val result = detail.result
                 ?: throw IllegalStateException("Whisper job completed without result payload")
-            val segments = whisperStudioClient.getSegmentsByResult(result.id)
+            val segments = whisperStudioClient.getSegmentsByResult(result.id, userJwt = userJwt)
             val customStyle = job.textStyleId?.let { styleId ->
                 userTextStyleRepository.findByIdAndDeletedAtIsNull(styleId)?.takeIf { it.userId == userId }
             }

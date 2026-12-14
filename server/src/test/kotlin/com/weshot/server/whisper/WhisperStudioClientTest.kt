@@ -130,6 +130,67 @@ class WhisperStudioClientTest {
     }
 
     @Test
+    fun `forwards user WESHOT JWT as bearer token without requiring separate whisper credentials`() {
+        val builder = RestClient.builder()
+        val mockServer = MockRestServiceServer.bindTo(builder).build()
+        val client = HttpWhisperStudioClient(
+            properties = WhisperProperties(baseUrl = "http://whisper.test/api/v1"),
+            whisperRestClientBuilder = builder
+        )
+
+        val mediaId = UUID.randomUUID()
+        val jobId = UUID.randomUUID()
+        val resultId = UUID.randomUUID()
+        val userJwt = "weshot-hs256-user-jwt"
+
+        mockServer.expect(requestTo("http://whisper.test/api/v1/files/upload"))
+            .andExpect(method(HttpMethod.POST))
+            .andExpect(header("Authorization", "Bearer $userJwt"))
+            .andRespond(
+                withCreatedEntity(URI.create("http://whisper.test/api/v1/files/$mediaId"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("""{"media_file":{"id":"$mediaId","original_filename":"clip.m4a","status":"ready"},"is_duplicate":false}""")
+            )
+
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions"))
+            .andExpect(method(HttpMethod.POST))
+            .andExpect(header("Authorization", "Bearer $userJwt"))
+            .andRespond(
+                withCreatedEntity(URI.create("http://whisper.test/api/v1/transcriptions/$jobId"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("""{"id":"$jobId","media_file_id":"$mediaId","status":"queued"}""")
+            )
+
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions/$jobId"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer $userJwt"))
+            .andRespond(
+                withSuccess(
+                    """{"id":"$jobId","status":"completed","result":{"id":"$resultId","detected_language":"en","full_text":"Forwarded JWT"}}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+
+        mockServer.expect(requestTo("http://whisper.test/api/v1/segments/by-result/$resultId?page=1&page_size=500"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer $userJwt"))
+            .andRespond(
+                withSuccess(
+                    """{"items":[],"total":0,"page":1,"page_size":500,"pages":1}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+
+        val uploadResp = client.uploadAudio(byteArrayOf(1, 2, 3), "clip.m4a", "audio/mp4", userJwt = userJwt)
+        assertEquals(mediaId, uploadResp.resolvedMediaFileId())
+        client.createTranscriptionJob(mediaId, "auto", userJwt = userJwt)
+        val detail = client.getTranscriptionJob(jobId, userJwt = userJwt)
+        assertEquals("completed", detail.status)
+        client.getSegmentsByResult(resultId, userJwt = userJwt)
+        mockServer.verify()
+    }
+
+    @Test
     fun `throws clear exception when neither api key nor service credentials are configured`() {
         val client = HttpWhisperStudioClient(
             properties = WhisperProperties(baseUrl = "http://whisper.test/api/v1"),

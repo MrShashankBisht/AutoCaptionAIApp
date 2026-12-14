@@ -49,7 +49,8 @@ class TranscriptionController(
         captionMode = captionMode,
         stylePreset = stylePreset,
         textStyleId = textStyleId,
-        headerText = headerText
+        headerText = headerText,
+        userJwt = jwt.tokenValue
     )
 
     @GetMapping("/{id}")
