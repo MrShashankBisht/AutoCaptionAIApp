@@ -6,6 +6,7 @@ import com.weshot.core.domain.model.AppEnvironmentConfig
 import com.weshot.core.domain.model.AuthSession
 import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.AutoSyncStatus
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.FrameExtractorPort
@@ -41,6 +42,9 @@ data class ProjectsUiState(
     val environmentName: String = "production",
     val apiBaseUrl: String = "https://www.shashankbisht.com/weshot",
     val isSyncing: Boolean = false,
+    val isOnline: Boolean = true,
+    val autoSyncStatus: AutoSyncStatus = AutoSyncStatus.IDLE,
+    val pendingSyncCount: Int = 0,
     val isAuthBusy: Boolean = false,
     val showAccountDialog: Boolean = false,
     val syncStatusMessage: String? = null
@@ -75,13 +79,39 @@ class ProjectsViewModel(
         seedAndObserveProjects()
         observeCloudSession()
         observeGoogleSignInCallbacks()
+        observeCloudSyncState()
+    }
+
+    private fun observeCloudSyncState() {
+        val sync = cloudSyncPort ?: return
+        viewModelScope.launch {
+            sync.syncState.collect { syncState ->
+                _uiState.update { state ->
+                    val statusBanner = when {
+                        syncState.status == AutoSyncStatus.SYNCED &&
+                            state.session != null &&
+                            syncState.lastMessage != null -> syncState.lastMessage
+                        syncState.status == AutoSyncStatus.OFFLINE_QUEUED &&
+                            syncState.pendingChangesCount > 0 -> syncState.lastMessage
+                        else -> state.syncStatusMessage
+                    }
+                    state.copy(
+                        isOnline = syncState.isOnline,
+                        autoSyncStatus = syncState.status,
+                        pendingSyncCount = syncState.pendingChangesCount,
+                        isSyncing = syncState.status == AutoSyncStatus.SYNCING,
+                        syncStatusMessage = statusBanner
+                    )
+                }
+            }
+        }
     }
 
     private fun observeGoogleSignInCallbacks() {
+        val launcher = googleSignInPort ?: return
         val auth = cloudAuthPort ?: return
-        val googleSignIn = googleSignInPort ?: return
         viewModelScope.launch {
-            googleSignIn.authCallbackTickets.collect { ticketResult ->
+            launcher.authCallbackTickets.collect { ticketResult ->
                 ticketResult.onSuccess { ticket ->
                     _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
                     auth.completeGoogleTicket(ticket)
@@ -336,6 +366,7 @@ class ProjectsViewModel(
         _uiState.update { it.copy(pendingRenameProject = null) }
         viewModelScope.launch {
             runCatching { projectRepository.renameProject(target.id, trimmed) }
+                .onSuccess { cloudSyncPort?.requestAutoSync() }
                 .onFailure { error ->
                     _uiState.update { it.copy(errorMessage = error.message ?: "Unable to rename project") }
                 }
@@ -345,6 +376,7 @@ class ProjectsViewModel(
     fun duplicateProject(projectId: String) {
         viewModelScope.launch {
             runCatching { projectRepository.duplicateProject(projectId) }
+                .onSuccess { cloudSyncPort?.requestAutoSync() }
                 .onFailure { error ->
                     _uiState.update { it.copy(errorMessage = error.message ?: "Unable to duplicate project") }
                 }
@@ -364,6 +396,7 @@ class ProjectsViewModel(
         _uiState.update { it.copy(pendingDeleteProject = null) }
         viewModelScope.launch {
             runCatching { projectRepository.deleteProject(target.id) }
+                .onSuccess { cloudSyncPort?.requestAutoSync() }
                 .onFailure { error ->
                     _uiState.update { it.copy(errorMessage = error.message ?: "Unable to delete project") }
                 }

@@ -52,9 +52,31 @@ interface CloudAuthPort {
     suspend fun logout(): Result<Unit>
 }
 
+enum class AutoSyncStatus {
+    IDLE,
+    OFFLINE_QUEUED,
+    SYNCING,
+    SYNCED,
+    ERROR
+}
+
+data class CloudSyncState(
+    val isOnline: Boolean = true,
+    val status: AutoSyncStatus = AutoSyncStatus.IDLE,
+    val pendingChangesCount: Int = 0,
+    val lastSyncedAtEpochMs: Long? = null,
+    val lastMessage: String? = null
+)
+
+interface NetworkConnectivityPort {
+    val isOnline: StateFlow<Boolean>
+}
+
 interface CloudSyncPort {
+    val syncState: StateFlow<CloudSyncState>
     suspend fun syncAll(): Result<CloudSyncSummary>
     suspend fun syncTextStyles(): Result<Int>
+    fun requestAutoSync() {}
 }
 
 interface AutoCaptionPort {

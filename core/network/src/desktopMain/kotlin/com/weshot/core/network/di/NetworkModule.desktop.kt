@@ -2,9 +2,19 @@ package com.weshot.core.network.di
 
 import com.sun.net.httpserver.HttpServer
 import com.weshot.core.domain.port.GoogleSignInPort
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,6 +23,7 @@ import org.koin.dsl.module
 import java.awt.Desktop
 import java.io.File
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -122,7 +133,31 @@ private class DesktopGoogleSignInLauncher(
     }
 }
 
+private class DesktopNetworkConnectivityMonitor : NetworkConnectivityPort {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _isOnline = MutableStateFlow(hasActiveInterface())
+    override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    init {
+        scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                _isOnline.value = hasActiveInterface()
+            }
+        }
+    }
+
+    private fun hasActiveInterface(): Boolean = runCatching {
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching false
+        interfaces.toList().any { iface ->
+            iface.isUp && !iface.isLoopback && !iface.isVirtual &&
+                iface.inetAddresses.toList().any { !it.isLoopbackAddress }
+        }
+    }.getOrDefault(true)
+}
+
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { DesktopFileTokenStorage() }
     single<GoogleSignInPort> { DesktopGoogleSignInLauncher(get()) }
+    single<NetworkConnectivityPort> { DesktopNetworkConnectivityMonitor() }
 }

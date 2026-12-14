@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
@@ -28,6 +29,7 @@ import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.domain.port.CloudSyncState
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.repository.ProjectRepository
@@ -98,6 +100,7 @@ class DesktopUiVerificationTest {
         waitForIdle()
         onNodeWithText("DEMO 32S").assertIsDisplayed()
 
+        // Open Account dialog -> only "Continue with Google" is shown; LinkedIn & token/code inputs are gone
         onNodeWithContentDescription("Cloud Sign In").performClick()
         waitForIdle()
         onNodeWithText("Continue with Google").assertIsDisplayed()
@@ -182,7 +185,9 @@ class DesktopUiVerificationTest {
         )
 
         var timelineWidthPx = 0f
+        var densityScale = 1f
         setContent {
+            densityScale = LocalDensity.current.density
             WeshotTheme {
                 Box(
                     modifier = Modifier
@@ -202,6 +207,8 @@ class DesktopUiVerificationTest {
         }
 
         waitForIdle()
+        // At 0.09 px/ms, 32s = 2880px. Even if the parent viewport is 360dp (360px at 1x or 1080px at 3x),
+        // the video and audio clip nodes must measure larger than the viewport width, not clamp to 12s!
         val expectedMinPx = (32_000L * TimelineDefaults.DEFAULT_PIXELS_PER_MS).roundToInt()
         val videoNodeWidth = onNodeWithContentDescription("Video clip").fetchSemanticsNode().let { node ->
             var cur: androidx.compose.ui.semantics.SemanticsNode? = node
@@ -225,7 +232,7 @@ class DesktopUiVerificationTest {
         }
         assertTrue(
             videoNodeWidth >= expectedMinPx - 10f && videoNodeWidth > timelineWidthPx,
-            "Expected 32s video clip width >= $expectedMinPx (and > viewport $timelineWidthPx), got $videoNodeWidth"
+            "Expected 32s video clip width >= $expectedMinPx (and > viewport $timelineWidthPx), got $videoNodeWidth (density=$densityScale)"
         )
         assertTrue(
             audioNodeWidth >= expectedMinPx - 10f && audioNodeWidth > timelineWidthPx,
@@ -282,6 +289,7 @@ class DesktopUiVerificationTest {
     }
 
     private class StubSyncPort : CloudSyncPort {
+        override val syncState = MutableStateFlow(CloudSyncState())
         override suspend fun syncAll(): Result<CloudSyncSummary> = Result.success(CloudSyncSummary(0, 0, 0, 0))
         override suspend fun syncTextStyles(): Result<Int> = Result.success(0)
     }

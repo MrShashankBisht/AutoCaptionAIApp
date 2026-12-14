@@ -9,6 +9,8 @@ import com.weshot.core.domain.model.ProjectSyncMetadata
 import com.weshot.core.domain.model.SavedTextStyle
 import com.weshot.core.domain.model.TextAlignment
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.AutoSyncStatus
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.repository.TextStyleRepository
 import com.weshot.core.network.auth.InMemoryTokenStorage
@@ -17,16 +19,25 @@ import com.weshot.core.network.client.WeshotApiClient
 import com.weshot.core.network.client.createWeshotHttpClient
 import com.weshot.core.network.service.WeshotCloudService
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -239,7 +250,9 @@ class WeshotCloudServiceTest {
             tokenStore = tokenStore,
             projectRepository = projectRepo,
             textStyleRepository = styleRepo,
-            pollIntervalMs = 1L
+            syncScope = backgroundScope,
+            pollIntervalMs = 1L,
+            autoSyncDebounceMs = 0L
         )
 
         // 1. One-click Google status + ticket exchange
@@ -296,5 +309,132 @@ class WeshotCloudServiceTest {
             mode = EngineApplyMode.MERGE
         ).getOrThrow()
         assertEquals(setOf(0, 1, 2), applied.textLayers.map { it.trackLane }.toSet())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `offline saves queue locally and automatically sync when internet reconnects`() = runTest {
+        var projectCreateCalls = 0
+        var styleCreateCalls = 0
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+
+        val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+        val mockEngine = MockEngine(
+            MockEngineConfig().apply {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    val path = request.url.encodedPath
+                    when {
+                        path.endsWith("/api/v1/auth/google/complete") -> {
+                            respond(
+                                content = """{"accessToken":"acc-1","refreshToken":"ref-1","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
+                                status = HttpStatusCode.OK,
+                                headers = jsonHeaders
+                            )
+                        }
+                        path.endsWith("/api/v1/text-styles") && request.method == HttpMethod.Post -> {
+                            styleCreateCalls++
+                            respond(
+                                content = """{"id":"22222222-2222-4222-8222-222222222222","userId":"u1","name":"Offline Style","fontId":"oswald","fontSizeSp":30.0,"textColorArgb":4294967295,"createdAt":"2026-12-13T10:00:00Z","updatedAt":"2026-12-13T10:00:00Z"}""",
+                                status = HttpStatusCode.Created,
+                                headers = jsonHeaders
+                            )
+                        }
+                        path.endsWith("/api/v1/text-styles") && request.method == HttpMethod.Get -> {
+                            respond(content = "[]", status = HttpStatusCode.OK, headers = jsonHeaders)
+                        }
+                        path.endsWith("/api/v1/projects") && request.method == HttpMethod.Post -> {
+                            projectCreateCalls++
+                            respond(
+                                content = """{"id":"srv-offline-1","userId":"u1","title":"Offline Draft","projectJson":"{}","version":0,"createdAt":"2026-12-13T10:00:00Z","updatedAt":"2026-12-13T10:00:00Z"}""",
+                                status = HttpStatusCode.Created,
+                                headers = jsonHeaders
+                            )
+                        }
+                        path.endsWith("/api/v1/projects") && request.method == HttpMethod.Get -> {
+                            respond(
+                                content = """{"items":[],"page":0,"size":50,"totalElements":0,"totalPages":0}""",
+                                status = HttpStatusCode.OK,
+                                headers = jsonHeaders
+                            )
+                        }
+                        else -> error("Unexpected request: ${request.method} $path")
+                    }
+                }
+            }
+        )
+
+        val connectivityFlow = MutableStateFlow(false)
+        val connectivity = object : NetworkConnectivityPort {
+            override val isOnline: StateFlow<Boolean> = connectivityFlow.asStateFlow()
+        }
+        val tokenStore = SessionTokenStore(InMemoryTokenStorage())
+        val projectRepo = FakeProjectRepo()
+        val styleRepo = FakeTextStyleRepo()
+        val apiClient = WeshotApiClient(
+            httpClient = createWeshotHttpClient(mockEngine),
+            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/weshot-dev", "development"),
+            tokenStore = tokenStore
+        )
+        val testSyncScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            val cloudService = WeshotCloudService(
+                apiClient = apiClient,
+                tokenStore = tokenStore,
+                projectRepository = projectRepo,
+                textStyleRepository = styleRepo,
+                connectivity = connectivity,
+                syncScope = testSyncScope,
+                pollIntervalMs = 1L,
+                autoSyncDebounceMs = 0L
+            )
+
+            cloudService.completeGoogleTicket("ticket-1").getOrThrow()
+
+            // 1. Offline save queues locally without hitting server
+            projectRepo.saveProject(
+                VideoProject(
+                    id = "offline-p1",
+                    title = "Offline Draft",
+                    createdAtEpochMs = 1000L,
+                    updatedAtEpochMs = 2000L
+                )
+            )
+            styleRepo.saveStyle(
+                SavedTextStyle(
+                    id = "22222222-2222-4222-8222-222222222222",
+                    name = "Offline Style",
+                    fontId = "oswald",
+                    alignment = TextAlignment.CENTER,
+                    updatedAtEpochMs = 1500L,
+                    isSynced = false
+                )
+            )
+            cloudService.requestAutoSync()
+            advanceUntilIdle()
+
+            assertEquals(0, projectCreateCalls)
+            assertEquals(0, styleCreateCalls)
+            assertEquals(
+                AutoSyncStatus.OFFLINE_QUEUED,
+                cloudService.syncState.value.status,
+                "syncState was ${cloudService.syncState.value}"
+            )
+            assertEquals(2, cloudService.syncState.value.pendingChangesCount)
+            assertTrue(projectRepo.getSyncMetadata("offline-p1")?.isDirty == true)
+
+            // 2. Internet comes back -> automatically syncs queued changes to server
+            connectivityFlow.value = true
+            advanceUntilIdle()
+
+            assertEquals(1, projectCreateCalls)
+            assertEquals(1, styleCreateCalls)
+            assertEquals(AutoSyncStatus.SYNCED, cloudService.syncState.value.status)
+            assertEquals(0, cloudService.syncState.value.pendingChangesCount)
+            assertEquals("srv-offline-1", projectRepo.getSyncMetadata("offline-p1")?.remoteId)
+            assertTrue(projectRepo.getSyncMetadata("offline-p1")?.isDirty == false)
+        } finally {
+            testSyncScope.cancel()
+        }
     }
 }

@@ -64,7 +64,8 @@ val projectsModule: Module = module {
             frameExtractor = get(),
             projectRepository = get(),
             localMediaImporter = getOrNull(),
-            evaluateSpeedCurve = get()
+            evaluateSpeedCurve = get(),
+            cloudSyncPort = getOrNull()
         )
     }
 }

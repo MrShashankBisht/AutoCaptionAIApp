@@ -7,8 +7,10 @@ import com.weshot.core.domain.model.CloudUserProfile
 import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.AutoSyncStatus
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.domain.port.CloudSyncState
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.GoogleOAuthStatus
@@ -208,6 +210,7 @@ class ProjectsAndMediaPickerViewModelTest {
             sessionState.value = session
             return Result.success(session)
         }
+
         override suspend fun loginWithOAuth(
             provider: OAuthProvider,
             token: String,
@@ -241,13 +244,26 @@ class ProjectsAndMediaPickerViewModelTest {
     }
 
     private class FakeCloudSyncPort : CloudSyncPort {
+        override val syncState = MutableStateFlow(CloudSyncState())
         var syncCalls = 0
+        var autoSyncRequests = 0
         override suspend fun syncAll(): Result<CloudSyncSummary> {
             syncCalls++
-            return Result.success(CloudSyncSummary(pushedCount = 1, pulledCount = 0, conflictsResolved = 0, stylesSyncedCount = 2))
+            val summary = CloudSyncSummary(pushedCount = 1, pulledCount = 0, conflictsResolved = 0, stylesSyncedCount = 2)
+            syncState.value = CloudSyncState(
+                isOnline = true,
+                status = AutoSyncStatus.SYNCED,
+                pendingChangesCount = 0,
+                lastMessage = "Synced 1 pushed, 0 pulled, 2 styles"
+            )
+            return Result.success(summary)
         }
 
         override suspend fun syncTextStyles(): Result<Int> = Result.success(2)
+
+        override fun requestAutoSync() {
+            autoSyncRequests++
+        }
     }
 
     private class InMemoryProjectRepository : ProjectRepository {

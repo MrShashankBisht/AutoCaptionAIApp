@@ -1789,9 +1789,7 @@ class EditorViewModel(
             runCatching { repo.saveStyle(style) }
                 .onSuccess {
                     _uiState.update { it.copy(statusMessage = "Saved text style \"${style.name}\"") }
-                    if (cloudAuthPort?.sessionState?.value != null) {
-                        runCatching { cloudSyncPort?.syncTextStyles() }
-                    }
+                    cloudSyncPort?.requestAutoSync()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(errorMessage = err.message ?: "Unable to save text style") }
@@ -1821,9 +1819,7 @@ class EditorViewModel(
         viewModelScope.launch {
             runCatching { repo.deleteStyle(styleId) }
                 .onSuccess {
-                    if (cloudAuthPort?.sessionState?.value != null) {
-                        runCatching { cloudSyncPort?.syncTextStyles() }
-                    }
+                    cloudSyncPort?.requestAutoSync()
                 }
         }
     }
@@ -2757,6 +2753,7 @@ class EditorViewModel(
         autoSaveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
             runCatching { projectRepository.saveProject(project) }
+                .onSuccess { cloudSyncPort?.requestAutoSync() }
         }
     }
 
@@ -2769,6 +2766,7 @@ class EditorViewModel(
         viewModelScope.launch {
             val saveAction: suspend () -> Unit = {
                 runCatching { projectRepository.saveProject(project) }
+                    .onSuccess { cloudSyncPort?.requestAutoSync() }
                     .onFailure { error ->
                         _uiState.update { it.copy(errorMessage = error.message ?: "Failed to save project") }
                     }

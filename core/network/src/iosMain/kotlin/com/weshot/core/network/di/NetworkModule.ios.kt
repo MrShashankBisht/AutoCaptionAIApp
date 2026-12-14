@@ -1,9 +1,13 @@
 package com.weshot.core.network.di
 
 import com.weshot.core.domain.port.GoogleSignInPort
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import platform.Foundation.NSCharacterSet
@@ -44,7 +48,13 @@ private class IosGoogleSignInLauncher(
     }
 }
 
+private class IosNetworkConnectivityMonitor : NetworkConnectivityPort {
+    private val _isOnline = MutableStateFlow(true)
+    override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+}
+
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { IosUserDefaultsTokenStorage() }
     single<GoogleSignInPort> { IosGoogleSignInLauncher(get()) }
+    single<NetworkConnectivityPort> { IosNetworkConnectivityMonitor() }
 }

@@ -1,10 +1,14 @@
 package com.weshot.core.network.di
 
 import com.weshot.core.domain.port.GoogleSignInPort
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
 import kotlinx.browser.window
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
@@ -52,7 +56,20 @@ private class WebGoogleSignInLauncher(
     }
 }
 
+private class WebNetworkConnectivityMonitor : NetworkConnectivityPort {
+    private val _isOnline = MutableStateFlow(runCatching { window.navigator.onLine }.getOrDefault(true))
+    override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    init {
+        runCatching {
+            window.addEventListener("online") { _isOnline.value = true }
+            window.addEventListener("offline") { _isOnline.value = false }
+        }
+    }
+}
+
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { WebLocalStorageTokenStorage() }
     single<GoogleSignInPort> { WebGoogleSignInLauncher(get()) }
+    single<NetworkConnectivityPort> { WebNetworkConnectivityMonitor() }
 }

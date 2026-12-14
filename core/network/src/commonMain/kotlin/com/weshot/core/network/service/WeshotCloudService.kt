@@ -8,9 +8,12 @@ import com.weshot.core.domain.model.CloudUserProfile
 import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.AutoCaptionPort
+import com.weshot.core.domain.port.AutoSyncStatus
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.domain.port.CloudSyncState
 import com.weshot.core.domain.port.GoogleOAuthStatus
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.repository.TextStyleRepository
 import com.weshot.core.network.auth.SessionTokenStore
@@ -23,23 +26,143 @@ import com.weshot.core.network.dto.ProjectResponseDto
 import com.weshot.core.network.dto.UpdateProjectRequestDto
 import com.weshot.core.network.dto.UpdateUserProfileRequestDto
 import com.weshot.core.network.dto.UpsertTextStyleRequestDto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.serialization.encodeToString
+
+private object AlwaysOnlineConnectivity : NetworkConnectivityPort {
+    override val isOnline: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+}
 
 class WeshotCloudService(
     private val apiClient: WeshotApiClient,
     private val tokenStore: SessionTokenStore,
     private val projectRepository: ProjectRepository,
     private val textStyleRepository: TextStyleRepository,
+    private val connectivity: NetworkConnectivityPort = AlwaysOnlineConnectivity,
+    private val syncScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val pollIntervalMs: Long = 1_200L,
     private val maxPollAttempts: Int = 120,
+    private val autoSyncDebounceMs: Long = 600L,
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : CloudAuthPort, CloudSyncPort, AutoCaptionPort {
 
     override val sessionState: StateFlow<AuthSession?> = tokenStore.sessionState
+
+    private val syncMutex = Mutex()
+    private var autoSyncJob: Job? = null
+
+    private val _syncState = MutableStateFlow(
+        CloudSyncState(
+            isOnline = connectivity.isOnline.value,
+            status = if (connectivity.isOnline.value) AutoSyncStatus.IDLE else AutoSyncStatus.OFFLINE_QUEUED
+        )
+    )
+    override val syncState: StateFlow<CloudSyncState> = _syncState.asStateFlow()
+
+    init {
+        observeConnectivityAndAutoSync()
+    }
+
+    private fun observeConnectivityAndAutoSync() {
+        syncScope.launch {
+            var wasOnline = connectivity.isOnline.value
+            combine(connectivity.isOnline, tokenStore.sessionState) { online, session ->
+                online to (session != null)
+            }
+                .distinctUntilChanged()
+                .collect { (online, signedIn) ->
+                    val pending = countPendingLocalChanges()
+                    if (!online) {
+                        _syncState.update {
+                            it.copy(
+                                isOnline = false,
+                                pendingChangesCount = pending,
+                                status = if (pending > 0) AutoSyncStatus.OFFLINE_QUEUED else AutoSyncStatus.IDLE,
+                                lastMessage = if (pending > 0) {
+                                    "Offline — $pending local change(s) queued for sync"
+                                } else {
+                                    "Offline — editing locally"
+                                }
+                            )
+                        }
+                    } else {
+                        val reconnected = !wasOnline
+                        _syncState.update {
+                            it.copy(
+                                isOnline = true,
+                                pendingChangesCount = pending,
+                                status = if (pending > 0 && !signedIn) AutoSyncStatus.IDLE else it.status
+                            )
+                        }
+                        if (signedIn && (reconnected || pending > 0)) {
+                            syncAll()
+                        }
+                    }
+                    wasOnline = online
+                }
+        }
+    }
+
+    override fun requestAutoSync() {
+        autoSyncJob?.cancel()
+        autoSyncJob = syncScope.launch {
+            val pending = countPendingLocalChanges()
+            val online = connectivity.isOnline.value
+            val signedIn = tokenStore.currentSession() != null
+            if (!online) {
+                _syncState.update {
+                    it.copy(
+                        isOnline = false,
+                        pendingChangesCount = pending,
+                        status = if (pending > 0) AutoSyncStatus.OFFLINE_QUEUED else AutoSyncStatus.IDLE,
+                        lastMessage = if (pending > 0) {
+                            "Offline — $pending change(s) saved locally, will sync when online"
+                        } else {
+                            "Offline — saved locally"
+                        }
+                    )
+                }
+                return@launch
+            }
+            if (!signedIn) {
+                _syncState.update {
+                    it.copy(
+                        isOnline = true,
+                        pendingChangesCount = pending,
+                        status = AutoSyncStatus.IDLE,
+                        lastMessage = null
+                    )
+                }
+                return@launch
+            }
+            if (autoSyncDebounceMs > 0L) {
+                delay(autoSyncDebounceMs)
+            }
+            if (connectivity.isOnline.value && tokenStore.currentSession() != null) {
+                syncAll()
+            }
+        }
+    }
+
+    private suspend fun countPendingLocalChanges(): Int = runCatching {
+        projectRepository.getDirtyProjectsWithMetadata().size +
+            textStyleRepository.getPendingSyncStyles().size
+    }.getOrDefault(0)
 
     override suspend fun restoreSession(): AuthSession? = tokenStore.currentSession()
 
@@ -102,18 +225,42 @@ class WeshotCloudService(
         tokenStore.clearAll()
     }
 
-    override suspend fun syncAll(): Result<CloudSyncSummary> = runCatching {
+    override suspend fun syncAll(): Result<CloudSyncSummary> = syncMutex.withLock {
+        val pending = countPendingLocalChanges()
+        if (!connectivity.isOnline.value) {
+            _syncState.update {
+                it.copy(
+                    isOnline = false,
+                    pendingChangesCount = pending,
+                    status = if (pending > 0) AutoSyncStatus.OFFLINE_QUEUED else AutoSyncStatus.IDLE,
+                    lastMessage = "Offline — $pending local change(s) queued until internet returns"
+                )
+            }
+            return@withLock Result.failure(
+                IllegalStateException("Offline — saved locally. Changes will sync automatically when internet returns.")
+            )
+        }
         if (tokenStore.currentSession() == null) {
-            error("Sign in to sync projects and styles")
+            return@withLock Result.failure(IllegalStateException("Sign in to sync projects and styles"))
         }
 
-        val stylesSynced = syncTextStyles().getOrThrow()
+        _syncState.update {
+            it.copy(
+                isOnline = true,
+                pendingChangesCount = pending,
+                status = AutoSyncStatus.SYNCING,
+                lastMessage = "Syncing with WESHOT Cloud..."
+            )
+        }
 
-        var pushed = 0
-        var pulled = 0
-        var conflicts = 0
-        val nowMs = nowEpochMs()
-        val clientIso = Instant.fromEpochMilliseconds(nowMs).toString()
+        val result = runCatching {
+            val stylesSynced = syncTextStylesInternal()
+
+            var pushed = 0
+            var pulled = 0
+            var conflicts = 0
+            val nowMs = nowEpochMs()
+            val clientIso = Instant.fromEpochMilliseconds(nowMs).toString()
 
         // 1. Push dirty local projects
         val dirtyProjects = projectRepository.getDirtyProjectsWithMetadata()
@@ -239,12 +386,48 @@ class WeshotCloudService(
             conflictsResolved = conflicts,
             stylesSyncedCount = stylesSynced
         )
+        }
+        result.onSuccess { summary ->
+            val remaining = countPendingLocalChanges()
+            _syncState.update {
+                it.copy(
+                    isOnline = connectivity.isOnline.value,
+                    pendingChangesCount = remaining,
+                    status = AutoSyncStatus.SYNCED,
+                    lastSyncedAtEpochMs = nowEpochMs(),
+                    lastMessage = "Synced ${summary.pushedCount} pushed, ${summary.pulledCount} pulled, ${summary.stylesSyncedCount} styles"
+                )
+            }
+        }.onFailure { err ->
+            val remaining = countPendingLocalChanges()
+            val onlineNow = connectivity.isOnline.value
+            _syncState.update {
+                it.copy(
+                    isOnline = onlineNow,
+                    pendingChangesCount = remaining,
+                    status = if (!onlineNow) AutoSyncStatus.OFFLINE_QUEUED else AutoSyncStatus.ERROR,
+                    lastMessage = if (!onlineNow) {
+                        "Offline — $remaining change(s) saved locally, will sync when online"
+                    } else {
+                        err.message ?: "Sync failed — local changes preserved"
+                    }
+                )
+            }
+        }
+        result
     }
 
     override suspend fun syncTextStyles(): Result<Int> = runCatching {
+        if (!connectivity.isOnline.value) {
+            error("Offline — text styles saved locally")
+        }
         if (tokenStore.currentSession() == null) {
             error("Sign in to sync text styles")
         }
+        syncTextStylesInternal()
+    }
+
+    private suspend fun syncTextStylesInternal(): Int {
         var syncedCount = 0
         val pending = textStyleRepository.getPendingSyncStyles()
         for ((style, isDeleted) in pending) {
@@ -262,7 +445,7 @@ class WeshotCloudService(
 
         val remoteStyles = apiClient.listTextStyles()
         textStyleRepository.upsertFromRemote(remoteStyles.map { it.toDomain() })
-        syncedCount + remoteStyles.size
+        return syncedCount + remoteStyles.size
     }
 
     override suspend fun generateCaptionsFromAudio(

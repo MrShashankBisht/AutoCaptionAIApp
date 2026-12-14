@@ -69,6 +69,7 @@ import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Video
 import com.weshot.core.domain.model.AuthSession
+import com.weshot.core.domain.port.AutoSyncStatus
 import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
 import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
@@ -120,6 +121,8 @@ fun ProjectsDashboardScreen(
         ) {
             DashboardTopBar(
                 session = state.session,
+                isOnline = state.isOnline,
+                pendingSyncCount = state.pendingSyncCount,
                 isSyncing = state.isSyncing,
                 onAccountClick = viewModel::openAccountDialog,
                 onSyncClick = viewModel::syncNow,
@@ -289,6 +292,9 @@ fun ProjectsDashboardScreen(
         if (state.showAccountDialog) {
             AccountAndSyncDialog(
                 session = state.session,
+                isOnline = state.isOnline,
+                autoSyncStatus = state.autoSyncStatus,
+                pendingSyncCount = state.pendingSyncCount,
                 environmentName = state.environmentName,
                 apiBaseUrl = state.apiBaseUrl,
                 isBusy = state.isAuthBusy || state.isSyncing,
@@ -330,6 +336,8 @@ fun ProjectsDashboardScreen(
 @Composable
 private fun DashboardTopBar(
     session: AuthSession?,
+    isOnline: Boolean,
+    pendingSyncCount: Int,
     isSyncing: Boolean,
     onAccountClick: () -> Unit,
     onSyncClick: () -> Unit,
@@ -383,7 +391,13 @@ private fun DashboardTopBar(
                         .background(colors.backgroundPrimary)
                         .padding(2.dp)
                         .clip(shapes.circle)
-                        .background(if (session != null) colors.statusIndicatorGreen else colors.textMuted)
+                        .background(
+                            when {
+                                !isOnline -> Color(0xFFFFB020)
+                                session != null -> colors.statusIndicatorGreen
+                                else -> colors.textMuted
+                            }
+                        )
                 )
             }
         }
@@ -416,8 +430,16 @@ private fun DashboardTopBar(
                 } else {
                     Icon(
                         imageVector = if (session != null) Lucide.RefreshCw else Lucide.Cloud,
-                        contentDescription = if (session != null) "Sync Cloud" else "Cloud Sign In",
-                        tint = if (session != null) colors.accentPurple else colors.textSecondary,
+                        contentDescription = when {
+                            !isOnline -> "Offline ($pendingSyncCount queued)"
+                            session != null -> "Sync Cloud"
+                            else -> "Cloud Sign In"
+                        },
+                        tint = when {
+                            !isOnline -> Color(0xFFFFB020)
+                            session != null -> colors.accentPurple
+                            else -> colors.textSecondary
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -847,6 +869,9 @@ private fun RenameProjectDialog(
 @Composable
 private fun AccountAndSyncDialog(
     session: AuthSession?,
+    isOnline: Boolean,
+    autoSyncStatus: AutoSyncStatus,
+    pendingSyncCount: Int,
     environmentName: String,
     apiBaseUrl: String,
     isBusy: Boolean,
@@ -908,6 +933,18 @@ private fun AccountAndSyncDialog(
                 color = colors.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = when {
+                    !isOnline && pendingSyncCount > 0 ->
+                        "Offline • $pendingSyncCount local change(s) queued (will auto-sync when online)"
+                    !isOnline -> "Offline • Changes save locally and sync automatically when online"
+                    autoSyncStatus == AutoSyncStatus.SYNCING -> "Online • Syncing with WESHOT Cloud..."
+                    pendingSyncCount > 0 -> "Online • $pendingSyncCount pending change(s) to sync"
+                    else -> "Online • Local and cloud data are in sync"
+                },
+                style = typography.microBadge,
+                color = if (isOnline) colors.accentPurple else Color(0xFFB45309)
             )
 
             if (session == null) {

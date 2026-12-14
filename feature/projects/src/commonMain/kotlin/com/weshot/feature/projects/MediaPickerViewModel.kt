@@ -7,6 +7,7 @@ import com.weshot.core.domain.model.AspectRatio
 import com.weshot.core.domain.model.CropMode
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.FrameExtractorPort
 import com.weshot.core.domain.port.LocalMediaAlbum
 import com.weshot.core.domain.port.LocalMediaImporterPort
@@ -59,6 +60,7 @@ class MediaPickerViewModel(
     private val projectRepository: ProjectRepository,
     private val localMediaImporter: LocalMediaImporterPort? = null,
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
+    private val cloudSyncPort: CloudSyncPort? = null,
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
@@ -172,6 +174,7 @@ class MediaPickerViewModel(
                     clips = syncedClips
                 )
                 projectRepository.saveProject(project)
+                cloudSyncPort?.requestAutoSync()
                 project.id
             }.onSuccess { projectId ->
                 _uiState.update { it.copy(isCreatingProject = false, selectedItemIds = emptyList()) }
@@ -211,6 +214,7 @@ class MediaPickerViewModel(
                     clips = listOf(clip)
                 )
                 projectRepository.saveProject(project)
+                cloudSyncPort?.requestAutoSync()
                 project.id
             }.onSuccess { projectId ->
                 _uiState.update { it.copy(isCreatingProject = false) }

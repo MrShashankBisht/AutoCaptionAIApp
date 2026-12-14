@@ -2,11 +2,18 @@ package com.weshot.core.network.di
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import com.weshot.core.domain.port.GoogleSignInPort
+import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
@@ -40,7 +47,51 @@ private class AndroidGoogleSignInLauncher(
     }
 }
 
+private class AndroidNetworkConnectivityMonitor(
+    context: Context
+) : NetworkConnectivityPort {
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val _isOnline = MutableStateFlow(checkCurrentOnline())
+    override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    init {
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    _isOnline.value = checkCurrentOnline()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    _isOnline.value = hasValidatedInternet(capabilities)
+                }
+
+                override fun onLost(network: Network) {
+                    _isOnline.value = checkCurrentOnline()
+                }
+
+                override fun onUnavailable() {
+                    _isOnline.value = false
+                }
+            })
+        }
+    }
+
+    private fun checkCurrentOnline(): Boolean {
+        val cm = connectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return hasValidatedInternet(caps)
+    }
+
+    private fun hasValidatedInternet(caps: NetworkCapabilities): Boolean =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { SharedPreferencesTokenStorage(get()) }
     single<GoogleSignInPort> { AndroidGoogleSignInLauncher(get(), get()) }
+    single<NetworkConnectivityPort> { AndroidNetworkConnectivityMonitor(get()) }
 }
