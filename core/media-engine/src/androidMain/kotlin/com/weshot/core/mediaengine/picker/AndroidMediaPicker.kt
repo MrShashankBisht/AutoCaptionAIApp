@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -264,7 +265,12 @@ class AndroidMediaPicker(
                         },
                         id
                     )
-                    val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                    val rawDurationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                    val durationMs = if (type == MediaType.VIDEO && rawDurationMs <= 0L) {
+                        probeVideoDurationMs(contentUri)
+                    } else {
+                        rawDurationMs
+                    }
                     val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
                     val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
                     val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
@@ -289,4 +295,14 @@ class AndroidMediaPicker(
         }
         return items
     }
+
+    private fun probeVideoDurationMs(uri: Uri): Long = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } finally {
+            retriever.release()
+        }
+    }.getOrDefault(0L)
 }

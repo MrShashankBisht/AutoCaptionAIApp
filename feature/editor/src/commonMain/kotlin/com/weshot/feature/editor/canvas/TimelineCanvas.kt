@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +63,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowLeftRight
@@ -187,6 +189,16 @@ fun TimelineCanvas(
     val totalDurationMs = remember(clipLayouts) {
         clipLayouts.lastOrNull()?.let { it.startMs + it.effectiveDurationMs } ?: 0L
     }
+    val maxTrackContentEndMs = remember(totalDurationMs, project.textLayers, project.videoOverlays, project.audioClips, speedCurveEvaluator) {
+        maxOf(
+            totalDurationMs,
+            project.textLayers.maxOfOrNull { it.endMs } ?: 0L,
+            project.videoOverlays.maxOfOrNull {
+                it.timelineStartMs + speedCurveEvaluator.calculateEffectiveDurationMs(it)
+            } ?: 0L,
+            project.audioClips.maxOfOrNull { it.endMs } ?: 0L
+        )
+    }
     val snapTargetsMs = remember(clipLayouts, positionMs) {
         buildList {
             add(0L)
@@ -210,6 +222,9 @@ fun TimelineCanvas(
     val currentOnScrubFinished by rememberUpdatedState(onScrubFinished)
 
     val centerOffsetPx = (viewportWidthPx / 2f) - (positionMs * pixelsPerMs)
+    val minTrackWidthPx = ((maxTrackContentEndMs * pixelsPerMs) + with(density) { 120.dp.toPx() })
+        .roundToInt()
+        .coerceAtLeast(viewportWidthPx.roundToInt())
     var contextMenuExpanded by remember { mutableStateOf(false) }
     val hasContextMenu = onContextSplit != null || onContextDuplicate != null ||
         onContextResetSpeed != null || onContextToggleLock != null || onContextDelete != null
@@ -324,9 +339,10 @@ fun TimelineCanvas(
                     .height(textTotalHeightDp)
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { translationX = centerOffsetPx }
+                    modifier = Modifier.unboundedTimelineTrack(
+                        centerOffsetPx = centerOffsetPx,
+                        minTrackWidthPx = minTrackWidthPx
+                    )
                 ) {
                     textLanes.forEachIndexed { laneIdx, lane ->
                         val yPx = laneIdx * textLaneStridePx
@@ -391,9 +407,10 @@ fun TimelineCanvas(
                         .height(overlayTotalHeightDp)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { translationX = centerOffsetPx }
+                        modifier = Modifier.unboundedTimelineTrack(
+                            centerOffsetPx = centerOffsetPx,
+                            minTrackWidthPx = minTrackWidthPx
+                        )
                     ) {
                         overlayLanes.forEachIndexed { laneIdx, lane ->
                             val yPx = laneIdx * overlayLaneStridePx
@@ -444,9 +461,10 @@ fun TimelineCanvas(
                     .height(spacing.timelineVideoTrackHeight)
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { translationX = centerOffsetPx }
+                    modifier = Modifier.unboundedTimelineTrack(
+                        centerOffsetPx = centerOffsetPx,
+                        minTrackWidthPx = minTrackWidthPx
+                    )
                 ) {
                     val minClipWidthPx = with(density) { 36.dp.toPx() }
                     val clipWidthsPx = remember(clipLayouts, pixelsPerMs, minClipWidthPx) {
@@ -571,9 +589,10 @@ fun TimelineCanvas(
                     }
                 }
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { translationX = centerOffsetPx }
+                    modifier = Modifier.unboundedTimelineTrack(
+                        centerOffsetPx = centerOffsetPx,
+                        minTrackWidthPx = minTrackWidthPx
+                    )
                 ) {
                     audioLanes.forEachIndexed { laneIdx, lane ->
                         val yPx = laneIdx * audioLaneStridePx
@@ -1014,8 +1033,8 @@ private fun TimelineVideoClipItem(
 
     val widthDp = with(density) { widthPx.toDp() }
     val slotWidthPx = with(density) { 42.dp.toPx() }
-    val slotCount = ceil((widthPx / slotWidthPx).toDouble()).toInt().coerceIn(1, 24)
-    val fetchBucketCount = ((slotCount + 1) / 2 * 2).coerceIn(2, 16)
+    val slotCount = ceil((widthPx / slotWidthPx).toDouble()).toInt().coerceIn(1, 64)
+    val fetchBucketCount = ((slotCount + 1) / 2 * 2).coerceIn(2, 24)
 
     var thumbnails by remember(clip.id, clip.sourceUri) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
 
@@ -2195,6 +2214,24 @@ private fun formatRulerTime(ms: Long): String {
         }
     }
 }
+
+private fun Modifier.unboundedTimelineTrack(
+    centerOffsetPx: Float,
+    minTrackWidthPx: Int
+): Modifier = this
+    .fillMaxSize()
+    .layout { measurable, constraints ->
+        val targetMinWidth = minTrackWidthPx.coerceAtLeast(constraints.maxWidth)
+        val unconstrained = constraints.copy(
+            minWidth = targetMinWidth,
+            maxWidth = Constraints.Infinity
+        )
+        val placeable = measurable.measure(unconstrained)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable.place(0, 0)
+        }
+    }
+    .graphicsLayer { translationX = centerOffsetPx }
 
 private fun formatClipSpeedBadge(speed: Float): String {
     val tenths = (speed * 10f).roundToInt()

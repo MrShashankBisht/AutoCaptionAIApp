@@ -96,6 +96,13 @@ kotlin {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
         }
+        val desktopTest by getting {
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            dependencies {
+                implementation(compose.uiTest)
+                implementation(compose.desktop.currentOs)
+            }
+        }
     }
 }
 

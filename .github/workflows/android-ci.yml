@@ -33,6 +33,11 @@ jobs:
           chmod +x gradlew
           rm -f gradle/gradle-daemon-jvm.properties
 
+      - name: Install Skiko native libs for Compose Desktop UI tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1 libfontconfig1
+
       - name: Run KMP & Android unit tests
         run: |
           ./gradlew \
