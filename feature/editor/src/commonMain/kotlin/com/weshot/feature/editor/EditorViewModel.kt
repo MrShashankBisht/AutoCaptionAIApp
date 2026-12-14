@@ -1828,6 +1828,35 @@ class EditorViewModel(
         }
     }
 
+    fun transcribeAudioClipToText(
+        audioId: String,
+        captionMode: CloudCaptionMode = CloudCaptionMode.MULTI_LAYER,
+        stylePreset: TextStylePreset? = null,
+        savedStyleId: String? = null,
+        languageMode: String = "auto"
+    ) {
+        if (_uiState.value.isAutoCaptionRunning) return
+        val store = historyStore ?: return
+        val audioClip = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: run {
+            _uiState.update { it.copy(errorMessage = "Selected audio track was not found") }
+            return
+        }
+        launchAudioToTextPipeline(
+            captionMode = captionMode,
+            stylePreset = stylePreset,
+            savedStyleId = savedStyleId,
+            languageMode = languageMode,
+            prepareAudio = {
+                AudioTranscriptionSource(
+                    audioUri = audioClip.assetPath,
+                    timelineOffsetMs = audioClip.startMs,
+                    sourceWindowStartMs = audioClip.sourceStartMs,
+                    sourceWindowDurationMs = audioClip.durationMs
+                )
+            }
+        )
+    }
+
     fun generateAutoCaptions(
         captionMode: CloudCaptionMode = CloudCaptionMode.MULTI_LAYER,
         stylePreset: TextStylePreset? = null,
@@ -1836,10 +1865,66 @@ class EditorViewModel(
     ) {
         if (_uiState.value.isAutoCaptionRunning) return
         val store = historyStore ?: return
+        val activeAudio = _uiState.value.selectedAudioClip
+        if (activeAudio != null) {
+            transcribeAudioClipToText(
+                audioId = activeAudio.id,
+                captionMode = captionMode,
+                stylePreset = stylePreset,
+                savedStyleId = savedStyleId,
+                languageMode = languageMode
+            )
+            return
+        }
+
         val extractor = audioExtractor ?: run {
             _uiState.update { it.copy(errorMessage = "Audio extractor unavailable on this device") }
             return
         }
+        val targetClip = _uiState.value.selectedClip ?: store.currentProject.clips.firstOrNull()
+        if (targetClip == null) {
+            _uiState.update { it.copy(errorMessage = "Add a video or audio clip before generating captions") }
+            return
+        }
+
+        launchAudioToTextPipeline(
+            captionMode = captionMode,
+            stylePreset = stylePreset,
+            savedStyleId = savedStyleId,
+            languageMode = languageMode,
+            initialStatus = "Extracting audio from video...",
+            prepareAudio = {
+                val extracted = extractor.extractAudioFromVideo(
+                    sourceUri = targetClip.sourceUri,
+                    outputId = "ai_cap_${nowEpochMs()}",
+                    title = "Auto Caption Audio"
+                ).getOrThrow()
+                AudioTranscriptionSource(
+                    audioUri = extracted.audioUri,
+                    timelineOffsetMs = targetClip.timelineStartMs,
+                    sourceWindowStartMs = targetClip.trimStartMs,
+                    sourceWindowDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(targetClip)
+                )
+            }
+        )
+    }
+
+    private data class AudioTranscriptionSource(
+        val audioUri: String,
+        val timelineOffsetMs: Long,
+        val sourceWindowStartMs: Long,
+        val sourceWindowDurationMs: Long?
+    )
+
+    private fun launchAudioToTextPipeline(
+        captionMode: CloudCaptionMode,
+        stylePreset: TextStylePreset?,
+        savedStyleId: String?,
+        languageMode: String,
+        initialStatus: String = "Preparing audio for transcription...",
+        prepareAudio: suspend () -> AudioTranscriptionSource
+    ) {
+        val store = historyStore ?: return
         val reader = localMediaReader ?: run {
             _uiState.update { it.copy(errorMessage = "Local media reader unavailable") }
             return
@@ -1849,13 +1934,7 @@ class EditorViewModel(
             return
         }
         if (cloudAuthPort != null && cloudAuthPort.sessionState.value == null) {
-            _uiState.update { it.copy(errorMessage = "Sign in via Cloud on the Projects screen to run AI Auto Captions") }
-            return
-        }
-
-        val targetClip = _uiState.value.selectedClip ?: store.currentProject.clips.firstOrNull()
-        if (targetClip == null) {
-            _uiState.update { it.copy(errorMessage = "Add a video clip before generating captions") }
+            _uiState.update { it.copy(errorMessage = "Sign in via Google on the Projects screen to run AI Auto Captions") }
             return
         }
 
@@ -1863,22 +1942,15 @@ class EditorViewModel(
             _uiState.update {
                 it.copy(
                     isAutoCaptionRunning = true,
-                    autoCaptionStatus = "Extracting audio from video...",
+                    autoCaptionStatus = initialStatus,
                     errorMessage = null
                 )
             }
             val result = runCatching {
-                val extracted = extractor.extractAudioFromVideo(
-                    sourceUri = targetClip.sourceUri,
-                    outputId = "ai_cap_${nowEpochMs()}",
-                    title = "Auto Caption Audio"
-                ).getOrThrow()
-
-                _uiState.update { it.copy(autoCaptionStatus = "Reading extracted audio...") }
-                val bytes = reader.readBytes(extracted.audioUri).getOrThrow()
-                val isWav = extracted.audioUri.endsWith(".wav", ignoreCase = true)
-                val fileName = if (isWav) "audio.wav" else "audio.m4a"
-                val contentType = if (isWav) "audio/wav" else "audio/mp4"
+                val source = prepareAudio()
+                _uiState.update { it.copy(autoCaptionStatus = "Reading audio track...") }
+                val bytes = reader.readBytes(source.audioUri).getOrThrow()
+                val (fileName, contentType) = inferAudioUploadMeta(source.audioUri)
 
                 val job = captionService.generateCaptionsFromAudio(
                     audioBytes = bytes,
@@ -1896,27 +1968,48 @@ class EditorViewModel(
 
                 val timelineJson = job.engineTimelineJson
                     ?: error("Transcription finished without caption timeline JSON")
-                val beforeCount = store.currentProject.textLayers.size
-                val updated = applyEngineTimeline.applyJsonToProject(
-                    project = store.currentProject,
-                    rawJson = timelineJson,
-                    mode = EngineApplyMode.MERGE,
-                    updatedAtEpochMs = nowEpochMs()
-                ).getOrThrow()
-                Triple(updated, updated.textLayers.size - beforeCount, job.detectedLanguage)
+                val beforeIds = store.currentProject.textLayers.mapTo(mutableSetOf()) { it.id }
+                val parsed = applyEngineTimeline.parseResponse(timelineJson)
+                val updated = if (parsed.isSuccess) {
+                    val response = parsed.getOrThrow()
+                    val alignedLayers = alignGeneratedTextLayers(
+                        layers = response.textLayers,
+                        timelineOffsetMs = source.timelineOffsetMs,
+                        sourceWindowStartMs = source.sourceWindowStartMs,
+                        sourceWindowDurationMs = source.sourceWindowDurationMs
+                    )
+                    applyEngineTimeline.applyToProject(
+                        project = store.currentProject,
+                        response = response.copy(textLayers = alignedLayers),
+                        mode = EngineApplyMode.MERGE,
+                        updatedAtEpochMs = nowEpochMs()
+                    ).getOrThrow()
+                } else {
+                    applyEngineTimeline.applyJsonToProject(
+                        project = store.currentProject,
+                        rawJson = timelineJson,
+                        mode = EngineApplyMode.MERGE,
+                        updatedAtEpochMs = nowEpochMs()
+                    ).getOrThrow()
+                }
+                val firstNewId = updated.textLayers.firstOrNull { it.id !in beforeIds }?.id
+                    ?: updated.textLayers.lastOrNull()?.id
+                val addedCount = (updated.textLayers.size - beforeIds.size).coerceAtLeast(0)
+                Triple(updated, addedCount to firstNewId, job.detectedLanguage)
             }
 
-            result.onSuccess { (updated, addedCount, lang) ->
-                val firstNewId = updated.textLayers.lastOrNull()?.id
+            result.onSuccess { (updated, countAndId, lang) ->
+                val (addedCount, firstNewId) = countAndId
                 _uiState.update {
                     it.copy(
                         isAutoCaptionRunning = false,
                         autoCaptionStatus = null,
+                        activeTool = EditorTool.Text(TextSubTab.STYLE),
                         selectedClipId = null,
                         selectedOverlayId = null,
                         selectedAudioClipId = null,
                         selectedTextLayerId = firstNewId ?: it.selectedTextLayerId,
-                        statusMessage = "Generated $addedCount AI caption layer(s)${lang?.let { l -> " ($l)" } ?: ""}"
+                        statusMessage = "Applied $addedCount AI caption layer(s) to text timeline${lang?.let { l -> " ($l)" } ?: ""}"
                     )
                 }
                 commitAndSync(updated)
@@ -1931,6 +2024,46 @@ class EditorViewModel(
                 }
             }
         }
+    }
+
+    private fun alignGeneratedTextLayers(
+        layers: List<TextLayer>,
+        timelineOffsetMs: Long,
+        sourceWindowStartMs: Long,
+        sourceWindowDurationMs: Long?
+    ): List<TextLayer> {
+        if (layers.isEmpty()) return emptyList()
+        if (timelineOffsetMs == 0L && sourceWindowStartMs == 0L && sourceWindowDurationMs == null) {
+            return layers
+        }
+        val windowEndMs = sourceWindowDurationMs?.let { sourceWindowStartMs + it }
+        val inWindow = if (windowEndMs != null) {
+            layers.filter { it.endMs > sourceWindowStartMs && it.startMs < windowEndMs }
+        } else {
+            layers
+        }
+        val selected = inWindow.ifEmpty { layers }
+        return selected.map { layer ->
+            val relStart = (layer.startMs - sourceWindowStartMs).coerceAtLeast(0L)
+            val relEndRaw = (layer.endMs - sourceWindowStartMs).coerceAtLeast(relStart + TextLayer.MIN_DURATION_MS)
+            val relEnd = if (sourceWindowDurationMs != null && inWindow.isNotEmpty()) {
+                relEndRaw.coerceAtMost(sourceWindowDurationMs).coerceAtLeast(relStart + TextLayer.MIN_DURATION_MS)
+            } else {
+                relEndRaw
+            }
+            layer.copy(
+                startMs = timelineOffsetMs + relStart,
+                endMs = timelineOffsetMs + relEnd
+            )
+        }
+    }
+
+    private fun inferAudioUploadMeta(uri: String): Pair<String, String> = when {
+        uri.endsWith(".wav", ignoreCase = true) -> "audio.wav" to "audio/wav"
+        uri.endsWith(".mp3", ignoreCase = true) -> "audio.mp3" to "audio/mpeg"
+        uri.endsWith(".ogg", ignoreCase = true) -> "audio.ogg" to "audio/ogg"
+        uri.endsWith(".aac", ignoreCase = true) -> "audio.aac" to "audio/aac"
+        else -> "audio.m4a" to "audio/mp4"
     }
 
     private fun generateUuidV4(): String {

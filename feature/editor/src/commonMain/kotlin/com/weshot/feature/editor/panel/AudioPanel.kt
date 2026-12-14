@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -93,6 +94,9 @@ fun AudioPanel(
     onToggleVideoMute: ((clipId: String) -> Unit)? = null,
     onExtractVideoAudio: (() -> Unit)? = null,
     onToggleAudioLock: ((audioId: String) -> Unit)? = null,
+    isAutoCaptionRunning: Boolean = false,
+    autoCaptionStatus: String? = null,
+    onTranscribeAudioToText: ((audioId: String) -> Unit)? = null,
     enableVerticalScroll: Boolean = true
 ) {
     val colors = WeshotTheme.colors
@@ -242,6 +246,33 @@ fun AudioPanel(
 
         // Selected Audio Clip Separate Editor Card
         if (selectedAudioClip != null) {
+            if (isAutoCaptionRunning || autoCaptionStatus != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shapes.sm)
+                        .background(colors.surfaceCard)
+                        .border(1.dp, colors.accentPurple, shapes.sm)
+                        .padding(horizontal = spacing.md, vertical = spacing.sm)
+                ) {
+                    if (isAutoCaptionRunning) {
+                        CircularProgressIndicator(
+                            color = colors.accentPurple,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = autoCaptionStatus ?: "Transcribing audio to text...",
+                        style = typography.labelMedium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(spacing.xs),
                 modifier = Modifier
@@ -425,6 +456,18 @@ fun AudioPanel(
                             c.copy(endMs = nextEnd)
                         }
                     }
+                }
+
+                if (onTranscribeAudioToText != null) {
+                    WeshotPillButton(
+                        text = if (isAutoCaptionRunning) "Transcribing Audio..." else "Audio to Text (Auto Captions)",
+                        leadingIcon = Lucide.Sparkles,
+                        variant = WeshotPillVariant.Primary,
+                        size = WeshotPillSize.Compact,
+                        enabled = !isAutoCaptionRunning,
+                        onClick = { onTranscribeAudioToText(selectedAudioClip.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

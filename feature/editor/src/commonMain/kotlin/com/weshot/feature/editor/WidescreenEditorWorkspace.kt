@@ -517,6 +517,11 @@ internal fun WidescreenEditorWorkspace(
                             onToggleVideoMute = viewModel::toggleClipMute,
                             onExtractVideoAudio = viewModel::extractAudioFromSelectedVideo,
                             onToggleAudioLock = viewModel::toggleAudioLock,
+                            isAutoCaptionRunning = state.isAutoCaptionRunning,
+                            autoCaptionStatus = state.autoCaptionStatus,
+                            onTranscribeAudioToText = { audioId ->
+                                viewModel.transcribeAudioClipToText(audioId)
+                            },
                             enableVerticalScroll = false
                         )
 
@@ -605,11 +610,14 @@ internal fun WidescreenEditorWorkspace(
                 pixelsPerMs = state.timelinePixelsPerMs,
                 onPixelsPerMsChange = viewModel::updateTimelineZoom,
                 canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
+                canAutoCaption = state.selectedAudioClip != null || state.selectedClip != null,
+                isAutoCaptionRunning = state.isAutoCaptionRunning,
                 isSelectedLocked = state.isSelectedItemLocked,
                 hasSelectedItem = state.hasSelectedTimelineItem,
                 canDeleteSelected = state.canDeleteSelectedItem,
                 onSplitClick = viewModel::splitSelectedOrPlayheadClip,
                 onExtractAudioClick = viewModel::extractAudioFromSelectedVideo,
+                onAutoCaptionClick = { viewModel.generateAutoCaptions() },
                 onToggleLockClick = viewModel::toggleLockSelectedItem,
                 onDuplicateClick = viewModel::duplicateSelectedItem,
                 onDeleteClick = viewModel::deleteSelectedItem
@@ -732,11 +740,14 @@ private fun WidescreenTimelineActionBar(
     pixelsPerMs: Float,
     onPixelsPerMsChange: (Float) -> Unit,
     canExtractAudio: Boolean,
+    canAutoCaption: Boolean,
+    isAutoCaptionRunning: Boolean,
     isSelectedLocked: Boolean,
     hasSelectedItem: Boolean,
     canDeleteSelected: Boolean,
     onSplitClick: () -> Unit,
     onExtractAudioClick: () -> Unit,
+    onAutoCaptionClick: () -> Unit,
     onToggleLockClick: () -> Unit,
     onDuplicateClick: () -> Unit,
     onDeleteClick: () -> Unit
@@ -765,6 +776,12 @@ private fun WidescreenTimelineActionBar(
                 label = "Extract Audio",
                 enabled = canExtractAudio && !isSelectedLocked,
                 onClick = onExtractAudioClick
+            )
+            TimelineActionChip(
+                icon = Lucide.Sparkles,
+                label = if (isAutoCaptionRunning) "Transcribing..." else "Audio→Text",
+                enabled = canAutoCaption && !isAutoCaptionRunning,
+                onClick = onAutoCaptionClick
             )
             TimelineActionChip(
                 icon = if (isSelectedLocked) Lucide.Lock else Lucide.LockOpen,

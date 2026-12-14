@@ -503,6 +503,8 @@ fun EditorScreen(
 
                                         MainEditorToolBar(
                                             canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
+                                            canAutoCaption = state.selectedAudioClip != null || state.selectedClip != null,
+                                            isAutoCaptionRunning = state.isAutoCaptionRunning,
                                             isSelectedLocked = state.isSelectedItemLocked,
                                             hasSelectedItem = state.hasSelectedTimelineItem,
                                             canDeleteSelected = state.canDeleteSelectedItem,
@@ -510,6 +512,7 @@ fun EditorScreen(
                                             onFiltersClick = { viewModel.openTool(EditorTool.Filter) },
                                             onAudioClick = { viewModel.openTool(EditorTool.Audio()) },
                                             onExtractAudioClick = viewModel::extractAudioFromSelectedVideo,
+                                            onAutoCaptionClick = { viewModel.generateAutoCaptions() },
                                             onOverlayClick = { viewModel.openTool(EditorTool.Overlay()) },
                                             onCanvasClick = { viewModel.openTool(EditorTool.Canvas) },
                                             onSpeedClick = { viewModel.openTool(EditorTool.Speed) },
@@ -666,6 +669,11 @@ fun EditorScreen(
                                             onToggleVideoMute = viewModel::toggleClipMute,
                                             onExtractVideoAudio = viewModel::extractAudioFromSelectedVideo,
                                             onToggleAudioLock = viewModel::toggleAudioLock,
+                                            isAutoCaptionRunning = state.isAutoCaptionRunning,
+                                            autoCaptionStatus = state.autoCaptionStatus,
+                                            onTranscribeAudioToText = { audioId ->
+                                                viewModel.transcribeAudioClipToText(audioId)
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                         SubPanelModeSwitcherDock(
@@ -1085,6 +1093,8 @@ private fun PlaybackTransportBar(
 @Composable
 private fun MainEditorToolBar(
     canExtractAudio: Boolean,
+    canAutoCaption: Boolean,
+    isAutoCaptionRunning: Boolean,
     isSelectedLocked: Boolean,
     hasSelectedItem: Boolean,
     canDeleteSelected: Boolean,
@@ -1092,6 +1102,7 @@ private fun MainEditorToolBar(
     onFiltersClick: () -> Unit,
     onAudioClick: () -> Unit,
     onExtractAudioClick: () -> Unit,
+    onAutoCaptionClick: () -> Unit,
     onOverlayClick: () -> Unit,
     onCanvasClick: () -> Unit,
     onSpeedClick: () -> Unit,
@@ -1117,6 +1128,12 @@ private fun MainEditorToolBar(
             label = "Extract",
             enabled = canExtractAudio && !isSelectedLocked,
             onClick = onExtractAudioClick
+        )
+        WeshotToolItem(
+            icon = Lucide.Sparkles,
+            label = if (isAutoCaptionRunning) "Transcribing" else "Audio→Text",
+            enabled = canAutoCaption && !isAutoCaptionRunning,
+            onClick = onAutoCaptionClick
         )
         WeshotToolItem(icon = Lucide.Layers, label = "Overlay", onClick = onOverlayClick)
         WeshotToolItem(icon = Lucide.Crop, label = "Canvas", onClick = onCanvasClick)

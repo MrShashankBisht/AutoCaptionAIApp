@@ -534,6 +534,77 @@ class EditorViewModelTest {
         assertTrue(layers.any { it.id == "cap_h_1" && it.trackLane == 2 })
     }
 
+    @Test
+    fun `transcribe selected audio track aligns captions to audio timeline offset and applies automatically`() = runTest {
+        val repo = FakeProjectRepository()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = FakePlayerPort(),
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort(),
+            autoCaptionPort = object : AutoCaptionPort {
+                override suspend fun generateCaptionsFromAudio(
+                    audioBytes: ByteArray,
+                    fileName: String,
+                    contentType: String,
+                    projectId: String?,
+                    languageMode: String,
+                    captionMode: CloudCaptionMode,
+                    stylePreset: String?,
+                    textStyleId: String?,
+                    onStatusUpdate: (String) -> Unit
+                ): Result<CloudTranscriptionJob> {
+                    assertEquals("audio.mp3", fileName)
+                    assertEquals("audio/mpeg", contentType)
+                    return Result.success(
+                        CloudTranscriptionJob(
+                            id = "job-audio-1",
+                            status = "COMPLETED",
+                            detectedLanguage = "en",
+                            engineTimelineJson = """
+                                {
+                                  "schemaVersion": 1,
+                                  "textLayers": [
+                                    {"id":"aud_s_1","text":"Beat drops","startMs":0,"endMs":1200,"fontId":"oswald","fontSizeSp":28.0,"trackLane":0}
+                                  ]
+                                }
+                            """.trimIndent()
+                        )
+                    )
+                }
+            },
+            localMediaReader = object : LocalMediaReaderPort {
+                override suspend fun readBytes(uri: String): Result<ByteArray> = Result.success("mp3-bytes".encodeToByteArray())
+            },
+            nowEpochMs = { 12_000L }
+        )
+        advanceUntilIdle()
+
+        vm.seekTo(3_000L)
+        vm.addDeviceAudioItem(
+            LocalAudioItem(
+                id = "dev_1",
+                uri = "file:///voiceover.mp3",
+                title = "Voiceover",
+                artist = "Me",
+                durationMs = 4_000L,
+                mimeType = "audio/mpeg"
+            )
+        )
+        advanceUntilIdle()
+
+        val audioId = vm.uiState.value.selectedAudioClipId!!
+        vm.transcribeAudioClipToText(audioId)
+        advanceUntilIdle()
+
+        val appliedLayer = vm.uiState.value.project!!.textLayers.firstOrNull { it.id == "aud_s_1" }
+        assertNotNull(appliedLayer)
+        assertEquals(3_000L, appliedLayer.startMs)
+        assertEquals(4_200L, appliedLayer.endMs)
+        assertTrue(vm.uiState.value.activeTool is EditorTool.Text)
+    }
+
     private class FakeTextStyleRepository : TextStyleRepository {
         private val rows = MutableStateFlow<List<SavedTextStyle>>(emptyList())
         override fun observeAllStyles(): Flow<List<SavedTextStyle>> = rows

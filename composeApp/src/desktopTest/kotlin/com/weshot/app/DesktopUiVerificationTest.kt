@@ -106,6 +106,53 @@ class DesktopUiVerificationTest {
     }
 
     @Test
+    fun audioPanel_selectedTrackShowsAudioToTextButton() = runComposeUiTest {
+        val sampleAudio = AudioClip(
+            id = "aud_tap_1",
+            assetPath = "voice.mp3",
+            title = "Voiceover",
+            category = AudioCategory.DEVICE,
+            startMs = 0L,
+            endMs = 8_000L,
+            sourceDurationMs = 8_000L
+        )
+        var clickedAudioId: String? = null
+        setContent {
+            WeshotTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = 420.dp)) {
+                    com.weshot.feature.editor.panel.AudioPanel(
+                        audioClips = listOf(sampleAudio),
+                        selectedAudioClip = sampleAudio,
+                        activeTab = com.weshot.core.domain.model.AudioPanelTab.MUSIC,
+                        currentPositionMs = 0L,
+                        totalDurationMs = 15_000L,
+                        hasMediaPermission = false,
+                        deviceAudioItems = emptyList(),
+                        onTabChange = {},
+                        onSelectAudioClip = {},
+                        onAddAudio = {},
+                        onAddDeviceAudio = {},
+                        onBrowseAudioFile = {},
+                        onRequestMediaPermission = {},
+                        onPreviewVolume = { _, _ -> },
+                        onPreviewAudioProperties = { _, _ -> },
+                        onCommitAudioProperties = { _, _ -> },
+                        onCommitAudioChange = {},
+                        onToggleMute = {},
+                        onDuplicateAudio = {},
+                        onDeleteAudio = {},
+                        onTranscribeAudioToText = { clickedAudioId = it }
+                    )
+                }
+            }
+        }
+
+        waitForIdle()
+        onNodeWithText("Audio to Text (Auto Captions)").assertIsDisplayed().performClick()
+        assertTrue(clickedAudioId == "aud_tap_1")
+    }
+
+    @Test
     fun timelineCanvas_32sVideoAndAudio_areNotClampedToViewportWidth() = runComposeUiTest {
         val project = VideoProject(
             id = "p32",
