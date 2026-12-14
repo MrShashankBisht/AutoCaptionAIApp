@@ -490,21 +490,23 @@ class AndroidVideoPlayer(
         audioClips.forEach { audio ->
             val player = companionAudioPlayers[audio.id] ?: return@forEach
             val inWindow = timelineMs in audio.startMs until audio.endMs
-            if (inWindow && shouldPlay) {
+            if (inWindow) {
                 val offsetInClip = (timelineMs - audio.startMs).coerceAtLeast(0L)
                 if (abs(player.playbackParameters.speed - 1.0f) > 0.02f) {
                     player.setPlaybackSpeed(1.0f)
                 }
+                val tolerance = if (shouldPlay) PLAYBACK_DRIFT_TOLERANCE_MS else 40L
                 val lastSeek = companionAudioLastSeekMs[audio.id] ?: 0L
-                if (abs(player.currentPosition - offsetInClip) > PLAYBACK_DRIFT_TOLERANCE_MS &&
-                    nowMs - lastSeek > DRIFT_SEEK_COOLDOWN_MS
-                ) {
+                val canSeek = !shouldPlay || (nowMs - lastSeek > DRIFT_SEEK_COOLDOWN_MS)
+                if (abs(player.currentPosition - offsetInClip) > tolerance && canSeek) {
                     companionAudioLastSeekMs[audio.id] = nowMs
                     player.seekTo(offsetInClip)
                 }
                 player.volume = if (isGloballyMuted || audio.isMuted) 0f else computeAudioVolume(audio, offsetInClip)
-                if (!player.isPlaying) {
+                if (shouldPlay && !player.isPlaying) {
                     player.play()
+                } else if (!shouldPlay && player.isPlaying) {
+                    player.pause()
                 }
             } else if (player.isPlaying) {
                 player.pause()

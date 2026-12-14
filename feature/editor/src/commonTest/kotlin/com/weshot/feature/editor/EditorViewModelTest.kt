@@ -605,6 +605,101 @@ class EditorViewModelTest {
         assertTrue(vm.uiState.value.activeTool is EditorTool.Text)
     }
 
+    @Test
+    fun `transcribe parallel video overlay and apply multiple parallel video audio and text layers`() = runTest {
+        val repo = FakeProjectRepository()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = FakePlayerPort(),
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort(),
+            audioExtractor = object : AudioExtractorPort {
+                override suspend fun extractAudioFromVideo(
+                    sourceUri: String,
+                    outputId: String,
+                    title: String
+                ): Result<ExtractedAudioResult> = Result.success(
+                    ExtractedAudioResult("file:///$outputId.m4a", 5_000L, title)
+                )
+            },
+            autoCaptionPort = object : AutoCaptionPort {
+                override suspend fun generateCaptionsFromAudio(
+                    audioBytes: ByteArray,
+                    fileName: String,
+                    contentType: String,
+                    projectId: String?,
+                    languageMode: String,
+                    captionMode: CloudCaptionMode,
+                    stylePreset: String?,
+                    textStyleId: String?,
+                    onStatusUpdate: (String) -> Unit
+                ): Result<CloudTranscriptionJob> = Result.success(
+                    CloudTranscriptionJob(
+                        id = "job-ov-1",
+                        status = "COMPLETED",
+                        detectedLanguage = "en",
+                        engineTimelineJson = """
+                            {
+                              "schemaVersion": 1,
+                              "textLayers": [
+                                {"id":"ov_s_1","text":"Overlay line","startMs":0,"endMs":1500,"fontId":"oswald","fontSizeSp":28.0,"trackLane":0},
+                                {"id":"ov_w_1","text":"Overlay","startMs":0,"endMs":700,"fontId":"oswald","fontSizeSp":31.0,"trackLane":1},
+                                {"id":"ov_h_1","text":"CAPTIONS • EN","startMs":0,"endMs":2500,"fontId":"bebas_neue","fontSizeSp":22.0,"trackLane":2}
+                              ]
+                            }
+                        """.trimIndent()
+                    )
+                )
+            },
+            localMediaReader = object : LocalMediaReaderPort {
+                override suspend fun readBytes(uri: String): Result<ByteArray> = Result.success("m4a".encodeToByteArray())
+            },
+            nowEpochMs = { 15_000L }
+        )
+        advanceUntilIdle()
+
+        // 1. Add two parallel video overlays at playhead=2000ms -> distinct lanes & zIndex
+        vm.seekTo(2_000L)
+        val item = LocalMediaItem("m1", "file:///ov1.mp4", MediaType.VIDEO, 5_000L, 1080, 1920, 1L, "a1", "Cam")
+        vm.addVideoOverlayFromMedia(item)
+        vm.addVideoOverlayFromMedia(item.copy(id = "m2", uri = "file:///ov2.mp4"))
+        advanceUntilIdle()
+        val overlays = vm.uiState.value.project!!.videoOverlays
+        assertEquals(2, overlays.size)
+        assertEquals(setOf(0, 1), overlays.map { it.trackLane }.toSet())
+        assertTrue(overlays[1].zIndex > overlays[0].zIndex)
+
+        // 2. Add two parallel audio tracks at playhead=2000ms -> distinct lanes
+        vm.addBundledAudio(BundledAudioCatalog.MusicTracks.first())
+        vm.addBundledAudio(BundledAudioCatalog.SfxClips.first())
+        advanceUntilIdle()
+        val audios = vm.uiState.value.project!!.audioClips
+        assertEquals(2, audios.size)
+        assertEquals(setOf(0, 1), audios.map { it.trackLane }.toSet())
+
+        // 3. Add two manual parallel text layers -> distinct lanes & staggered Y
+        vm.addDefaultTextLayer()
+        vm.addDefaultTextLayer()
+        advanceUntilIdle()
+        val manualTexts = vm.uiState.value.project!!.textLayers
+        assertEquals(2, manualTexts.size)
+        assertEquals(setOf(0, 1), manualTexts.map { it.trackLane }.toSet())
+        assertTrue(manualTexts[0].offsetYNorm != manualTexts[1].offsetYNorm)
+
+        // 4. Transcribe selected video overlay -> auto-applies multi-layer captions aligned to overlay start (2000ms)
+        vm.selectOverlay(overlays[0].id)
+        vm.generateAutoCaptions(captionMode = CloudCaptionMode.MULTI_LAYER)
+        advanceUntilIdle()
+
+        val allTexts = vm.uiState.value.project!!.textLayers
+        assertEquals(5, allTexts.size)
+        val ovSentence = allTexts.first { it.id == "ov_s_1" }
+        assertEquals(2_000L, ovSentence.startMs)
+        assertEquals(3_500L, ovSentence.endMs)
+        assertEquals(setOf(0, 1, 2), allTexts.map { it.trackLane }.toSet())
+    }
+
     private class FakeTextStyleRepository : TextStyleRepository {
         private val rows = MutableStateFlow<List<SavedTextStyle>>(emptyList())
         override fun observeAllStyles(): Flow<List<SavedTextStyle>> = rows

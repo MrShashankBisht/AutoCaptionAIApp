@@ -22,12 +22,11 @@ import com.weshot.core.domain.port.MediaType
 import com.weshot.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -37,6 +36,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -179,9 +179,73 @@ class ProjectsAndMediaPickerViewModelTest {
         assertTrue(sync.syncCalls >= 1)
     }
 
+    @Test
+    fun projectsViewModel_handlesColdStartTicketCancellationDisabledAndFailures() = runTest {
+        // 1. Cold-start buffered callback: ticket emitted BEFORE ProjectsViewModel is created
+        val coldLauncher = FakeGoogleSignInPort().apply {
+            emitTicket("cold-start-ticket")
+        }
+        val coldAuth = FakeCloudAuthPort()
+        val coldVm = ProjectsViewModel(
+            projectRepository = InMemoryProjectRepository(),
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = coldAuth,
+            cloudSyncPort = FakeCloudSyncPort(),
+            googleSignInPort = coldLauncher
+        )
+        advanceUntilIdle()
+        assertEquals("google-acc-cold-start-ticket", coldVm.uiState.value.session?.accessToken)
+
+        // 2. access_denied cancellation maps to friendly message
+        coldLauncher.emitError("access_denied")
+        advanceUntilIdle()
+        assertEquals("Google sign-in was cancelled", coldVm.uiState.value.errorMessage)
+        assertFalse(coldVm.uiState.value.isAuthBusy)
+
+        // 3. Disabled server OAuth surfaces config message without launching browser
+        val disabledAuth = FakeCloudAuthPort().apply {
+            googleStatusResult = Result.success(GoogleOAuthStatus(enabled = false, message = "Google Sign-In disabled"))
+        }
+        val disabledLauncher = FakeGoogleSignInPort()
+        val disabledVm = ProjectsViewModel(
+            projectRepository = InMemoryProjectRepository(),
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = disabledAuth,
+            cloudSyncPort = FakeCloudSyncPort(),
+            googleSignInPort = disabledLauncher
+        )
+        advanceUntilIdle()
+        disabledVm.signInWithGoogle()
+        advanceUntilIdle()
+        assertEquals(0, disabledLauncher.launchCount)
+        assertEquals("Google Sign-In disabled", disabledVm.uiState.value.errorMessage)
+        assertFalse(disabledVm.uiState.value.isAuthBusy)
+
+        // 4. Ticket exchange failure resets busy flag and exposes error
+        val failAuth = FakeCloudAuthPort().apply {
+            completeTicketError = IllegalStateException("Invalid or expired Google login ticket")
+        }
+        val failLauncher = FakeGoogleSignInPort()
+        val failVm = ProjectsViewModel(
+            projectRepository = InMemoryProjectRepository(),
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = failAuth,
+            cloudSyncPort = FakeCloudSyncPort(),
+            googleSignInPort = failLauncher
+        )
+        advanceUntilIdle()
+        failVm.openAccountDialog()
+        failLauncher.emitTicket("expired-ticket")
+        advanceUntilIdle()
+        assertNull(failVm.uiState.value.session)
+        assertFalse(failVm.uiState.value.isAuthBusy)
+        assertEquals("Invalid or expired Google login ticket", failVm.uiState.value.errorMessage)
+        assertTrue(failVm.uiState.value.showAccountDialog)
+    }
+
     private class FakeGoogleSignInPort : GoogleSignInPort {
-        private val _tickets = MutableSharedFlow<Result<String>>(extraBufferCapacity = 4)
-        override val authCallbackTickets: SharedFlow<Result<String>> = _tickets.asSharedFlow()
+        private val _tickets = Channel<Result<String>>(Channel.BUFFERED)
+        override val authCallbackTickets: Flow<Result<String>> = _tickets.receiveAsFlow()
         var launchCount = 0
 
         override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> {
@@ -190,17 +254,25 @@ class ProjectsAndMediaPickerViewModelTest {
         }
 
         fun emitTicket(ticket: String) {
-            _tickets.tryEmit(Result.success(ticket))
+            _tickets.trySend(Result.success(ticket))
+        }
+
+        fun emitError(message: String) {
+            _tickets.trySend(Result.failure(IllegalStateException(message)))
         }
     }
 
     private class FakeCloudAuthPort : CloudAuthPort {
         override val sessionState = MutableStateFlow<AuthSession?>(null)
-        override suspend fun restoreSession(): AuthSession? = sessionState.value
-        override suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> =
+        var googleStatusResult: Result<GoogleOAuthStatus> =
             Result.success(GoogleOAuthStatus(enabled = true, message = "Ready"))
+        var completeTicketError: Throwable? = null
+
+        override suspend fun restoreSession(): AuthSession? = sessionState.value
+        override suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> = googleStatusResult
 
         override suspend fun completeGoogleTicket(ticket: String): Result<AuthSession> {
+            completeTicketError?.let { return Result.failure(it) }
             val session = AuthSession(
                 accessToken = "google-acc-$ticket",
                 refreshToken = "google-ref",

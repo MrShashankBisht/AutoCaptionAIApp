@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -318,70 +319,72 @@ fun VideoOverlayCanvas(
         }
 
         visibleOverlays.forEach { overlay ->
-            val ovEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
-            val timeOffsetMs = (currentPositionMs - overlay.timelineStartMs)
-                .coerceIn(0L, ovEffDur)
-            val evaluated = evaluateKeyframes.evaluate(
-                keyframes = overlay.keyframes,
-                timeOffsetMs = timeOffsetMs,
-                fallback = overlay.baseTransform()
-            )
-            val isSelected = showSelection && overlay.id == selectedOverlayId
-            val baseWidthDp = maxWidth * evaluated.scale
-            val baseHeightDp = baseWidthDp * (16f / 9f)
-            val baseWidthPx = with(density) { baseWidthDp.toPx() }
-            val baseHeightPx = with(density) { baseHeightDp.toPx() }
-            val centerX = evaluated.offsetXNorm * canvasSize.width
-            val centerY = evaluated.offsetYNorm * canvasSize.height
-            val cornerRadiusDp = minOf(baseWidthDp, baseHeightDp) * overlay.cornerRadiusNorm
+            key(overlay.id) {
+                val ovEffDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+                val timeOffsetMs = (currentPositionMs - overlay.timelineStartMs)
+                    .coerceIn(0L, ovEffDur)
+                val evaluated = evaluateKeyframes.evaluate(
+                    keyframes = overlay.keyframes,
+                    timeOffsetMs = timeOffsetMs,
+                    fallback = overlay.baseTransform()
+                )
+                val isSelected = showSelection && overlay.id == selectedOverlayId
+                val baseWidthDp = maxWidth * evaluated.scale
+                val baseHeightDp = baseWidthDp * (16f / 9f)
+                val baseWidthPx = with(density) { baseWidthDp.toPx() }
+                val baseHeightPx = with(density) { baseHeightDp.toPx() }
+                val centerX = evaluated.offsetXNorm * canvasSize.width
+                val centerY = evaluated.offsetYNorm * canvasSize.height
+                val cornerRadiusDp = minOf(baseWidthDp, baseHeightDp) * overlay.cornerRadiusNorm
 
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (centerX - baseWidthPx / 2f).roundToInt(),
-                            y = (centerY - baseHeightPx / 2f).roundToInt()
-                        )
-                    }
-                    .size(width = baseWidthDp, height = baseHeightDp)
-                    .graphicsLayer {
-                        rotationZ = evaluated.rotationDeg
-                        alpha = evaluated.opacity
-                    }
-            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(cornerRadiusDp))
-                        .background(colors.backgroundScrimDark.copy(alpha = 0.25f))
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(1.5.dp, colors.accentPurple, RoundedCornerShape(cornerRadiusDp))
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .offset {
+                            IntOffset(
+                                x = (centerX - baseWidthPx / 2f).roundToInt(),
+                                y = (centerY - baseHeightPx / 2f).roundToInt()
+                            )
+                        }
+                        .size(width = baseWidthDp, height = baseHeightDp)
+                        .graphicsLayer {
+                            rotationZ = evaluated.rotationDeg
+                            alpha = evaluated.opacity
+                        }
                 ) {
-                    overlaySurface(overlay.id, Modifier.fillMaxSize())
-                }
-
-                if (isSelected && !overlay.isLocked) {
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = 8.dp, y = 8.dp)
-                            .size(18.dp)
-                            .clip(shapes.circle)
-                            .background(colors.accentPurple)
-                            .border(1.5.dp, colors.borderWhite, shapes.circle)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(cornerRadiusDp))
+                            .background(colors.backgroundScrimDark.copy(alpha = 0.25f))
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(1.5.dp, colors.accentPurple, RoundedCornerShape(cornerRadiusDp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
-                        Icon(
-                            imageVector = Lucide.Maximize2,
-                            contentDescription = "Resize overlay",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(10.dp)
-                        )
+                        overlaySurface(overlay.id, Modifier.fillMaxSize())
+                    }
+
+                    if (isSelected && !overlay.isLocked) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 8.dp, y = 8.dp)
+                                .size(18.dp)
+                                .clip(shapes.circle)
+                                .background(colors.accentPurple)
+                                .border(1.5.dp, colors.borderWhite, shapes.circle)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Maximize2,
+                                contentDescription = "Resize overlay",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
                     }
                 }
             }

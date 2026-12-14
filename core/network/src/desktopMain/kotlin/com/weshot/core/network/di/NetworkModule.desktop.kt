@@ -9,8 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -70,7 +70,7 @@ private class DesktopFileTokenStorage : TokenStorage {
 private class DesktopGoogleSignInLauncher(
     private val callbackBus: GoogleOAuthCallbackBus
 ) : GoogleSignInPort {
-    override val authCallbackTickets: SharedFlow<Result<String>> = callbackBus.tickets
+    override val authCallbackTickets: Flow<Result<String>> = callbackBus.tickets
 
     override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> = runCatching {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

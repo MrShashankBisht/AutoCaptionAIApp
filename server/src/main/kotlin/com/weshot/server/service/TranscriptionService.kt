@@ -141,11 +141,13 @@ class TranscriptionService(
                 status = TranscriptionStatus.UPLOADING
             }
 
+            // Never forward WESHOT's internal project UUID as Whisper Studio's project_id;
+            // Whisper Studio resolves the caller's default project when omitted.
             val uploadResp = whisperStudioClient.uploadAudio(
                 audioBytes = audioBytes,
                 filename = filename,
                 contentType = contentType,
-                projectId = job.projectId,
+                projectId = null,
                 userJwt = userJwt
             )
             val mediaFileId = uploadResp.resolvedMediaFileId()

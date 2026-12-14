@@ -76,7 +76,23 @@ class ApplyEngineTimelineUseCase(
         val convertedCaptions = response.captions.mapIndexed { idx, caption ->
             captionToTextLayer(caption = caption, index = idx, timestampMs = updatedAtEpochMs)
         }
-        val incomingText = (response.textLayers + convertedCaptions)
+        val sanitizedTextLayers = response.textLayers.mapIndexed { idx, layer ->
+            val safeStart = layer.startMs.coerceAtLeast(0L)
+            val safeEnd = layer.endMs.coerceAtLeast(safeStart + 80L)
+            layer.copy(
+                id = layer.id.ifBlank { "engine_txt_${updatedAtEpochMs}_${idx + 1}" },
+                text = layer.text.ifBlank { " " },
+                startMs = safeStart,
+                endMs = safeEnd,
+                fontId = layer.fontId.ifBlank { TextLayer.DEFAULT_FONT_ID },
+                fontSizeSp = layer.fontSizeSp.coerceIn(8f, 120f),
+                lineHeightMultiplier = layer.lineHeightMultiplier.coerceAtLeast(0.5f),
+                opacity = layer.opacity.coerceIn(0f, 1f),
+                scale = layer.scale.coerceIn(0.2f, 5.0f),
+                trackLane = layer.trackLane.coerceAtLeast(0)
+            )
+        }
+        val incomingText = (sanitizedTextLayers + convertedCaptions)
 
         val nextTextLayers = when (mode) {
             EngineApplyMode.MERGE -> mergeById(project.textLayers, incomingText) { it.id }

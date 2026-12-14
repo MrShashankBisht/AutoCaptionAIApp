@@ -5,12 +5,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.test.web.client.MockRestServiceServer
 import org.springframework.test.web.client.match.MockRestRequestMatchers.header
 import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withCreatedEntity
+import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.web.client.RestClient
 import java.net.URI
@@ -187,6 +189,105 @@ class WhisperStudioClientTest {
         val detail = client.getTranscriptionJob(jobId, userJwt = userJwt)
         assertEquals("completed", detail.status)
         client.getSegmentsByResult(resultId, userJwt = userJwt)
+        mockServer.verify()
+    }
+
+    @Test
+    fun `prefers configured api key over forwarded user JWT`() {
+        val builder = RestClient.builder()
+        val mockServer = MockRestServiceServer.bindTo(builder).build()
+        val client = HttpWhisperStudioClient(
+            properties = WhisperProperties(
+                baseUrl = "http://whisper.test/api/v1",
+                apiKey = "ws_live_server_key"
+            ),
+            whisperRestClientBuilder = builder
+        )
+
+        val jobId = UUID.randomUUID()
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions/$jobId"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("X-API-Key", "ws_live_server_key"))
+            .andRespond(
+                withSuccess(
+                    """{"id":"$jobId","status":"completed"}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+
+        val detail = client.getTranscriptionJob(jobId, userJwt = "weshot-hs256-user-jwt")
+        assertEquals("completed", detail.status)
+        mockServer.verify()
+    }
+
+    @Test
+    fun `prefers service login over forwarded user JWT and refreshes expired token on 401`() {
+        val builder = RestClient.builder()
+        val mockServer = MockRestServiceServer.bindTo(builder).build()
+        val client = HttpWhisperStudioClient(
+            properties = WhisperProperties(
+                baseUrl = "http://whisper.test/api/v1",
+                serviceEmail = "svc@weshot.app",
+                servicePassword = "secret"
+            ),
+            whisperRestClientBuilder = builder
+        )
+
+        val jobId = UUID.randomUUID()
+        mockServer.expect(requestTo("http://whisper.test/api/v1/auth/login"))
+            .andExpect(method(HttpMethod.POST))
+            .andRespond(
+                withSuccess(
+                    """{"access_token":"stale-whisper-jwt","expires_in_sec":900}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions/$jobId"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer stale-whisper-jwt"))
+            .andRespond(withStatus(HttpStatus.UNAUTHORIZED))
+        mockServer.expect(requestTo("http://whisper.test/api/v1/auth/login"))
+            .andExpect(method(HttpMethod.POST))
+            .andRespond(
+                withSuccess(
+                    """{"access_token":"fresh-whisper-jwt","expires_in_sec":900}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions/$jobId"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer fresh-whisper-jwt"))
+            .andRespond(
+                withSuccess(
+                    """{"id":"$jobId","status":"completed"}""",
+                    MediaType.APPLICATION_JSON
+                )
+            )
+
+        val detail = client.getTranscriptionJob(jobId, userJwt = "weshot-hs256-user-jwt")
+        assertEquals("completed", detail.status)
+        mockServer.verify()
+    }
+
+    @Test
+    fun `reports clear configuration guidance when forwarded user JWT receives 401`() {
+        val builder = RestClient.builder()
+        val mockServer = MockRestServiceServer.bindTo(builder).build()
+        val client = HttpWhisperStudioClient(
+            properties = WhisperProperties(baseUrl = "http://whisper.test/api/v1"),
+            whisperRestClientBuilder = builder
+        )
+
+        val jobId = UUID.randomUUID()
+        mockServer.expect(requestTo("http://whisper.test/api/v1/transcriptions/$jobId"))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(header("Authorization", "Bearer weshot-hs256-user-jwt"))
+            .andRespond(withStatus(HttpStatus.UNAUTHORIZED))
+
+        val error = assertThrows(WhisperIntegrationException::class.java) {
+            client.getTranscriptionJob(jobId, userJwt = "weshot-hs256-user-jwt")
+        }
+        assertEquals(true, error.message?.contains("WHISPER_API_KEY") == true)
         mockServer.verify()
     }
 

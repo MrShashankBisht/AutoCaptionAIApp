@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -381,34 +382,36 @@ fun TextOverlayCanvas(
 
         // 2. Render each visible text layer at evaluated keyframe coordinates with transform + selection frame
         visibleLayers.forEach { layer ->
-            val isSelected = showSelection && layer.id == selectedLayerId
-            val timeOffsetMs = (currentPositionMs - layer.startMs).coerceIn(0L, layer.durationMs)
-            val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, layer.baseTransform())
-            val boxSize = layerSizes[layer.id] ?: IntSize.Zero
-            val centerX = evaluated.offsetXNorm * canvasSize.width
-            val centerY = evaluated.offsetYNorm * canvasSize.height
+            key(layer.id) {
+                val isSelected = showSelection && layer.id == selectedLayerId
+                val timeOffsetMs = (currentPositionMs - layer.startMs).coerceIn(0L, layer.durationMs)
+                val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, layer.baseTransform())
+                val boxSize = layerSizes[layer.id] ?: IntSize.Zero
+                val centerX = evaluated.offsetXNorm * canvasSize.width
+                val centerY = evaluated.offsetYNorm * canvasSize.height
 
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (centerX - boxSize.width / 2f).roundToInt(),
-                            y = (centerY - boxSize.height / 2f).roundToInt()
-                        )
-                    }
-                    .onSizeChanged { measured ->
-                        layerSizes[layer.id] = measured
-                    }
-                    .graphicsLayer {
-                        scaleX = evaluated.scale
-                        scaleY = evaluated.scale
-                        rotationZ = evaluated.rotationDeg
-                    }
-            ) {
-                StyledTextLayerContent(
-                    layer = layer.copy(opacity = evaluated.opacity),
-                    isSelected = isSelected
-                )
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (centerX - boxSize.width / 2f).roundToInt(),
+                                y = (centerY - boxSize.height / 2f).roundToInt()
+                            )
+                        }
+                        .onSizeChanged { measured ->
+                            layerSizes[layer.id] = measured
+                        }
+                        .graphicsLayer {
+                            scaleX = evaluated.scale
+                            scaleY = evaluated.scale
+                            rotationZ = evaluated.rotationDeg
+                        }
+                ) {
+                    StyledTextLayerContent(
+                        layer = layer.copy(opacity = evaluated.opacity),
+                        isSelected = isSelected
+                    )
+                }
             }
         }
 

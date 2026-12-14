@@ -610,7 +610,9 @@ internal fun WidescreenEditorWorkspace(
                 pixelsPerMs = state.timelinePixelsPerMs,
                 onPixelsPerMsChange = viewModel::updateTimelineZoom,
                 canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
-                canAutoCaption = state.selectedAudioClip != null || state.selectedClip != null,
+                canAutoCaption = state.selectedAudioClip != null ||
+                    state.selectedOverlay != null ||
+                    state.selectedClip != null,
                 isAutoCaptionRunning = state.isAutoCaptionRunning,
                 isSelectedLocked = state.isSelectedItemLocked,
                 hasSelectedItem = state.hasSelectedTimelineItem,

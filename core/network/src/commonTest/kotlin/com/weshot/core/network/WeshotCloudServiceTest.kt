@@ -13,6 +13,7 @@ import com.weshot.core.domain.port.AutoSyncStatus
 import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.repository.TextStyleRepository
+import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.InMemoryTokenStorage
 import com.weshot.core.network.auth.SessionTokenStore
 import com.weshot.core.network.client.WeshotApiClient
@@ -29,6 +30,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WeshotCloudServiceTest {
@@ -436,5 +440,96 @@ class WeshotCloudServiceTest {
         } finally {
             testSyncScope.cancel()
         }
+    }
+
+    @Test
+    fun `concurrent 401 refresh rotates once and revoked refresh clears expired session`() = runTest {
+        var refreshCalls = 0
+        var shouldFailRefresh = false
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+
+        val mockEngine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/api/v1/auth/google/complete") -> {
+                    respond(
+                        content = """{"accessToken":"acc-1","refreshToken":"ref-1","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders
+                    )
+                }
+                path.endsWith("/api/v1/auth/refresh") -> {
+                    refreshCalls++
+                    if (shouldFailRefresh) {
+                        respond(
+                            content = """{"title":"Unauthorized","status":401,"detail":"Refresh token has expired or been revoked"}""",
+                            status = HttpStatusCode.Unauthorized,
+                            headers = jsonHeaders
+                        )
+                    } else {
+                        respond(
+                            content = """{"accessToken":"acc-2","refreshToken":"ref-2","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
+                            status = HttpStatusCode.OK,
+                            headers = jsonHeaders
+                        )
+                    }
+                }
+                path.endsWith("/api/v1/users/me") -> {
+                    val authHeader = request.headers[HttpHeaders.Authorization]
+                    if (authHeader == "Bearer acc-2" && !shouldFailRefresh) {
+                        respond(
+                            content = """{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}""",
+                            status = HttpStatusCode.OK,
+                            headers = jsonHeaders
+                        )
+                    } else {
+                        respond(
+                            content = """{"title":"Unauthorized","status":401,"detail":"Expired"}""",
+                            status = HttpStatusCode.Unauthorized,
+                            headers = jsonHeaders
+                        )
+                    }
+                }
+                else -> error("Unexpected request: ${request.method} $path")
+            }
+        }
+
+        val tokenStore = SessionTokenStore(InMemoryTokenStorage())
+        val apiClient = WeshotApiClient(
+            httpClient = createWeshotHttpClient(mockEngine),
+            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/weshot-dev", "development"),
+            tokenStore = tokenStore
+        )
+        val cloudService = WeshotCloudService(
+            apiClient = apiClient,
+            tokenStore = tokenStore,
+            projectRepository = FakeProjectRepo(),
+            textStyleRepository = FakeTextStyleRepo(),
+            syncScope = backgroundScope,
+            autoSyncDebounceMs = 0L
+        )
+
+        cloudService.completeGoogleTicket("ticket-1").getOrThrow()
+
+        // Concurrent 401s must only trigger one refresh rotation
+        val results = listOf(
+            async { cloudService.refreshProfile() },
+            async { cloudService.refreshProfile() }
+        ).awaitAll()
+        assertTrue(results.all { it.isSuccess })
+        assertEquals(1, refreshCalls)
+        assertEquals("acc-2", cloudService.sessionState.value?.accessToken)
+
+        // When refresh fails with 401, session is cleared instead of staying stuck signed-in
+        shouldFailRefresh = true
+        val expiredResult = runCatching { apiClient.getMyProfile() }
+        assertTrue(expiredResult.isFailure)
+        assertNull(cloudService.sessionState.value)
+
+        // GoogleOAuthCallbackBus buffers cold-start emissions before subscription
+        val bus = GoogleOAuthCallbackBus()
+        bus.emitTicket("pre-sub-ticket")
+        val firstEvent = bus.tickets.first()
+        assertEquals("pre-sub-ticket", firstEvent.getOrNull())
     }
 }

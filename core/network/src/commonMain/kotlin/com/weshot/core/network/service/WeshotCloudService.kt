@@ -218,11 +218,20 @@ class WeshotCloudService(
     }
 
     override suspend fun logout(): Result<Unit> = runCatching {
+        autoSyncJob?.cancel()
         val refreshToken = tokenStore.currentSession()?.refreshToken
         if (!refreshToken.isNullOrBlank()) {
             runCatching { apiClient.logout(refreshToken) }
         }
         tokenStore.clearAll()
+        val pending = countPendingLocalChanges()
+        _syncState.update {
+            it.copy(
+                pendingChangesCount = pending,
+                status = if (it.isOnline) AutoSyncStatus.IDLE else AutoSyncStatus.OFFLINE_QUEUED,
+                lastMessage = null
+            )
+        }
     }
 
     override suspend fun syncAll(): Result<CloudSyncSummary> = syncMutex.withLock {
@@ -305,44 +314,63 @@ class WeshotCloudService(
                     )
                     pushed++
                 } catch (ex: WeshotApiException) {
-                    if (ex.statusCode == 409) {
-                        conflicts++
-                        val remoteLatest = apiClient.getProject(meta.remoteId!!)
-                        val remoteTs = parseRemoteTimestampMs(remoteLatest)
-                        if (project.updatedAtEpochMs >= remoteTs) {
-                            val forced = apiClient.updateProject(
-                                projectId = remoteLatest.id,
-                                request = UpdateProjectRequestDto(
+                    when (ex.statusCode) {
+                        409 -> {
+                            conflicts++
+                            val remoteLatest = apiClient.getProject(meta.remoteId!!)
+                            val remoteTs = parseRemoteTimestampMs(remoteLatest)
+                            if (project.updatedAtEpochMs >= remoteTs) {
+                                val forced = apiClient.updateProject(
+                                    projectId = remoteLatest.id,
+                                    request = UpdateProjectRequestDto(
+                                        title = project.title,
+                                        projectJson = projectJson,
+                                        expectedVersion = remoteLatest.version,
+                                        clientUpdatedAt = projectUpdatedIso,
+                                        assets = assets
+                                    )
+                                )
+                                projectRepository.markProjectSynced(
+                                    projectId = project.id,
+                                    remoteId = forced.id,
+                                    remoteVersion = forced.version,
+                                    syncedAtEpochMs = nowMs
+                                )
+                                pushed++
+                            } else {
+                                val remoteDomain = runCatching {
+                                    weshotNetworkJson.decodeFromString<VideoProject>(remoteLatest.projectJson)
+                                }.getOrNull()
+                                if (remoteDomain != null) {
+                                    projectRepository.upsertSyncedFromRemote(
+                                        project = remoteDomain.copy(id = project.id),
+                                        remoteId = remoteLatest.id,
+                                        remoteVersion = remoteLatest.version,
+                                        syncedAtEpochMs = nowMs
+                                    )
+                                    pulled++
+                                }
+                            }
+                        }
+                        403, 404 -> {
+                            // Remote project was deleted or belongs to a previous signed-in account; recreate for active user.
+                            val recreated = apiClient.createProject(
+                                CreateProjectRequestDto(
                                     title = project.title,
                                     projectJson = projectJson,
-                                    expectedVersion = remoteLatest.version,
                                     clientUpdatedAt = projectUpdatedIso,
                                     assets = assets
                                 )
                             )
                             projectRepository.markProjectSynced(
                                 projectId = project.id,
-                                remoteId = forced.id,
-                                remoteVersion = forced.version,
+                                remoteId = recreated.id,
+                                remoteVersion = recreated.version,
                                 syncedAtEpochMs = nowMs
                             )
                             pushed++
-                        } else {
-                            val remoteDomain = runCatching {
-                                weshotNetworkJson.decodeFromString<VideoProject>(remoteLatest.projectJson)
-                            }.getOrNull()
-                            if (remoteDomain != null) {
-                                projectRepository.upsertSyncedFromRemote(
-                                    project = remoteDomain.copy(id = project.id),
-                                    remoteId = remoteLatest.id,
-                                    remoteVersion = remoteLatest.version,
-                                    syncedAtEpochMs = nowMs
-                                )
-                                pulled++
-                            }
                         }
-                    } else {
-                        throw ex
+                        else -> throw ex
                     }
                 }
             }

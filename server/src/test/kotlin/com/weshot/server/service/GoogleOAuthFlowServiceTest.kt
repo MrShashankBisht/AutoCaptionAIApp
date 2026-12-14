@@ -114,4 +114,30 @@ class GoogleOAuthFlowServiceTest {
             service.exchangeTicket(ticket)
         }
     }
+
+    @Test
+    fun `flavor redirect URIs and error cancellation redirect work while invalid redirects are rejected`() {
+        val service = GoogleOAuthFlowService(
+            oauth2AuthService = oauth2AuthService,
+            jwtTokenProvider = jwtTokenProvider,
+            googleClientId = "real-google-client-id",
+            googleClientSecret = "real-google-client-secret"
+        )
+        val serverCallback = "https://www.shashankbisht.com/weshot-dev/api/v1/auth/google/callback"
+        val devUrl = service.buildAuthorizationRedirect("weshot://auth/callback/development", serverCallback)
+        val stateParam = devUrl.rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+            .let { URLDecoder.decode(it, StandardCharsets.UTF_8) }
+
+        val cancelledRedirect = service.handleCallback(code = null, state = stateParam, error = "access_denied")
+        assertEquals("weshot", cancelledRedirect.scheme)
+        assertEquals("auth", cancelledRedirect.host)
+        assertEquals("/callback/development", cancelledRedirect.path)
+        assertTrue(cancelledRedirect.rawQuery.contains("error=access_denied"))
+
+        assertThrows(InvalidRequestException::class.java) {
+            service.buildAuthorizationRedirect("https://evil.example.com/steal", serverCallback)
+        }
+    }
 }

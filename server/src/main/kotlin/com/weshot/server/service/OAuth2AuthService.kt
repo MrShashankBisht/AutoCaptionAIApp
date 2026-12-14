@@ -50,7 +50,9 @@ class OAuth2AuthService(
 
         val user = if (existingLink != null) {
             existingLink.user.apply {
-                displayName = verified.displayName
+                if (displayName.isBlank()) {
+                    displayName = verified.displayName
+                }
                 if (verified.avatarUrl != null && avatarUrl == null) {
                     avatarUrl = verified.avatarUrl
                 }

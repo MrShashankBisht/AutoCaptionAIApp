@@ -279,20 +279,27 @@ class WeshotApiClient(
     }
 
     private suspend fun tryRefreshSession(failedAccessToken: String): AuthSession? {
-        return tokenStore.withRefreshLock {
-            val latest = tokenStore.currentSession() ?: return@withRefreshLock null
+        return tokenStore.refreshSessionLocked { latest, persist ->
+            if (latest == null) {
+                return@refreshSessionLocked null
+            }
             if (latest.accessToken != failedAccessToken) {
-                return@withRefreshLock latest
+                return@refreshSessionLocked latest
             }
-            val refreshedDto = runCatching { refreshTokens(latest.refreshToken) }.getOrNull()
-            if (refreshedDto == null) {
-                return@withRefreshLock null
+            try {
+                val refreshedDto = refreshTokens(latest.refreshToken)
+                val nextSession = refreshedDto.toDomain()
+                persist(nextSession)
+                nextSession
+            } catch (ex: WeshotApiException) {
+                if (ex.statusCode == 401 || ex.statusCode == 403) {
+                    persist(null)
+                }
+                null
+            } catch (_: Throwable) {
+                // Keep stored session on transient network/5xx errors so offline/retry continues working.
+                null
             }
-            val nextSession = refreshedDto.toDomain()
-            // Update session without re-acquiring mutex since we hold it
-            nextSession
-        }?.also { nextSession ->
-            tokenStore.saveSession(nextSession)
         }
     }
 

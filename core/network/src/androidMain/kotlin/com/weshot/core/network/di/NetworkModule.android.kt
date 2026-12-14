@@ -6,12 +6,13 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import com.weshot.core.domain.model.AppEnvironmentConfig
 import com.weshot.core.domain.port.GoogleSignInPort
 import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
@@ -33,12 +34,18 @@ private class SharedPreferencesTokenStorage(
 
 private class AndroidGoogleSignInLauncher(
     private val context: Context,
-    private val callbackBus: GoogleOAuthCallbackBus
+    private val callbackBus: GoogleOAuthCallbackBus,
+    private val environmentConfig: AppEnvironmentConfig
 ) : GoogleSignInPort {
-    override val authCallbackTickets: SharedFlow<Result<String>> = callbackBus.tickets
+    override val authCallbackTickets: Flow<Result<String>> = callbackBus.tickets
 
     override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> = runCatching {
-        val encodedRedirect = Uri.encode("weshot://auth/callback")
+        val callbackPath = if (environmentConfig.envName == "production") {
+            "/callback"
+        } else {
+            "/callback/${environmentConfig.envName}"
+        }
+        val encodedRedirect = Uri.encode("weshot://auth$callbackPath")
         val url = "${apiBaseUrl.trimEnd('/')}/api/v1/auth/google/start?redirect_uri=$encodedRedirect"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -92,6 +99,12 @@ private class AndroidNetworkConnectivityMonitor(
 
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { SharedPreferencesTokenStorage(get()) }
-    single<GoogleSignInPort> { AndroidGoogleSignInLauncher(get(), get()) }
+    single<GoogleSignInPort> {
+        AndroidGoogleSignInLauncher(
+            context = get(),
+            callbackBus = get(),
+            environmentConfig = getOrNull<AppEnvironmentConfig>() ?: AppEnvironmentConfig()
+        )
+    }
     single<NetworkConnectivityPort> { AndroidNetworkConnectivityMonitor(get()) }
 }

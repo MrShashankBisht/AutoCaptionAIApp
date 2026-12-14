@@ -845,8 +845,16 @@ class EditorViewModel(
                     )
                     val latest = store.currentProject
                     val mutedProject = updateClipInProject(latest, clip.id) { it.copy(isMuted = true) }
+                    val lane = nextAvailableLane(
+                        items = mutedProject.audioClips,
+                        startMs = startMs,
+                        endMs = endMs,
+                        laneOf = { it.trackLane },
+                        rangeOf = { it.startMs to it.endMs }
+                    )
+                    val placedAudio = audioClip.copy(trackLane = lane)
                     val updated = mutedProject.copy(
-                        audioClips = mutedProject.audioClips + audioClip,
+                        audioClips = mutedProject.audioClips + placedAudio,
                         updatedAtEpochMs = nowEpochMs()
                     )
                     _uiState.update {
@@ -854,7 +862,7 @@ class EditorViewModel(
                             selectedClipId = null,
                             selectedOverlayId = null,
                             selectedTextLayerId = null,
-                            selectedAudioClipId = audioClip.id,
+                            selectedAudioClipId = placedAudio.id,
                             statusMessage = "Audio extracted to parallel track"
                         )
                     }
@@ -910,8 +918,16 @@ class EditorViewModel(
                     val mutedProject = updateVideoOverlay.updateOverlay(latest, overlay.id, nowEpochMs()) {
                         it.copy(isMuted = true)
                     }.getOrElse { latest }
+                    val lane = nextAvailableLane(
+                        items = mutedProject.audioClips,
+                        startMs = startMs,
+                        endMs = endMs,
+                        laneOf = { it.trackLane },
+                        rangeOf = { it.startMs to it.endMs }
+                    )
+                    val placedAudio = audioClip.copy(trackLane = lane)
                     val updated = mutedProject.copy(
-                        audioClips = mutedProject.audioClips + audioClip,
+                        audioClips = mutedProject.audioClips + placedAudio,
                         updatedAtEpochMs = nowEpochMs()
                     )
                     _uiState.update {
@@ -919,7 +935,7 @@ class EditorViewModel(
                             selectedClipId = null,
                             selectedOverlayId = null,
                             selectedTextLayerId = null,
-                            selectedAudioClipId = audioClip.id,
+                            selectedAudioClipId = placedAudio.id,
                             statusMessage = "Overlay audio extracted to parallel track"
                         )
                     }
@@ -1223,8 +1239,20 @@ class EditorViewModel(
         val totalMs = evaluateSpeedCurve.totalProjectDurationMs(store.currentProject).coerceAtLeast(2_000L)
         val startMs = playbackState.value.positionMs.coerceIn(0L, (totalMs - VideoOverlay.MIN_DURATION_MS).coerceAtLeast(0L))
         val sourceDur = item.durationMs.coerceAtLeast(VideoOverlay.MIN_DURATION_MS)
-        val count = store.currentProject.videoOverlays.size + 1
+        val existingOverlays = store.currentProject.videoOverlays
+        val count = existingOverlays.size + 1
         val offsetShift = ((count - 1) % 4) * 0.06f
+        val lane = nextAvailableLane(
+            items = existingOverlays,
+            startMs = startMs,
+            endMs = startMs + sourceDur,
+            laneOf = { it.trackLane },
+            rangeOf = {
+                val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(it)
+                it.timelineStartMs to (it.timelineStartMs + effDur)
+            }
+        )
+        val nextZ = (existingOverlays.maxOfOrNull { it.zIndex } ?: -1) + 1
 
         val overlay = VideoOverlay(
             id = nextId("overlay"),
@@ -1237,7 +1265,9 @@ class EditorViewModel(
             offsetXNorm = (0.5f + offsetShift - 0.08f).coerceIn(0.2f, 0.8f),
             offsetYNorm = (0.5f + offsetShift - 0.08f).coerceIn(0.2f, 0.8f),
             scale = 0.45f,
-            volume = 0.85f
+            volume = 0.85f,
+            zIndex = nextZ,
+            trackLane = lane
         )
 
         val updated = updateVideoOverlay.addOverlay(
@@ -1535,17 +1565,30 @@ class EditorViewModel(
 
     fun addDefaultTextLayer() {
         val store = historyStore ?: return
-        val totalMs = evaluateSpeedCurve.totalProjectDurationMs(store.currentProject).coerceAtLeast(2_000L)
+        val currentProject = store.currentProject
+        val totalMs = evaluateSpeedCurve.totalProjectDurationMs(currentProject).coerceAtLeast(2_000L)
         val startMs = playbackState.value.positionMs.coerceIn(0L, (totalMs - TextLayer.MIN_DURATION_MS).coerceAtLeast(0L))
         val endMs = (startMs + 4_000L).coerceAtMost(totalMs).coerceAtLeast(startMs + TextLayer.MIN_DURATION_MS)
+        val overlappingCount = currentProject.textLayers.count { it.startMs < endMs && startMs < it.endMs }
+        val lane = nextAvailableLane(
+            items = currentProject.textLayers,
+            startMs = startMs,
+            endMs = endMs,
+            laneOf = { it.trackLane },
+            rangeOf = { it.startMs to it.endMs }
+        )
+        val ySlots = floatArrayOf(0.50f, 0.36f, 0.64f, 0.24f, 0.76f)
+        val offsetY = ySlots[overlappingCount % ySlots.size]
         val newLayer = TextLayer(
             id = nextId("text"),
             text = "Title",
             startMs = startMs,
-            endMs = endMs
+            endMs = endMs,
+            offsetYNorm = offsetY,
+            trackLane = lane
         )
         val updated = updateTextLayer.addTextLayer(
-            project = store.currentProject,
+            project = currentProject,
             layer = newLayer,
             updatedAtEpochMs = nowEpochMs()
         )
@@ -1877,12 +1920,39 @@ class EditorViewModel(
             _uiState.update { it.copy(errorMessage = "Audio extractor unavailable on this device") }
             return
         }
+        val selectedOverlay = _uiState.value.selectedOverlay
+        if (selectedOverlay != null) {
+            val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(selectedOverlay)
+            launchAudioToTextPipeline(
+                captionMode = captionMode,
+                stylePreset = stylePreset,
+                savedStyleId = savedStyleId,
+                languageMode = languageMode,
+                initialStatus = "Extracting audio from overlay...",
+                prepareAudio = {
+                    val extracted = extractor.extractAudioFromVideo(
+                        sourceUri = selectedOverlay.sourceUri,
+                        outputId = "ai_ov_${nowEpochMs()}",
+                        title = "${selectedOverlay.title} Audio"
+                    ).getOrThrow()
+                    AudioTranscriptionSource(
+                        audioUri = extracted.audioUri,
+                        timelineOffsetMs = selectedOverlay.timelineStartMs,
+                        sourceWindowStartMs = selectedOverlay.trimStartMs,
+                        sourceWindowDurationMs = selectedOverlay.trimmedDurationMs,
+                        effectiveWindowDurationMs = effDur
+                    )
+                }
+            )
+            return
+        }
         val targetClip = _uiState.value.selectedClip ?: store.currentProject.clips.firstOrNull()
         if (targetClip == null) {
             _uiState.update { it.copy(errorMessage = "Add a video or audio clip before generating captions") }
             return
         }
 
+        val effClipDur = evaluateSpeedCurve.calculateEffectiveDurationMs(targetClip)
         launchAudioToTextPipeline(
             captionMode = captionMode,
             stylePreset = stylePreset,
@@ -1899,7 +1969,8 @@ class EditorViewModel(
                     audioUri = extracted.audioUri,
                     timelineOffsetMs = targetClip.timelineStartMs,
                     sourceWindowStartMs = targetClip.trimStartMs,
-                    sourceWindowDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(targetClip)
+                    sourceWindowDurationMs = targetClip.sourceTrimmedDurationMs,
+                    effectiveWindowDurationMs = effClipDur
                 )
             }
         )
@@ -1909,7 +1980,8 @@ class EditorViewModel(
         val audioUri: String,
         val timelineOffsetMs: Long,
         val sourceWindowStartMs: Long,
-        val sourceWindowDurationMs: Long?
+        val sourceWindowDurationMs: Long?,
+        val effectiveWindowDurationMs: Long? = sourceWindowDurationMs
     )
 
     private fun launchAudioToTextPipeline(
@@ -1972,7 +2044,8 @@ class EditorViewModel(
                         layers = response.textLayers,
                         timelineOffsetMs = source.timelineOffsetMs,
                         sourceWindowStartMs = source.sourceWindowStartMs,
-                        sourceWindowDurationMs = source.sourceWindowDurationMs
+                        sourceWindowDurationMs = source.sourceWindowDurationMs,
+                        effectiveWindowDurationMs = source.effectiveWindowDurationMs
                     )
                     applyEngineTimeline.applyToProject(
                         project = store.currentProject,
@@ -2026,10 +2099,15 @@ class EditorViewModel(
         layers: List<TextLayer>,
         timelineOffsetMs: Long,
         sourceWindowStartMs: Long,
-        sourceWindowDurationMs: Long?
+        sourceWindowDurationMs: Long?,
+        effectiveWindowDurationMs: Long? = sourceWindowDurationMs
     ): List<TextLayer> {
         if (layers.isEmpty()) return emptyList()
-        if (timelineOffsetMs == 0L && sourceWindowStartMs == 0L && sourceWindowDurationMs == null) {
+        val hasSpeedScale = sourceWindowDurationMs != null &&
+            effectiveWindowDurationMs != null &&
+            sourceWindowDurationMs > 0L &&
+            effectiveWindowDurationMs != sourceWindowDurationMs
+        if (timelineOffsetMs == 0L && sourceWindowStartMs == 0L && sourceWindowDurationMs == null && !hasSpeedScale) {
             return layers
         }
         val windowEndMs = sourceWindowDurationMs?.let { sourceWindowStartMs + it }
@@ -2039,16 +2117,23 @@ class EditorViewModel(
             layers
         }
         val selected = inWindow.ifEmpty { layers }
+        val timeScale = if (hasSpeedScale) {
+            effectiveWindowDurationMs!!.toDouble() / sourceWindowDurationMs!!.toDouble()
+        } else {
+            1.0
+        }
         return selected.map { layer ->
-            val relStart = (layer.startMs - sourceWindowStartMs).coerceAtLeast(0L)
-            val relEndRaw = (layer.endMs - sourceWindowStartMs).coerceAtLeast(relStart + TextLayer.MIN_DURATION_MS)
-            val relEnd = if (sourceWindowDurationMs != null && inWindow.isNotEmpty()) {
-                relEndRaw.coerceAtMost(sourceWindowDurationMs).coerceAtLeast(relStart + TextLayer.MIN_DURATION_MS)
+            val relStartRaw = ((layer.startMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+            val relEndScaled = ((layer.endMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+            val relEndRaw = relEndScaled.coerceAtLeast(relStartRaw + 80L)
+            val clampLimit = effectiveWindowDurationMs ?: sourceWindowDurationMs
+            val relEnd = if (clampLimit != null && inWindow.isNotEmpty()) {
+                relEndRaw.coerceAtMost(clampLimit).coerceAtLeast(relStartRaw + 80L)
             } else {
                 relEndRaw
             }
             layer.copy(
-                startMs = timelineOffsetMs + relStart,
+                startMs = timelineOffsetMs + relStartRaw,
                 endMs = timelineOffsetMs + relEnd
             )
         }
@@ -2147,6 +2232,13 @@ class EditorViewModel(
             totalMs.coerceAtMost(item.defaultDurationMs).coerceAtLeast(500L)
         }
 
+        val lane = nextAvailableLane(
+            items = store.currentProject.audioClips,
+            startMs = startMs,
+            endMs = endMs,
+            laneOf = { it.trackLane },
+            rangeOf = { it.startMs to it.endMs }
+        )
         val clip = AudioClip(
             id = nextId("audio"),
             assetPath = item.assetPath,
@@ -2160,7 +2252,8 @@ class EditorViewModel(
             isMuted = false,
             fadeInMs = if (item.isSfx) 0L else 500L,
             fadeOutMs = if (item.isSfx) 0L else 800L,
-            isSfx = item.isSfx
+            isSfx = item.isSfx,
+            trackLane = lane
         )
         val updated = store.currentProject.copy(
             audioClips = store.currentProject.audioClips + clip,
@@ -2185,6 +2278,13 @@ class EditorViewModel(
         val defaultSpan = minOf(sourceDur, (totalMs - startMs).coerceAtLeast(AudioClip.MIN_DURATION_MS))
         val endMs = (startMs + defaultSpan).coerceAtLeast(startMs + AudioClip.MIN_DURATION_MS)
 
+        val lane = nextAvailableLane(
+            items = store.currentProject.audioClips,
+            startMs = startMs,
+            endMs = endMs,
+            laneOf = { it.trackLane },
+            rangeOf = { it.startMs to it.endMs }
+        )
         val clip = AudioClip(
             id = nextId("audio"),
             assetPath = item.uri,
@@ -2198,7 +2298,8 @@ class EditorViewModel(
             isMuted = false,
             fadeInMs = 300L,
             fadeOutMs = 500L,
-            isSfx = false
+            isSfx = false,
+            trackLane = lane
         )
         val updated = store.currentProject.copy(
             audioClips = store.currentProject.audioClips + clip,
@@ -2929,6 +3030,26 @@ class EditorViewModel(
         val remap = distinct.withIndex().associate { (idx, lane) -> lane to idx }
         return items.map { item ->
             withLane(item, remap[laneOf(item).coerceAtLeast(0)] ?: 0)
+        }
+    }
+
+    private fun <T> nextAvailableLane(
+        items: List<T>,
+        startMs: Long,
+        endMs: Long,
+        laneOf: (T) -> Int,
+        rangeOf: (T) -> Pair<Long, Long>
+    ): Int {
+        if (items.isEmpty()) return 0
+        var candidate = 0
+        while (true) {
+            val conflict = items.any { item ->
+                if (laneOf(item).coerceAtLeast(0) != candidate) return@any false
+                val (s, e) = rangeOf(item)
+                s < endMs && startMs < e
+            }
+            if (!conflict) return candidate
+            candidate++
         }
     }
 

@@ -132,6 +132,7 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "WESHOT Dev")
+            manifestPlaceholders["oauthCallbackPath"] = "/callback/development"
             buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-dev\"")
             buildConfigField("String", "ENV_NAME", "\"development\"")
         }
@@ -140,12 +141,14 @@ android {
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
             resValue("string", "app_name", "WESHOT Staging")
+            manifestPlaceholders["oauthCallbackPath"] = "/callback/staging"
             buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-staging\"")
             buildConfigField("String", "ENV_NAME", "\"staging\"")
         }
         create("production") {
             dimension = "env"
             resValue("string", "app_name", "WESHOT")
+            manifestPlaceholders["oauthCallbackPath"] = "/callback"
             buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot\"")
             buildConfigField("String", "ENV_NAME", "\"production\"")
         }

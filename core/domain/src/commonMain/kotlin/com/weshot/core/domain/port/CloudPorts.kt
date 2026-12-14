@@ -6,7 +6,7 @@ import com.weshot.core.domain.model.CloudSyncSummary
 import com.weshot.core.domain.model.CloudTranscriptionJob
 import com.weshot.core.domain.model.CloudUserProfile
 import com.weshot.core.domain.model.OAuthProvider
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 interface LocalMediaReaderPort {
@@ -19,7 +19,7 @@ data class GoogleOAuthStatus(
 )
 
 interface GoogleSignInPort {
-    val authCallbackTickets: SharedFlow<Result<String>>
+    val authCallbackTickets: Flow<Result<String>>
     suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit>
 }
 

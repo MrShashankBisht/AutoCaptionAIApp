@@ -56,12 +56,14 @@ class AuthController(
     @Operation(summary = "Handle Google OAuth2 redirect callback and redirect back to client with a one-time ticket")
     fun handleGoogleCallback(
         @RequestParam(required = false) code: String?,
-        @RequestParam state: String,
+        @RequestParam(required = false) state: String?,
         @RequestParam(required = false) error: String?
     ): ResponseEntity<Void> {
+        val safeState = state?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw com.weshot.server.exception.UnauthorizedException("Missing Google OAuth2 state")
         val redirectBack = googleOAuthFlowService.handleCallback(
             code = code,
-            state = state,
+            state = safeState,
             error = error
         )
         return ResponseEntity.status(HttpStatus.FOUND).location(redirectBack).build()

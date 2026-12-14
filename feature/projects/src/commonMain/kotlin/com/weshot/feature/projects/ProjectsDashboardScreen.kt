@@ -298,6 +298,9 @@ fun ProjectsDashboardScreen(
                 environmentName = state.environmentName,
                 apiBaseUrl = state.apiBaseUrl,
                 isBusy = state.isAuthBusy || state.isSyncing,
+                errorMessage = state.errorMessage,
+                statusMessage = state.syncStatusMessage,
+                onClearError = viewModel::clearError,
                 onGoogleSignIn = viewModel::signInWithGoogle,
                 onUpdateProfile = viewModel::updateProfile,
                 onSyncNow = viewModel::syncNow,
@@ -875,6 +878,9 @@ private fun AccountAndSyncDialog(
     environmentName: String,
     apiBaseUrl: String,
     isBusy: Boolean,
+    errorMessage: String?,
+    statusMessage: String?,
+    onClearError: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onUpdateProfile: (String, String) -> Unit,
     onSyncNow: () -> Unit,
@@ -946,6 +952,39 @@ private fun AccountAndSyncDialog(
                 style = typography.microBadge,
                 color = if (isOnline) colors.accentPurple else Color(0xFFB45309)
             )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shapes.sm)
+                        .background(colors.destructiveTint)
+                        .border(1.dp, colors.destructiveRed.copy(alpha = 0.6f), shapes.sm)
+                        .clickable(onClick = onClearError)
+                        .padding(horizontal = spacing.md, vertical = spacing.sm)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = typography.labelMedium,
+                        color = colors.destructiveRed
+                    )
+                }
+            } else if (!statusMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shapes.sm)
+                        .background(colors.accentPurple.copy(alpha = 0.12f))
+                        .border(1.dp, colors.accentPurple.copy(alpha = 0.5f), shapes.sm)
+                        .padding(horizontal = spacing.md, vertical = spacing.sm)
+                ) {
+                    Text(
+                        text = statusMessage,
+                        style = typography.labelMedium,
+                        color = colors.textOnLight
+                    )
+                }
+            }
 
             if (session == null) {
                 Text(

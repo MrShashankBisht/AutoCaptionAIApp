@@ -22,7 +22,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
-        handleOAuthIntent(intent)
+        if (savedInstanceState == null) {
+            handleOAuthIntent(intent)
+        }
         val isDebugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         setContent {
             WeshotApp(isDebugBuild = isDebugBuild)
@@ -40,10 +42,10 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme == "weshot" && uri.host == "auth") {
             val ticket = uri.getQueryParameter("ticket")
             val error = uri.getQueryParameter("error")
-            if (!ticket.isNullOrBlank()) {
-                googleOAuthCallbackBus.emitTicket(ticket)
-            } else if (!error.isNullOrBlank()) {
-                googleOAuthCallbackBus.emitError(error)
+            when {
+                !ticket.isNullOrBlank() -> googleOAuthCallbackBus.emitTicket(ticket)
+                !error.isNullOrBlank() -> googleOAuthCallbackBus.emitError(error)
+                else -> googleOAuthCallbackBus.emitError("Google sign-in did not return a login ticket")
             }
         }
     }

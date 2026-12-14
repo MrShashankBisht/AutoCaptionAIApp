@@ -10,6 +10,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Component
 import org.springframework.util.LinkedMultiValueMap
+import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
 import java.time.Duration
 import java.time.Instant
@@ -177,32 +178,86 @@ class HttpWhisperStudioClient(
     }
 
     private fun <T> executeWhisperCall(operation: String, userJwt: String? = null, block: (HttpHeaders) -> T): T {
-        val headers = resolveAuthHeaders(userJwt)
+        val resolution = resolveAuthHeaders(userJwt)
         return try {
-            block(headers)
+            block(resolution.headers)
         } catch (ex: WhisperIntegrationException) {
             throw ex
+        } catch (ex: HttpClientErrorException.Unauthorized) {
+            when (resolution.mode) {
+                AuthMode.SERVICE_LOGIN -> {
+                    invalidateCachedBearerToken()
+                    try {
+                        val refreshedHeaders = HttpHeaders().apply {
+                            setBearerAuth(getOrLoginBearerToken())
+                        }
+                        block(refreshedHeaders)
+                    } catch (retryEx: WhisperIntegrationException) {
+                        throw retryEx
+                    } catch (retryEx: Exception) {
+                        throw WhisperIntegrationException(
+                            "Whisper Studio failed to $operation: ${retryEx.message}",
+                            retryEx
+                        )
+                    }
+                }
+                AuthMode.FORWARDED_USER_JWT -> throw WhisperIntegrationException(
+                    "Whisper Studio failed to $operation: 401 Unauthorized — Whisper Studio rejected WESHOT JWT. " +
+                        "Configure WHISPER_API_KEY or WHISPER_SERVICE_EMAIL/WHISPER_SERVICE_PASSWORD on WESHOT Server.",
+                    ex
+                )
+                AuthMode.API_KEY -> throw WhisperIntegrationException(
+                    "Whisper Studio failed to $operation: 401 Unauthorized — configured WHISPER_API_KEY was rejected.",
+                    ex
+                )
+            }
         } catch (ex: Exception) {
             throw WhisperIntegrationException("Whisper Studio failed to $operation: ${ex.message}", ex)
         }
     }
 
-    private fun resolveAuthHeaders(userJwt: String? = null): HttpHeaders {
+    private enum class AuthMode {
+        API_KEY,
+        SERVICE_LOGIN,
+        FORWARDED_USER_JWT
+    }
+
+    private data class ResolvedAuth(
+        val mode: AuthMode,
+        val headers: HttpHeaders
+    )
+
+    private fun resolveAuthHeaders(userJwt: String? = null): ResolvedAuth {
         val headers = HttpHeaders()
-        val forwardedToken = userJwt?.trim().orEmpty()
-        if (forwardedToken.isNotEmpty()) {
-            headers.setBearerAuth(forwardedToken)
-            return headers
-        }
         val apiKey = properties.apiKey.trim()
         if (apiKey.isNotEmpty()) {
             headers.set("X-API-Key", apiKey)
-            return headers
+            return ResolvedAuth(AuthMode.API_KEY, headers)
         }
 
-        val token = getOrLoginBearerToken()
-        headers.setBearerAuth(token)
-        return headers
+        val email = properties.serviceEmail.trim()
+        val password = properties.servicePassword
+        if (email.isNotEmpty() && password.isNotEmpty()) {
+            headers.setBearerAuth(getOrLoginBearerToken())
+            return ResolvedAuth(AuthMode.SERVICE_LOGIN, headers)
+        }
+
+        val forwardedToken = userJwt?.trim().orEmpty()
+        if (forwardedToken.isNotEmpty()) {
+            headers.setBearerAuth(forwardedToken)
+            return ResolvedAuth(AuthMode.FORWARDED_USER_JWT, headers)
+        }
+
+        throw WhisperIntegrationException(
+            "Whisper Studio credentials are not configured (set WHISPER_API_KEY or WHISPER_SERVICE_EMAIL/WHISPER_SERVICE_PASSWORD)"
+        )
+    }
+
+    private fun invalidateCachedBearerToken() {
+        authLock.withLock {
+            cachedBearerToken = null
+            cachedTokenExpiresAt = Instant.EPOCH
+        }
     }
 
     private fun getOrLoginBearerToken(): String {

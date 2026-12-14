@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -446,6 +447,52 @@ fun EditorScreen(
                         transportBar()
 
                     if (!state.isFullscreenPreview) {
+                        val timelineSection: @Composable (Modifier) -> Unit = { timelineModifier ->
+                            TimelineCanvas(
+                                project = project,
+                                positionMs = playback.positionMs,
+                                pixelsPerMs = state.timelinePixelsPerMs,
+                                onPixelsPerMsChange = viewModel::updateTimelineZoom,
+                                onSeek = viewModel::seekTo,
+                                selectedClipId = state.selectedClipId,
+                                selectedOverlayId = state.selectedOverlayId,
+                                selectedTextLayerId = state.selectedTextLayerId,
+                                selectedAudioClipId = state.selectedAudioClipId,
+                                onSelectClip = viewModel::selectClip,
+                                onSelectOverlay = { id ->
+                                    viewModel.selectOverlay(id)
+                                    if (id != null) viewModel.openTool(EditorTool.Overlay())
+                                },
+                                onSelectTextLayer = { id ->
+                                    viewModel.selectTextLayer(id)
+                                    if (id != null) viewModel.openTool(EditorTool.Text())
+                                },
+                                onSelectAudioClip = { id ->
+                                    viewModel.selectAudioClip(id)
+                                    if (id != null) viewModel.openTool(EditorTool.Audio())
+                                },
+                                onTrimClipPreview = viewModel::previewTrimClip,
+                                onTrimClipCommit = { viewModel.commitTrimClip() },
+                                onTrimOverlayPreview = viewModel::previewOverlayTrim,
+                                onTrimOverlayCommit = { viewModel.commitOverlayTrim() },
+                                onTrimTextLayerPreview = viewModel::previewTextTiming,
+                                onTrimTextLayerCommit = { viewModel.commitTextTransform() },
+                                onTrimAudioPreview = viewModel::previewAudioTrim,
+                                onTrimAudioCommit = { viewModel.commitAudioClipChange() },
+                                onMoveClip = viewModel::moveMainClip,
+                                onMoveOverlayPreview = viewModel::previewMoveVideoOverlay,
+                                onMoveOverlayCommit = { viewModel.commitMoveVideoOverlay() },
+                                onMoveTextLayerPreview = viewModel::previewMoveTextLayer,
+                                onMoveTextLayerCommit = { viewModel.commitMoveTextLayer() },
+                                onMoveAudioPreview = viewModel::previewMoveAudioClip,
+                                onMoveAudioCommit = { viewModel.commitMoveAudioClip() },
+                                onAddClipClick = onAddClipFromPicker,
+                                frameExtractor = viewModel.frameExtractor,
+                                speedCurveEvaluator = viewModel.evaluateSpeedCurve,
+                                modifier = timelineModifier
+                            )
+                        }
+
                         // 4. Multi-track Timeline OR Active Sub-Panel
                         Box(
                             modifier = Modifier
@@ -455,55 +502,17 @@ fun EditorScreen(
                             when (val tool = state.activeTool) {
                                 EditorTool.None -> {
                                     Column(modifier = Modifier.fillMaxSize()) {
-                                        TimelineCanvas(
-                                            project = project,
-                                            positionMs = playback.positionMs,
-                                            pixelsPerMs = state.timelinePixelsPerMs,
-                                            onPixelsPerMsChange = viewModel::updateTimelineZoom,
-                                            onSeek = viewModel::seekTo,
-                                            selectedClipId = state.selectedClipId,
-                                            selectedOverlayId = state.selectedOverlayId,
-                                            selectedTextLayerId = state.selectedTextLayerId,
-                                            selectedAudioClipId = state.selectedAudioClipId,
-                                            onSelectClip = viewModel::selectClip,
-                                            onSelectOverlay = { id ->
-                                                viewModel.selectOverlay(id)
-                                                if (id != null) viewModel.openTool(EditorTool.Overlay())
-                                            },
-                                            onSelectTextLayer = { id ->
-                                                viewModel.selectTextLayer(id)
-                                                if (id != null) viewModel.openTool(EditorTool.Text())
-                                            },
-                                            onSelectAudioClip = { id ->
-                                                viewModel.selectAudioClip(id)
-                                                if (id != null) viewModel.openTool(EditorTool.Audio())
-                                            },
-                                            onTrimClipPreview = viewModel::previewTrimClip,
-                                            onTrimClipCommit = { viewModel.commitTrimClip() },
-                                            onTrimOverlayPreview = viewModel::previewOverlayTrim,
-                                            onTrimOverlayCommit = { viewModel.commitOverlayTrim() },
-                                            onTrimTextLayerPreview = viewModel::previewTextTiming,
-                                            onTrimTextLayerCommit = { viewModel.commitTextTransform() },
-                                            onTrimAudioPreview = viewModel::previewAudioTrim,
-                                            onTrimAudioCommit = { viewModel.commitAudioClipChange() },
-                                            onMoveClip = viewModel::moveMainClip,
-                                            onMoveOverlayPreview = viewModel::previewMoveVideoOverlay,
-                                            onMoveOverlayCommit = { viewModel.commitMoveVideoOverlay() },
-                                            onMoveTextLayerPreview = viewModel::previewMoveTextLayer,
-                                            onMoveTextLayerCommit = { viewModel.commitMoveTextLayer() },
-                                            onMoveAudioPreview = viewModel::previewMoveAudioClip,
-                                            onMoveAudioCommit = { viewModel.commitMoveAudioClip() },
-                                            onAddClipClick = onAddClipFromPicker,
-                                            frameExtractor = viewModel.frameExtractor,
-                                            speedCurveEvaluator = viewModel.evaluateSpeedCurve,
-                                            modifier = Modifier
+                                        timelineSection(
+                                            Modifier
                                                 .fillMaxWidth()
                                                 .weight(1f)
                                         )
 
                                         MainEditorToolBar(
                                             canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
-                                            canAutoCaption = state.selectedAudioClip != null || state.selectedClip != null,
+                                            canAutoCaption = state.selectedAudioClip != null ||
+                                                state.selectedOverlay != null ||
+                                                state.selectedClip != null,
                                             isAutoCaptionRunning = state.isAutoCaptionRunning,
                                             isSelectedLocked = state.isSelectedItemLocked,
                                             hasSelectedItem = state.hasSelectedTimelineItem,
@@ -614,28 +623,43 @@ fun EditorScreen(
                                     }
                                 }
                                 is EditorTool.Text -> {
-                                    TextPanel(
-                                        selectedLayer = state.selectedTextLayer,
-                                        activeSubTab = tool.activeSubTab,
-                                        totalDurationMs = playback.totalDurationMs,
-                                        onSelectSubTab = viewModel::selectTextSubTab,
-                                        onAddTextLayer = viewModel::addDefaultTextLayer,
-                                        onEditTextContent = viewModel::openTextContentEditor,
-                                        onPreviewLayer = viewModel::previewSelectedTextProperties,
-                                        onCommitLayer = viewModel::commitSelectedTextProperties,
-                                        onApplyStylePreset = viewModel::applyTextStylePreset,
-                                        onToggleLock = viewModel::toggleTextLock,
-                                        savedStyles = state.savedTextStyles,
-                                        isAutoCaptionRunning = state.isAutoCaptionRunning,
-                                        autoCaptionStatus = state.autoCaptionStatus,
-                                        onSaveCurrentStyle = viewModel::saveCurrentLayerAsStyle,
-                                        onApplySavedStyle = viewModel::applySavedTextStyle,
-                                        onDeleteSavedStyle = viewModel::deleteSavedTextStyle,
-                                        onGenerateAutoCaptions = { mode, preset, styleId ->
-                                            viewModel.generateAutoCaptions(mode, preset, styleId)
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                        val showInlineTimeline = maxHeight >= 320.dp
+                                        Column(
+                                            verticalArrangement = if (showInlineTimeline) Arrangement.Top else Arrangement.Bottom,
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            if (showInlineTimeline) {
+                                                timelineSection(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .weight(1f)
+                                                )
+                                            }
+                                            TextPanel(
+                                                selectedLayer = state.selectedTextLayer,
+                                                activeSubTab = tool.activeSubTab,
+                                                totalDurationMs = playback.totalDurationMs,
+                                                onSelectSubTab = viewModel::selectTextSubTab,
+                                                onAddTextLayer = viewModel::addDefaultTextLayer,
+                                                onEditTextContent = viewModel::openTextContentEditor,
+                                                onPreviewLayer = viewModel::previewSelectedTextProperties,
+                                                onCommitLayer = viewModel::commitSelectedTextProperties,
+                                                onApplyStylePreset = viewModel::applyTextStylePreset,
+                                                onToggleLock = viewModel::toggleTextLock,
+                                                savedStyles = state.savedTextStyles,
+                                                isAutoCaptionRunning = state.isAutoCaptionRunning,
+                                                autoCaptionStatus = state.autoCaptionStatus,
+                                                onSaveCurrentStyle = viewModel::saveCurrentLayerAsStyle,
+                                                onApplySavedStyle = viewModel::applySavedTextStyle,
+                                                onDeleteSavedStyle = viewModel::deleteSavedTextStyle,
+                                                onGenerateAutoCaptions = { mode, preset, styleId ->
+                                                    viewModel.generateAutoCaptions(mode, preset, styleId)
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
                                 }
                                 is EditorTool.Audio -> {
                                     Column(
@@ -841,11 +865,14 @@ fun EditorScreen(
             }
         }
 
-        // Transient status / error banner
-        val banner = state.errorMessage ?: state.statusMessage
+        // Transient status / transcription progress / error banner
+        val banner = state.errorMessage ?: state.autoCaptionStatus ?: state.statusMessage
         if (banner != null) {
             val isError = state.errorMessage != null
-            Box(
+            val showSpinner = !isError && state.isAutoCaptionRunning
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -860,6 +887,13 @@ fun EditorScreen(
                     .clickable { viewModel.clearMessages() }
                     .padding(horizontal = spacing.md, vertical = spacing.sm)
             ) {
+                if (showSpinner) {
+                    CircularProgressIndicator(
+                        color = colors.accentPurple,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 Text(
                     text = banner,
                     style = typography.labelMedium,

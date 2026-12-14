@@ -34,7 +34,7 @@
                 <data
                     android:scheme="weshot"
                     android:host="auth"
-                    android:pathPrefix="/callback" />
+                    android:path="${oauthCallbackPath}" />
             </intent-filter>
         </activity>
     </application>

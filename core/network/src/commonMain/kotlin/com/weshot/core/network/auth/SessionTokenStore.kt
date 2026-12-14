@@ -76,6 +76,26 @@ class SessionTokenStore(
 
     suspend fun <T> withRefreshLock(block: suspend () -> T): T = mutex.withLock { block() }
 
+    /**
+     * Atomically performs a token refresh and persists or clears the resulting session
+     * under the same lock so concurrent 401 responses cannot replay an already-rotated
+     * refresh token.
+     */
+    suspend fun refreshSessionLocked(
+        block: suspend (currentSession: AuthSession?, persist: (AuthSession?) -> Unit) -> AuthSession?
+    ): AuthSession? = mutex.withLock {
+        val current = loadPayload()
+        block(current.session) { nextSession ->
+            if (nextSession == null) {
+                storage.write(STORAGE_KEY, null)
+                _sessionState.value = null
+            } else {
+                savePayload(current.copy(session = nextSession))
+                _sessionState.value = nextSession
+            }
+        }
+    }
+
     private fun loadPayload(): StoredSessionPayload {
         val raw = storage.read(STORAGE_KEY) ?: return StoredSessionPayload()
         return runCatching { json.decodeFromString<StoredSessionPayload>(raw) }

@@ -5,8 +5,8 @@ import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
 import kotlinx.browser.window
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
@@ -29,7 +29,7 @@ private class WebLocalStorageTokenStorage : TokenStorage {
 private class WebGoogleSignInLauncher(
     private val callbackBus: GoogleOAuthCallbackBus
 ) : GoogleSignInPort {
-    override val authCallbackTickets: SharedFlow<Result<String>> = callbackBus.tickets
+    override val authCallbackTickets: Flow<Result<String>> = callbackBus.tickets
 
     init {
         val search = runCatching { window.location.search }.getOrDefault("")
@@ -43,8 +43,10 @@ private class WebGoogleSignInLauncher(
             val err = params["error"]
             if (!ticket.isNullOrBlank()) {
                 callbackBus.emitTicket(ticket)
+                runCatching { window.history.replaceState(null, "", window.location.pathname) }
             } else if (!err.isNullOrBlank()) {
                 callbackBus.emitError(err)
+                runCatching { window.history.replaceState(null, "", window.location.pathname) }
             }
         }
     }

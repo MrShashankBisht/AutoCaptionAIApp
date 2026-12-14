@@ -4,8 +4,8 @@ import com.weshot.core.domain.port.GoogleSignInPort
 import com.weshot.core.domain.port.NetworkConnectivityPort
 import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.module.Module
@@ -35,7 +35,7 @@ private class IosUserDefaultsTokenStorage : TokenStorage {
 private class IosGoogleSignInLauncher(
     private val callbackBus: GoogleOAuthCallbackBus
 ) : GoogleSignInPort {
-    override val authCallbackTickets: SharedFlow<Result<String>> = callbackBus.tickets
+    override val authCallbackTickets: Flow<Result<String>> = callbackBus.tickets
 
     override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> = runCatching {
         val rawRedirect = "weshot://auth/callback" as NSString

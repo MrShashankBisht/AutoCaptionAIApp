@@ -135,10 +135,14 @@ class ProjectsViewModel(
                             }
                         }
                 }.onFailure { err ->
+                    val friendlyError = when (err.message?.trim()) {
+                        "access_denied" -> "Google sign-in was cancelled"
+                        else -> err.message ?: "Google sign-in cancelled"
+                    }
                     _uiState.update {
                         it.copy(
                             isAuthBusy = false,
-                            errorMessage = err.message ?: "Google sign-in cancelled"
+                            errorMessage = friendlyError
                         )
                     }
                 }
@@ -306,13 +310,14 @@ class ProjectsViewModel(
     fun logout() {
         val auth = cloudAuthPort ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthBusy = true) }
+            _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
             auth.logout()
             _uiState.update {
                 it.copy(
                     isAuthBusy = false,
                     session = null,
                     showAccountDialog = false,
+                    errorMessage = null,
                     syncStatusMessage = "Signed out (offline editing remains active)"
                 )
             }
