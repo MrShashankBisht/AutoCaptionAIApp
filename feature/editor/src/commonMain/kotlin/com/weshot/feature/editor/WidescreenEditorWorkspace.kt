@@ -517,7 +517,7 @@ internal fun WidescreenEditorWorkspace(
                             onToggleVideoMute = viewModel::toggleClipMute,
                             onExtractVideoAudio = viewModel::extractAudioFromSelectedVideo,
                             onToggleAudioLock = viewModel::toggleAudioLock,
-                            modifier = Modifier.height(480.dp)
+                            enableVerticalScroll = false
                         )
 
                         is EditorTool.Overlay -> VideoOverlayPanel(
@@ -552,7 +552,7 @@ internal fun WidescreenEditorWorkspace(
                             onApplyQuickSpeed = viewModel::applyOverlayQuickSpeed,
                             onPlayheadScrub = viewModel::seekTo,
                             evaluateSpeedCurve = viewModel.evaluateSpeedCurve,
-                            modifier = Modifier.height(500.dp)
+                            enableVerticalScroll = false
                         )
 
                         EditorTool.Keyframe -> {
@@ -577,7 +577,8 @@ internal fun WidescreenEditorWorkspace(
                                 onPreviousKeyframe = viewModel::jumpToPreviousKeyframe,
                                 onNextKeyframe = viewModel::jumpToNextKeyframe,
                                 onUpdateTransformAtPlayhead = viewModel::updateKeyframePropertyAtPlayhead,
-                                onApplyPreset = viewModel::applyKeyframePreset
+                                onApplyPreset = viewModel::applyKeyframePreset,
+                                enableVerticalScroll = false
                             )
                         }
                     }

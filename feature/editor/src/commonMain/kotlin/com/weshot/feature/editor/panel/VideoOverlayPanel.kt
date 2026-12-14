@@ -101,7 +101,8 @@ fun VideoOverlayPanel(
     onCommitSpeedCurve: ((String, List<SpeedPoint>) -> Unit)? = null,
     onApplyQuickSpeed: ((String, Float) -> Unit)? = null,
     onPlayheadScrub: ((Long) -> Unit)? = null,
-    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = androidx.compose.runtime.remember { EvaluateSpeedCurveUseCase() }
+    evaluateSpeedCurve: EvaluateSpeedCurveUseCase = androidx.compose.runtime.remember { EvaluateSpeedCurveUseCase() },
+    enableVerticalScroll: Boolean = true
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -169,7 +170,7 @@ fun VideoOverlayPanel(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .then(if (enableVerticalScroll) Modifier.weight(1f) else Modifier.padding(vertical = spacing.xl))
                     .padding(horizontal = spacing.xl)
             ) {
                 Text(
@@ -183,8 +184,13 @@ fun VideoOverlayPanel(
                 verticalArrangement = Arrangement.spacedBy(spacing.sm),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .then(
+                        if (enableVerticalScroll) {
+                            Modifier.weight(1f).verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = spacing.lg, vertical = spacing.xs)
             ) {
                 when (activeSubTab) {

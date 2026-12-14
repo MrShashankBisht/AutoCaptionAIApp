@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +27,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -125,72 +129,42 @@ fun ProjectsDashboardScreen(
                 onCreateClick = onCreateNewProject
             )
 
-            when {
-                state.isLoading -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        CircularProgressIndicator(color = colors.accentPurple)
-                    }
-                }
-                state.projects.isEmpty() -> {
-                    EmptyProjectsState(
-                        onCreateClick = onCreateNewProject,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = spacing.screenHorizontal)
-                    )
-                }
-                else -> {
-                    val windowSizeClass = LocalWeshotWindowSizeClass.current
-                    if (windowSizeClass == WeshotWindowSizeClass.Compact) {
-                        LazyColumn(
-                            contentPadding = PaddingValues(
-                                start = spacing.screenHorizontal,
-                                end = spacing.screenHorizontal,
-                                top = spacing.md,
-                                bottom = 140.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(spacing.lg),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(
-                                items = state.projects,
-                                key = { it.id }
-                            ) { project ->
-                                val thumbBytes = state.thumbnails[project.id]
-                                val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
-                                ProjectDraftCard(
-                                    project = project,
-                                    thumbnail = bitmap,
-                                    onOpen = { onOpenProject(project.id) },
-                                    onRename = { viewModel.requestRename(project) },
-                                    onDuplicate = { viewModel.duplicateProject(project.id) },
-                                    onDelete = { viewModel.requestDelete(project) }
-                                )
-                            }
-                        }
-                    } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when {
+                    state.isLoading -> {
                         Box(
-                            contentAlignment = Alignment.TopCenter,
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 300.dp),
+                            CircularProgressIndicator(color = colors.accentPurple)
+                        }
+                    }
+                    state.projects.isEmpty() -> {
+                        EmptyProjectsState(
+                            onCreateClick = onCreateNewProject,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = spacing.screenHorizontal)
+                        )
+                    }
+                    else -> {
+                        val windowSizeClass = LocalWeshotWindowSizeClass.current
+                        if (windowSizeClass == WeshotWindowSizeClass.Compact) {
+                            LazyColumn(
                                 contentPadding = PaddingValues(
                                     start = spacing.screenHorizontal,
                                     end = spacing.screenHorizontal,
                                     top = spacing.md,
                                     bottom = 140.dp
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.lg),
                                 verticalArrangement = Arrangement.spacedBy(spacing.lg),
-                                modifier = Modifier
-                                    .widthIn(max = 1360.dp)
-                                    .fillMaxSize()
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                gridItems(
+                                items(
                                     items = state.projects,
                                     key = { it.id }
                                 ) { project ->
@@ -204,6 +178,42 @@ fun ProjectsDashboardScreen(
                                         onDuplicate = { viewModel.duplicateProject(project.id) },
                                         onDelete = { viewModel.requestDelete(project) }
                                     )
+                                }
+                            }
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Adaptive(minSize = 300.dp),
+                                    contentPadding = PaddingValues(
+                                        start = spacing.screenHorizontal,
+                                        end = spacing.screenHorizontal,
+                                        top = spacing.md,
+                                        bottom = 140.dp
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.lg),
+                                    modifier = Modifier
+                                        .widthIn(max = 1360.dp)
+                                        .fillMaxSize()
+                                ) {
+                                    gridItems(
+                                        items = state.projects,
+                                        key = { it.id }
+                                    ) { project ->
+                                        val thumbBytes = state.thumbnails[project.id]
+                                        val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
+                                        ProjectDraftCard(
+                                            project = project,
+                                            thumbnail = bitmap,
+                                            onOpen = { onOpenProject(project.id) },
+                                            onRename = { viewModel.requestRename(project) },
+                                            onDuplicate = { viewModel.duplicateProject(project.id) },
+                                            onDelete = { viewModel.requestDelete(project) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -865,7 +875,7 @@ private fun AccountAndSyncDialog(
         mutableStateOf(session?.user?.bio.orEmpty())
     }
 
-    Box(
+    BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
@@ -875,13 +885,15 @@ private fun AccountAndSyncDialog(
                 indication = null,
                 onClick = onDismiss
             )
-            .padding(horizontal = spacing.modalHorizontal)
+            .padding(horizontal = spacing.modalHorizontal, vertical = spacing.lg)
     ) {
+        val boundedMaxHeight = (maxHeight - 16.dp).coerceAtLeast(240.dp)
         Column(
             verticalArrangement = Arrangement.spacedBy(spacing.md),
             modifier = Modifier
                 .widthIn(max = 400.dp)
                 .fillMaxWidth()
+                .heightIn(max = boundedMaxHeight)
                 .clip(shapes.dialog)
                 .background(colors.surfaceLightModal)
                 .clickable(
@@ -889,6 +901,7 @@ private fun AccountAndSyncDialog(
                     indication = null,
                     onClick = {}
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(spacing.xl)
         ) {
             Text(

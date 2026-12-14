@@ -92,7 +92,8 @@ fun AudioPanel(
     onCommitVideoVolume: (() -> Unit)? = null,
     onToggleVideoMute: ((clipId: String) -> Unit)? = null,
     onExtractVideoAudio: (() -> Unit)? = null,
-    onToggleAudioLock: ((audioId: String) -> Unit)? = null
+    onToggleAudioLock: ((audioId: String) -> Unit)? = null,
+    enableVerticalScroll: Boolean = true
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -116,7 +117,7 @@ fun AudioPanel(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.backgroundPrimary)
-            .verticalScroll(rememberScrollState())
+            .then(if (enableVerticalScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(horizontal = spacing.lg, vertical = spacing.sm)
     ) {
         // Base Video Sound Controls (Volume / Mute / Extract Audio to separate timeline)

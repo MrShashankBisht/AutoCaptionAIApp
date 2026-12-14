@@ -7,23 +7,100 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import com.weshot.core.designsystem.adaptive.ProvideWeshotWindowSizeClass
+import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.theme.WeshotTheme
+import com.weshot.core.domain.model.AppEnvironmentConfig
 import com.weshot.core.domain.model.AudioCategory
 import com.weshot.core.domain.model.AudioClip
+import com.weshot.core.domain.model.AuthSession
+import com.weshot.core.domain.model.CloudSyncSummary
+import com.weshot.core.domain.model.CloudUserProfile
+import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.domain.model.VideoClip
 import com.weshot.core.domain.model.VideoProject
+import com.weshot.core.domain.port.CloudAuthPort
+import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.domain.port.ExtractedFrame
+import com.weshot.core.domain.port.FrameExtractorPort
+import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.feature.editor.canvas.TimelineCanvas
 import com.weshot.feature.editor.canvas.TimelineDefaults
+import com.weshot.feature.projects.ProjectsDashboardScreen
+import com.weshot.feature.projects.ProjectsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlin.math.roundToInt
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class DesktopUiVerificationTest {
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun compactDashboard_rendersWithoutScrollConstraintCrash() = runComposeUiTest {
+        val repo = InMemoryRepo(
+            listOf(
+                VideoProject(
+                    id = "p1",
+                    title = "DEMO 32S",
+                    createdAtEpochMs = 1_000L,
+                    updatedAtEpochMs = 1_000L,
+                    clips = listOf(VideoClip(id = "c1", sourceUri = "demo.mp4", sourceDurationMs = 32_000L))
+                )
+            )
+        )
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = NoopFrameExtractor,
+            cloudAuthPort = StubAuthPort(),
+            cloudSyncPort = StubSyncPort(),
+            environmentConfig = AppEnvironmentConfig()
+        )
+
+        setContent {
+            WeshotTheme {
+                ProvideWeshotWindowSizeClass(overrideSizeClass = WeshotWindowSizeClass.Compact) {
+                    Box(modifier = Modifier.size(width = 360.dp, height = 720.dp)) {
+                        ProjectsDashboardScreen(
+                            onOpenProject = {},
+                            onCreateNewProject = {},
+                            viewModel = vm
+                        )
+                    }
+                }
+            }
+        }
+
+        waitForIdle()
+        onNodeWithText("DEMO 32S").assertIsDisplayed()
+
+        onNodeWithContentDescription("Cloud Sign In").performClick()
+        waitForIdle()
+        onNodeWithText("WESHOT Cloud Sign In").assertIsDisplayed()
+    }
 
     @Test
     fun timelineCanvas_32sVideoAndAudio_areNotClampedToViewportWidth() = runComposeUiTest {
@@ -104,5 +181,58 @@ class DesktopUiVerificationTest {
             audioNodeWidth >= expectedMinPx - 10f && audioNodeWidth > timelineWidthPx,
             "Expected 32s audio clip width >= $expectedMinPx (and > viewport $timelineWidthPx), got $audioNodeWidth"
         )
+    }
+
+    private class InMemoryRepo(initial: List<VideoProject>) : ProjectRepository {
+        private val items = MutableStateFlow(initial)
+        override fun observeAllProjects(): Flow<List<VideoProject>> = items
+        override suspend fun getProjectById(id: String): VideoProject? = items.value.firstOrNull { it.id == id }
+        override suspend fun saveProject(project: VideoProject) = Unit
+        override suspend fun duplicateProject(id: String): VideoProject? = null
+        override suspend fun renameProject(id: String, newTitle: String) = Unit
+        override suspend fun deleteProject(id: String) = Unit
+        override suspend fun seedDemoProjectIfEmpty() = Unit
+    }
+
+    private object NoopFrameExtractor : FrameExtractorPort {
+        override suspend fun extractFrame(
+            sourceUri: String,
+            timestampMs: Long,
+            targetWidthPx: Int,
+            targetHeightPx: Int
+        ): Result<ExtractedFrame> = Result.failure(IllegalStateException("noop"))
+
+        override suspend fun extractFilmstrip(
+            sourceUri: String,
+            startMs: Long,
+            endMs: Long,
+            frameCount: Int,
+            targetWidthPx: Int,
+            targetHeightPx: Int
+        ): List<ExtractedFrame> = emptyList()
+
+        override fun clearCache() = Unit
+    }
+
+    private class StubAuthPort : CloudAuthPort {
+        override val sessionState = MutableStateFlow<AuthSession?>(null)
+        override suspend fun restoreSession(): AuthSession? = null
+        override suspend fun loginWithOAuth(
+            provider: OAuthProvider,
+            token: String,
+            isAuthorizationCode: Boolean,
+            redirectUri: String?
+        ): Result<AuthSession> = Result.failure(UnsupportedOperationException())
+
+        override suspend fun refreshProfile(): Result<CloudUserProfile> = Result.failure(UnsupportedOperationException())
+        override suspend fun updateProfile(displayName: String?, avatarUrl: String?, bio: String?): Result<CloudUserProfile> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun logout(): Result<Unit> = Result.success(Unit)
+    }
+
+    private class StubSyncPort : CloudSyncPort {
+        override suspend fun syncAll(): Result<CloudSyncSummary> = Result.success(CloudSyncSummary(0, 0, 0, 0))
+        override suspend fun syncTextStyles(): Result<Int> = Result.success(0)
     }
 }

@@ -64,7 +64,8 @@ fun KeyframePanel(
     onNextKeyframe: () -> Unit,
     onUpdateTransformAtPlayhead: ((EvaluatedTransform) -> EvaluatedTransform) -> Unit,
     onApplyPreset: (KeyframeAnimationPreset) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enableVerticalScroll: Boolean = true
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
@@ -76,7 +77,7 @@ fun KeyframePanel(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.backgroundPrimary)
-            .verticalScroll(rememberScrollState())
+            .then(if (enableVerticalScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(horizontal = spacing.lg, vertical = spacing.md)
     ) {
         // Target type selector (Text | Overlay | Clip)
@@ -156,7 +157,8 @@ fun KeyframeControlsSection(
     onNextKeyframe: () -> Unit,
     onUpdateTransformAtPlayhead: ((EvaluatedTransform) -> EvaluatedTransform) -> Unit,
     onApplyPreset: (KeyframeAnimationPreset) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enableVerticalScroll: Boolean = true
 ) {
     val colors = WeshotTheme.colors
     val spacing = WeshotTheme.spacing
