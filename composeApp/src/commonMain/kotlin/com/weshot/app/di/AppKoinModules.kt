@@ -54,6 +54,7 @@ val projectsModule: Module = module {
             evaluateSpeedCurve = get(),
             cloudAuthPort = getOrNull(),
             cloudSyncPort = getOrNull(),
+            googleSignInPort = getOrNull(),
             environmentConfig = getOrNull() ?: AppEnvironmentConfig()
         )
     }

@@ -1,5 +1,6 @@
 package com.weshot.app
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.os.Bundle
@@ -8,17 +9,42 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.weshot.app.navigation.WeshotApp
+import com.weshot.core.network.auth.GoogleOAuthCallbackBus
+import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
+
+    private val googleOAuthCallbackBus: GoogleOAuthCallbackBus by inject()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
+        handleOAuthIntent(intent)
         val isDebugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         setContent {
             WeshotApp(isDebugBuild = isDebugBuild)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "weshot" && uri.host == "auth") {
+            val ticket = uri.getQueryParameter("ticket")
+            val error = uri.getQueryParameter("error")
+            if (!ticket.isNullOrBlank()) {
+                googleOAuthCallbackBus.emitTicket(ticket)
+            } else if (!error.isNullOrBlank()) {
+                googleOAuthCallbackBus.emitError(error)
+            }
         }
     }
 }

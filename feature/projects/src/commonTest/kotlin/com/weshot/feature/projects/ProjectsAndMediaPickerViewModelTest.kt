@@ -11,6 +11,8 @@ import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.ExtractedFrame
 import com.weshot.core.domain.port.FrameExtractorPort
+import com.weshot.core.domain.port.GoogleOAuthStatus
+import com.weshot.core.domain.port.GoogleSignInPort
 import com.weshot.core.domain.port.LocalMediaAlbum
 import com.weshot.core.domain.port.LocalMediaItem
 import com.weshot.core.domain.port.MediaPickerPort
@@ -19,7 +21,10 @@ import com.weshot.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -142,9 +147,67 @@ class ProjectsAndMediaPickerViewModelTest {
         assertNull(vm.uiState.value.session)
     }
 
+    @Test
+    fun projectsViewModel_oneClickGoogleSignInLaunchesAndCompletesTicket() = runTest {
+        val repo = InMemoryProjectRepository()
+        val auth = FakeCloudAuthPort()
+        val sync = FakeCloudSyncPort()
+        val googleLauncher = FakeGoogleSignInPort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = auth,
+            cloudSyncPort = sync,
+            googleSignInPort = googleLauncher,
+            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/weshot-dev", "development")
+        )
+        advanceUntilIdle()
+
+        vm.openAccountDialog()
+        vm.signInWithGoogle()
+        advanceUntilIdle()
+        assertEquals(1, googleLauncher.launchCount)
+
+        googleLauncher.emitTicket("ticket-google-1")
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.session)
+        assertEquals("Google Editor", vm.uiState.value.session?.user?.displayName)
+        assertEquals(false, vm.uiState.value.showAccountDialog)
+        assertTrue(sync.syncCalls >= 1)
+    }
+
+    private class FakeGoogleSignInPort : GoogleSignInPort {
+        private val _tickets = MutableSharedFlow<Result<String>>(extraBufferCapacity = 4)
+        override val authCallbackTickets: SharedFlow<Result<String>> = _tickets.asSharedFlow()
+        var launchCount = 0
+
+        override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> {
+            launchCount++
+            return Result.success(Unit)
+        }
+
+        fun emitTicket(ticket: String) {
+            _tickets.tryEmit(Result.success(ticket))
+        }
+    }
+
     private class FakeCloudAuthPort : CloudAuthPort {
         override val sessionState = MutableStateFlow<AuthSession?>(null)
         override suspend fun restoreSession(): AuthSession? = sessionState.value
+        override suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> =
+            Result.success(GoogleOAuthStatus(enabled = true, message = "Ready"))
+
+        override suspend fun completeGoogleTicket(ticket: String): Result<AuthSession> {
+            val session = AuthSession(
+                accessToken = "google-acc-$ticket",
+                refreshToken = "google-ref",
+                expiresInSeconds = 3600L,
+                user = CloudUserProfile("u1", "google@weshot.app", "Google Editor", linkedProviders = listOf("GOOGLE"))
+            )
+            sessionState.value = session
+            return Result.success(session)
+        }
         override suspend fun loginWithOAuth(
             provider: OAuthProvider,
             token: String,

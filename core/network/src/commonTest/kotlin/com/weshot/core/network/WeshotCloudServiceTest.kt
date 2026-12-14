@@ -124,6 +124,20 @@ class WeshotCloudServiceTest {
         val mockEngine = MockEngine { request ->
             val path = request.url.encodedPath
             when {
+                path.endsWith("/api/v1/auth/google/status") -> {
+                    respond(
+                        content = """{"enabled":true,"message":"Google Sign-In is ready"}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders
+                    )
+                }
+                path.endsWith("/api/v1/auth/google/complete") -> {
+                    respond(
+                        content = """{"accessToken":"acc-1","refreshToken":"ref-1","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders
+                    )
+                }
                 path.endsWith("/api/v1/auth/oauth/google") -> {
                     respond(
                         content = """{"accessToken":"acc-1","refreshToken":"ref-1","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@weshot.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
@@ -228,8 +242,10 @@ class WeshotCloudServiceTest {
             pollIntervalMs = 1L
         )
 
-        // 1. Login
-        val session = cloudService.loginWithOAuth(OAuthProvider.GOOGLE, "google-id-token").getOrThrow()
+        // 1. One-click Google status + ticket exchange
+        val status = cloudService.checkGoogleOAuthStatus().getOrThrow()
+        assertTrue(status.enabled)
+        val session = cloudService.completeGoogleTicket("ticket-123").getOrThrow()
         assertEquals("acc-1", session.accessToken)
 
         // 2. Refresh on 401

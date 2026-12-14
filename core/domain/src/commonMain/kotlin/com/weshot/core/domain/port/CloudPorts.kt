@@ -6,16 +6,33 @@ import com.weshot.core.domain.model.CloudSyncSummary
 import com.weshot.core.domain.model.CloudTranscriptionJob
 import com.weshot.core.domain.model.CloudUserProfile
 import com.weshot.core.domain.model.OAuthProvider
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 interface LocalMediaReaderPort {
     suspend fun readBytes(uri: String): Result<ByteArray>
 }
 
+data class GoogleOAuthStatus(
+    val enabled: Boolean,
+    val message: String? = null
+)
+
+interface GoogleSignInPort {
+    val authCallbackTickets: SharedFlow<Result<String>>
+    suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit>
+}
+
 interface CloudAuthPort {
     val sessionState: StateFlow<AuthSession?>
 
     suspend fun restoreSession(): AuthSession?
+
+    suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> =
+        Result.success(GoogleOAuthStatus(enabled = true))
+
+    suspend fun completeGoogleTicket(ticket: String): Result<AuthSession> =
+        Result.failure(UnsupportedOperationException("Google ticket exchange unavailable"))
 
     suspend fun loginWithOAuth(
         provider: OAuthProvider,

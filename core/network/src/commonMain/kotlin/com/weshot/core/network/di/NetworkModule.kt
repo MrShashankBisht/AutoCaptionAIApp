@@ -4,6 +4,7 @@ import com.weshot.core.domain.model.AppEnvironmentConfig
 import com.weshot.core.domain.port.AutoCaptionPort
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.SessionTokenStore
 import com.weshot.core.network.client.WeshotApiClient
 import com.weshot.core.network.client.createWeshotHttpClient
@@ -16,6 +17,7 @@ expect val platformNetworkModule: Module
 val networkModule: Module = module {
     includes(platformNetworkModule)
 
+    single { GoogleOAuthCallbackBus() }
     single { SessionTokenStore(storage = get()) }
     single { createWeshotHttpClient() }
     single {

@@ -9,6 +9,7 @@ import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
 import com.weshot.core.domain.port.FrameExtractorPort
+import com.weshot.core.domain.port.GoogleSignInPort
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.weshot.feature.projects.util.formatDurationMmSs
@@ -55,6 +56,7 @@ class ProjectsViewModel(
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
     private val cloudAuthPort: CloudAuthPort? = null,
     private val cloudSyncPort: CloudSyncPort? = null,
+    private val googleSignInPort: GoogleSignInPort? = null,
     environmentConfig: AppEnvironmentConfig = AppEnvironmentConfig()
 ) : ViewModel() {
 
@@ -72,6 +74,46 @@ class ProjectsViewModel(
     init {
         seedAndObserveProjects()
         observeCloudSession()
+        observeGoogleSignInCallbacks()
+    }
+
+    private fun observeGoogleSignInCallbacks() {
+        val auth = cloudAuthPort ?: return
+        val googleSignIn = googleSignInPort ?: return
+        viewModelScope.launch {
+            googleSignIn.authCallbackTickets.collect { ticketResult ->
+                ticketResult.onSuccess { ticket ->
+                    _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
+                    auth.completeGoogleTicket(ticket)
+                        .onSuccess { session ->
+                            _uiState.update {
+                                it.copy(
+                                    isAuthBusy = false,
+                                    session = session,
+                                    showAccountDialog = false,
+                                    syncStatusMessage = "Signed in as ${session.user.displayName}"
+                                )
+                            }
+                            syncNow()
+                        }
+                        .onFailure { err ->
+                            _uiState.update {
+                                it.copy(
+                                    isAuthBusy = false,
+                                    errorMessage = err.message ?: "Google sign-in failed"
+                                )
+                            }
+                        }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            errorMessage = err.message ?: "Google sign-in cancelled"
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun observeCloudSession() {
@@ -119,6 +161,51 @@ class ProjectsViewModel(
 
     fun dismissAccountDialog() {
         _uiState.update { it.copy(showAccountDialog = false) }
+    }
+
+    fun signInWithGoogle() {
+        val auth = cloudAuthPort ?: return
+        val launcher = googleSignInPort ?: run {
+            _uiState.update { it.copy(errorMessage = "Google sign-in launcher is unavailable on this device") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthBusy = true, errorMessage = null) }
+            val statusResult = auth.checkGoogleOAuthStatus()
+            val status = statusResult.getOrNull()
+            if (statusResult.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        errorMessage = statusResult.exceptionOrNull()?.message
+                            ?: "Unable to reach server for Google Sign-In"
+                    )
+                }
+                return@launch
+            }
+            if (status?.enabled != true) {
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        errorMessage = status?.message
+                            ?: "Google Sign-In is not configured on this server yet."
+                    )
+                }
+                return@launch
+            }
+            launcher.launchGoogleSignIn(_uiState.value.apiBaseUrl)
+                .onSuccess {
+                    _uiState.update { it.copy(isAuthBusy = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            errorMessage = err.message ?: "Unable to launch Google Sign-In"
+                        )
+                    }
+                }
+        }
     }
 
     fun loginWithOAuth(

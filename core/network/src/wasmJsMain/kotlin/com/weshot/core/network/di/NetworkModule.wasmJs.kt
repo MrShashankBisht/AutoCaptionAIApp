@@ -1,9 +1,15 @@
 package com.weshot.core.network.di
 
+import com.weshot.core.domain.port.GoogleSignInPort
+import com.weshot.core.network.auth.GoogleOAuthCallbackBus
 import com.weshot.core.network.auth.TokenStorage
 import kotlinx.browser.window
+import kotlinx.coroutines.flow.SharedFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
+
+private external fun encodeURIComponent(str: String): String = definedExternally
+private external fun decodeURIComponent(str: String): String = definedExternally
 
 private class WebLocalStorageTokenStorage : TokenStorage {
     override fun read(key: String): String? = runCatching { window.localStorage.getItem(key) }.getOrNull()
@@ -16,6 +22,37 @@ private class WebLocalStorageTokenStorage : TokenStorage {
     }
 }
 
+private class WebGoogleSignInLauncher(
+    private val callbackBus: GoogleOAuthCallbackBus
+) : GoogleSignInPort {
+    override val authCallbackTickets: SharedFlow<Result<String>> = callbackBus.tickets
+
+    init {
+        val search = runCatching { window.location.search }.getOrDefault("")
+        if (search.startsWith("?") && search.length > 1) {
+            val params = search.substring(1).split('&').mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else decodeURIComponent(part.substring(0, idx)) to decodeURIComponent(part.substring(idx + 1))
+            }.toMap()
+            val ticket = params["ticket"]
+            val err = params["error"]
+            if (!ticket.isNullOrBlank()) {
+                callbackBus.emitTicket(ticket)
+            } else if (!err.isNullOrBlank()) {
+                callbackBus.emitError(err)
+            }
+        }
+    }
+
+    override suspend fun launchGoogleSignIn(apiBaseUrl: String): Result<Unit> = runCatching {
+        val redirectUri = window.location.origin + window.location.pathname
+        val startUrl = "${apiBaseUrl.trimEnd('/')}/api/v1/auth/google/start?redirect_uri=${encodeURIComponent(redirectUri)}"
+        window.location.assign(startUrl)
+    }
+}
+
 actual val platformNetworkModule: Module = module {
     single<TokenStorage> { WebLocalStorageTokenStorage() }
+    single<GoogleSignInPort> { WebGoogleSignInLauncher(get()) }
 }

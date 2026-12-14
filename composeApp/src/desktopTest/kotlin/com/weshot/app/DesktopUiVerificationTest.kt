@@ -8,6 +8,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,7 +61,7 @@ class DesktopUiVerificationTest {
     }
 
     @Test
-    fun compactDashboard_rendersWithoutScrollConstraintCrash() = runComposeUiTest {
+    fun compactDashboard_rendersWithoutScrollConstraintCrash_andShowsGoogleOnlySignIn() = runComposeUiTest {
         val repo = InMemoryRepo(
             listOf(
                 VideoProject(
@@ -99,7 +100,9 @@ class DesktopUiVerificationTest {
 
         onNodeWithContentDescription("Cloud Sign In").performClick()
         waitForIdle()
-        onNodeWithText("WESHOT Cloud Sign In").assertIsDisplayed()
+        onNodeWithText("Continue with Google").assertIsDisplayed()
+        assertTrue(onAllNodesWithText("LinkedIn").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Exchange OAuth2 authorization code").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

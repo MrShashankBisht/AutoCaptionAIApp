@@ -29,6 +29,17 @@ data class RefreshTokenRequestDto(
 )
 
 @Serializable
+data class GoogleOAuthStatusResponseDto(
+    val enabled: Boolean,
+    val message: String? = null
+)
+
+@Serializable
+data class GoogleTicketExchangeRequestDto(
+    val ticket: String
+)
+
+@Serializable
 data class UserProfileResponseDto(
     val id: String,
     val email: String,

@@ -10,6 +10,7 @@ import com.weshot.core.domain.model.VideoProject
 import com.weshot.core.domain.port.AutoCaptionPort
 import com.weshot.core.domain.port.CloudAuthPort
 import com.weshot.core.domain.port.CloudSyncPort
+import com.weshot.core.domain.port.GoogleOAuthStatus
 import com.weshot.core.domain.repository.ProjectRepository
 import com.weshot.core.domain.repository.TextStyleRepository
 import com.weshot.core.network.auth.SessionTokenStore
@@ -41,6 +42,18 @@ class WeshotCloudService(
     override val sessionState: StateFlow<AuthSession?> = tokenStore.sessionState
 
     override suspend fun restoreSession(): AuthSession? = tokenStore.currentSession()
+
+    override suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> = runCatching {
+        val dto = apiClient.getGoogleOAuthStatus()
+        GoogleOAuthStatus(enabled = dto.enabled, message = dto.message)
+    }
+
+    override suspend fun completeGoogleTicket(ticket: String): Result<AuthSession> = runCatching {
+        val dto = apiClient.completeGoogleTicket(ticket.trim())
+        val session = dto.toDomain()
+        tokenStore.saveSession(session)
+        session
+    }
 
     override suspend fun loginWithOAuth(
         provider: OAuthProvider,

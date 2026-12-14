@@ -8,8 +8,7 @@ data class AppEnvironmentConfig(
 )
 
 enum class OAuthProvider(val wireName: String, val displayName: String) {
-    GOOGLE("google", "Google"),
-    LINKEDIN("linkedin", "LinkedIn")
+    GOOGLE("google", "Google")
 }
 
 @Serializable

@@ -21,3 +21,13 @@ data class AuthTokenResponse(
     val expiresInSeconds: Long,
     val user: UserProfileResponse
 )
+
+data class GoogleOAuthStatusResponse(
+    val enabled: Boolean,
+    val message: String? = null
+)
+
+data class GoogleTicketExchangeRequest(
+    @field:NotBlank(message = "ticket must not be blank")
+    val ticket: String
+)

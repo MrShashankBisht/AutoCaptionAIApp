@@ -7,6 +7,8 @@ import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.network.auth.SessionTokenStore
 import com.weshot.core.network.dto.AuthResponseDto
 import com.weshot.core.network.dto.CreateProjectRequestDto
+import com.weshot.core.network.dto.GoogleOAuthStatusResponseDto
+import com.weshot.core.network.dto.GoogleTicketExchangeRequestDto
 import com.weshot.core.network.dto.OAuthLoginRequestDto
 import com.weshot.core.network.dto.PagedProjectsResponseDto
 import com.weshot.core.network.dto.ProblemDetailDto
@@ -55,6 +57,19 @@ class WeshotApiClient(
         get() = environmentConfig.apiBaseUrl.trimEnd('/')
 
     // region Auth
+
+    suspend fun getGoogleOAuthStatus(): GoogleOAuthStatusResponseDto {
+        val response = httpClient.get("$baseUrl/api/v1/auth/google/status")
+        return parseOrThrow(response)
+    }
+
+    suspend fun completeGoogleTicket(ticket: String): AuthResponseDto {
+        val response = httpClient.post("$baseUrl/api/v1/auth/google/complete") {
+            contentType(ContentType.Application.Json)
+            setBody(GoogleTicketExchangeRequestDto(ticket = ticket))
+        }
+        return parseOrThrow(response)
+    }
 
     suspend fun loginWithOAuth(
         provider: OAuthProvider,

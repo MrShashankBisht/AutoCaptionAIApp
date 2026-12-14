@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -70,7 +69,6 @@ import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Video
 import com.weshot.core.domain.model.AuthSession
-import com.weshot.core.domain.model.OAuthProvider
 import com.weshot.core.designsystem.adaptive.LocalWeshotWindowSizeClass
 import com.weshot.core.designsystem.adaptive.WeshotWindowSizeClass
 import com.weshot.core.designsystem.component.BlockingLoaderOverlay
@@ -294,7 +292,7 @@ fun ProjectsDashboardScreen(
                 environmentName = state.environmentName,
                 apiBaseUrl = state.apiBaseUrl,
                 isBusy = state.isAuthBusy || state.isSyncing,
-                onLogin = viewModel::loginWithOAuth,
+                onGoogleSignIn = viewModel::signInWithGoogle,
                 onUpdateProfile = viewModel::updateProfile,
                 onSyncNow = viewModel::syncNow,
                 onLogout = viewModel::logout,
@@ -852,7 +850,7 @@ private fun AccountAndSyncDialog(
     environmentName: String,
     apiBaseUrl: String,
     isBusy: Boolean,
-    onLogin: (OAuthProvider, String, Boolean, String?) -> Unit,
+    onGoogleSignIn: () -> Unit,
     onUpdateProfile: (String, String) -> Unit,
     onSyncNow: () -> Unit,
     onLogout: () -> Unit,
@@ -862,11 +860,6 @@ private fun AccountAndSyncDialog(
     val spacing = WeshotTheme.spacing
     val shapes = WeshotTheme.shapes
     val typography = WeshotTheme.typography
-
-    var selectedProvider by remember { mutableStateOf(OAuthProvider.GOOGLE) }
-    var oauthToken by remember { mutableStateOf("") }
-    var isAuthCode by remember { mutableStateOf(false) }
-    var redirectUri by remember { mutableStateOf("") }
 
     var editDisplayName by remember(session?.user?.displayName) {
         mutableStateOf(session?.user?.displayName.orEmpty())
@@ -918,67 +911,21 @@ private fun AccountAndSyncDialog(
             )
 
             if (session == null) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OAuthProvider.entries.forEach { provider ->
-                        val active = selectedProvider == provider
-                        WeshotPillButton(
-                            text = provider.displayName,
-                            variant = if (active) WeshotPillVariant.Primary else WeshotPillVariant.Outline,
-                            size = WeshotPillSize.Compact,
-                            onClick = { selectedProvider = provider },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = oauthToken,
-                    onValueChange = { oauthToken = it },
-                    singleLine = true,
-                    label = { Text(if (isAuthCode) "Authorization Code" else "${selectedProvider.displayName} ID / Access Token") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textOnLight,
-                        unfocusedTextColor = colors.textOnLight,
-                        focusedBorderColor = colors.accentPurple,
-                        unfocusedBorderColor = colors.borderMuted
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { isAuthCode = !isAuthCode }
-                ) {
-                    Checkbox(checked = isAuthCode, onCheckedChange = { isAuthCode = it })
-                    Text(
-                        text = "Exchange OAuth2 authorization code",
-                        style = typography.labelRegular,
-                        color = colors.textOnLight
-                    )
-                }
-                if (isAuthCode) {
-                    OutlinedTextField(
-                        value = redirectUri,
-                        onValueChange = { redirectUri = it },
-                        singleLine = true,
-                        label = { Text("Redirect URI") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = colors.textOnLight,
-                            unfocusedTextColor = colors.textOnLight,
-                            focusedBorderColor = colors.accentPurple,
-                            unfocusedBorderColor = colors.borderMuted
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
                 Text(
-                    text = "Offline editing works without signing in. Sign in to sync projects, text styles, and run AI Auto Captions.",
+                    text = "Offline editing works without signing in. Continue with Google to sync projects, text styles, and run AI Auto Captions.",
                     style = typography.labelRegular,
                     color = colors.textSecondary
                 )
+                WeshotPillButton(
+                    text = if (isBusy) "Opening Google..." else "Continue with Google",
+                    variant = WeshotPillVariant.Primary,
+                    size = WeshotPillSize.Large,
+                    enabled = !isBusy,
+                    onClick = onGoogleSignIn,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(spacing.sm, Alignment.End),
+                    horizontalArrangement = Arrangement.End,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     WeshotPillButton(
@@ -986,13 +933,6 @@ private fun AccountAndSyncDialog(
                         variant = WeshotPillVariant.Outline,
                         size = WeshotPillSize.Compact,
                         onClick = onDismiss
-                    )
-                    WeshotPillButton(
-                        text = if (isBusy) "Signing In..." else "Sign In",
-                        variant = WeshotPillVariant.Primary,
-                        size = WeshotPillSize.Compact,
-                        enabled = !isBusy && oauthToken.isNotBlank(),
-                        onClick = { onLogin(selectedProvider, oauthToken, isAuthCode, redirectUri) }
                     )
                 }
             } else {
