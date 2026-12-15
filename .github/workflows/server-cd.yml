@@ -94,4 +94,25 @@ jobs:
             ENV_ARG="${{ needs.prepare.outputs.deploy_env }}"
             SHA_ARG="${{ needs.prepare.outputs.target_sha }}"
             DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
-            bash "${DEPLOY_BASE_DIR}/${ENV_ARG}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"
+            LEGACY_BASE_DIR="${HOME}/deployments/weshot-server"
+            APP_DIR="${DEPLOY_BASE_DIR}/${ENV_ARG}"
+            REPO_URL="https://github.com/${{ github.repository }}.git"
+
+            mkdir -p "${DEPLOY_BASE_DIR}"
+            if [[ ! -d "${APP_DIR}/.git" ]]; then
+              if [[ -d "${LEGACY_BASE_DIR}/${ENV_ARG}/.git" ]]; then
+                echo "Migrating legacy deployment from ${LEGACY_BASE_DIR}/${ENV_ARG} to ${APP_DIR}"
+                cp -a "${LEGACY_BASE_DIR}/${ENV_ARG}" "${APP_DIR}"
+                git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
+              else
+                echo "Bootstrapping ${APP_DIR} from ${REPO_URL}"
+                git clone "${REPO_URL}" "${APP_DIR}"
+              fi
+            fi
+
+            if [[ -n "${SHA_ARG}" ]]; then
+              git -C "${APP_DIR}" fetch origin "${SHA_ARG}" --depth=1 || git -C "${APP_DIR}" fetch origin --prune
+              git -C "${APP_DIR}" checkout --force "${SHA_ARG}" -- scripts/deploy-server.sh || true
+            fi
+
+            bash "${APP_DIR}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"
