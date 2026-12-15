@@ -9,7 +9,7 @@ plugins {
     alias(libs.plugins.springDependencyManagement)
 }
 
-group = "com.weshot"
+group = "com.vakedit"
 version = "1.0.0"
 
 java {

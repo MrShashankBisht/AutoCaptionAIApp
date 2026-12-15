@@ -9,10 +9,10 @@ This document is the full technical specification for executing Phase 11 overnig
 ```
 Android App (development / staging / main flavors)
   │
-  ├── OAuth2 Login (Google / LinkedIn) ──▶ WESHOT :server (/api/v1/auth/oauth/{provider})
-  ├── Project Cloud Sync (JSONB + Lock) ──▶ WESHOT :server (/api/v1/projects)
-  ├── Custom Text Styles CRUD & Sync    ──▶ WESHOT :server (/api/v1/text-styles)
-  └── Audio Upload & Auto-Captions      ──▶ WESHOT :server (/api/v1/transcriptions/audio)
+  ├── OAuth2 Login (Google / LinkedIn) ──▶ VakEdit :server (/api/v1/auth/oauth/{provider})
+  ├── Project Cloud Sync (JSONB + Lock) ──▶ VakEdit :server (/api/v1/projects)
+  ├── Custom Text Styles CRUD & Sync    ──▶ VakEdit :server (/api/v1/text-styles)
+  └── Audio Upload & Auto-Captions      ──▶ VakEdit :server (/api/v1/transcriptions/audio)
                                                 │
                                                 ▼ (X-API-Key / Bearer)
                                        Whisper Studio FastAPI
@@ -43,17 +43,17 @@ Android App (development / staging / main flavors)
 
 ## 3. Environment Matrix (Server + Whisper + Android Flavors)
 
-| Env | Git Branch | Android Flavor | Android App ID | WESHOT Server URL | Whisper API URL |
+| Env | Git Branch | Android Flavor | Android App ID | VakEdit Server URL | Whisper API URL |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Development** | `development` | `development` | `com.weshot.app.dev` | `https://www.shashankbisht.com/weshot-dev` (`8301`) | `http://host.docker.internal:8201/api/v1` |
-| **Staging** | `staging` | `staging` | `com.weshot.app.staging` | `https://www.shashankbisht.com/weshot-staging` (`8302`) | `http://host.docker.internal:8202/api/v1` |
-| **Production** | `main` | `main` | `com.weshot.app` | `https://www.shashankbisht.com/weshot` (`8303`) | `http://host.docker.internal:8203/api/v1` |
+| **Development** | `development` | `development` | `com.vakedit.app.dev` | `https://www.shashankbisht.com/vakedit-dev` (`8301`) | `http://host.docker.internal:8201/api/v1` |
+| **Staging** | `staging` | `staging` | `com.vakedit.app.staging` | `https://www.shashankbisht.com/vakedit-staging` (`8302`) | `http://host.docker.internal:8202/api/v1` |
+| **Production** | `main` | `main` | `com.vakedit.app` | `https://www.shashankbisht.com/vakedit` (`8303`) | `http://host.docker.internal:8203/api/v1` |
 
 ---
 
 ## 4. Multi-Layer Text Timeline & Style Persistence
 
-WESHOT `:core:domain` already provides:
+VakEdit `:core:domain` already provides:
 - `TextLayer` (`trackLane: Int`, `fontId`, `fontSizeSp`, `letterSpacingEm`, `lineHeightMultiplier`, `alignment`, `textColorArgb`, `borderColorArgb`, `hasShadow`, `opacity`, `offsetXNorm`, `offsetYNorm`, `scale`, `rotationDeg`, `keyframes`, `isLocked`)
 - `EngineTimelineResponse` (`captions`, `textLayers`, `EngineTextStyle` with `trackLane`)
 - `ApplyEngineTimelineUseCase` (`applyToProject(project, response, EngineApplyMode.MERGE)`)
@@ -65,7 +65,7 @@ WESHOT `:core:domain` already provides:
 
 Custom text styles are persisted in:
 - **PostgreSQL (`user_text_styles`)** via `/api/v1/text-styles`
-- **Room KMP (`SavedTextStyleEntity`, `WeshotDatabase` v2 with `MIGRATION_1_2`)** on Android/Desktop/iOS and IndexedDB on Web
+- **Room KMP (`SavedTextStyleEntity`, `VakEditDatabase` v2 with `MIGRATION_1_2`)** on Android/Desktop/iOS and IndexedDB on Web
 - **Editor `TextPanel`:** "Save Style", one-tap preset + custom style chips, and "Auto Caption (AI)" multi-layer generation.
 
 ---

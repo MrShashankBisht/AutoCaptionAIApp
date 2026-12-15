@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/root/.gradle/caches \
     --mount=type=cache,target=/root/.gradle/wrapper \
     ./gradlew :server:bootJar --no-daemon -x test
 
-RUN cp server/build/libs/server-*.jar /tmp/weshot-server.jar
+RUN cp server/build/libs/server-*.jar /tmp/vakedit-server.jar
 
 FROM eclipse-temurin:17-jre-jammy AS runtime
 WORKDIR /app
@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN groupadd -r -g 10001 appuser && \
     useradd -r -u 10001 -g appuser -m -d /home/appuser appuser
 
-COPY --from=builder /tmp/weshot-server.jar /app/app.jar
+COPY --from=builder /tmp/vakedit-server.jar /app/app.jar
 RUN chown -R appuser:appuser /app
 
 USER appuser

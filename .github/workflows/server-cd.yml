@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ needs.prepare.outputs.github_env }}
     steps:
-      - name: Deploy WESHOT Server over SSH
+      - name: Deploy VakEdit Server over SSH
         uses: appleboy/ssh-action@v1.2.1
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -93,5 +93,5 @@ jobs:
             set -euo pipefail
             ENV_ARG="${{ needs.prepare.outputs.deploy_env }}"
             SHA_ARG="${{ needs.prepare.outputs.target_sha }}"
-            DEPLOY_BASE_DIR="${HOME}/deployments/weshot-server"
+            DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
             bash "${DEPLOY_BASE_DIR}/${ENV_ARG}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"

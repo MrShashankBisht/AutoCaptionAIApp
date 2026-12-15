@@ -18,13 +18,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: weshot_test
-          POSTGRES_USER: weshot
-          POSTGRES_PASSWORD: weshot_ci_password
+          POSTGRES_DB: vakedit_test
+          POSTGRES_USER: vakedit
+          POSTGRES_PASSWORD: vakedit_ci_password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U weshot -d weshot_test"
+          --health-cmd="pg_isready -U vakedit -d vakedit_test"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -51,10 +51,10 @@ jobs:
       - name: Run :server integration tests against live PostgreSQL 16 + Flyway
         env:
           SPRING_PROFILES_ACTIVE: postgres-test
-          POSTGRES_TEST_URL: jdbc:postgresql://127.0.0.1:5432/weshot_test
-          POSTGRES_TEST_USER: weshot
-          POSTGRES_TEST_PASSWORD: weshot_ci_password
-        run: ./gradlew -PserverOnly=true :server:test --tests "com.weshot.server.controller.WeshotApiIntegrationTest" --rerun-tasks --no-daemon
+          POSTGRES_TEST_URL: jdbc:postgresql://127.0.0.1:5432/vakedit_test
+          POSTGRES_TEST_USER: vakedit
+          POSTGRES_TEST_PASSWORD: vakedit_ci_password
+        run: ./gradlew -PserverOnly=true :server:test --tests "com.vakedit.server.controller.VakEditApiIntegrationTest" --rerun-tasks --no-daemon
 
       - name: Build :server Spring Boot fat JAR
         run: ./gradlew -PserverOnly=true :server:bootJar --no-daemon -x test
@@ -76,7 +76,7 @@ jobs:
           file: infrastructure/docker/server.Dockerfile
           push: false
           load: true
-          tags: weshot-server:ci
+          tags: vakedit-server:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -84,7 +84,7 @@ jobs:
         run: |
           cp .env.server.example .env
           POSTGRES_PASSWORD=ci_validation_only \
-          COMPOSE_PROJECT_NAME=weshot-ci \
+          COMPOSE_PROJECT_NAME=vakedit-ci \
           docker compose -f infrastructure/docker/docker-compose.server.yml config -q
           rm -f .env
 

@@ -14,7 +14,7 @@ Read `ARCHITECTURE_CONTRACT.md` and `PROJECT_STATE.md` first, produce an Impleme
 2. **Android Video Engine (`:core:media-engine/src/androidMain` via Jetpack Media3):**
    - `AndroidVideoPlayer`: `ExoPlayer` inside `AndroidView`, syncing playhead position via `Flow<Long>`, applying real-time `.cube` 3D LUT `RgbMatrix`/`LutEffect` shaders, aspect ratio crop/scale transforms, and variable playback speed curves.
    - `AndroidFrameExtractor`: `MediaMetadataRetriever` with an LRU memory/disk bitmap cache for instant timeline filmstrip thumbnails.
-   - `AndroidVideoExporter`: Media3 `Transformer` composing multi-clip sequences, speed ramps, `.cube` LUT effects, Compose/Canvas bitmap text overlays, and mixed audio tracks into an H.264/AAC `.mp4` saved to `MediaStore` (`Movies/WESHOT`), emitting `Flow<ExportProgress>`.
+   - `AndroidVideoExporter`: Media3 `Transformer` composing multi-clip sequences, speed ramps, `.cube` LUT effects, Compose/Canvas bitmap text overlays, and mixed audio tracks into an H.264/AAC `.mp4` saved to `MediaStore` (`Movies/VakEdit`), emitting `Flow<ExportProgress>`.
    - `AndroidMediaPicker`: Offline `ContentResolver` query returning local videos/images grouped by Recents and Albums.
 
 3. **iOS Video Engine (`:core:media-engine/src/iosMain` via AVFoundation & CoreImage):**

@@ -3,18 +3,18 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-weshot}
-      POSTGRES_USER: ${POSTGRES_USER:-weshot}
+      POSTGRES_DB: ${POSTGRES_DB:-vakedit}
+      POSTGRES_USER: ${POSTGRES_USER:-vakedit}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
-      - weshot_net
+      - vakedit_net
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-weshot} -d ${POSTGRES_DB:-weshot}",
+          "pg_isready -U ${POSTGRES_USER:-vakedit} -d ${POSTGRES_DB:-vakedit}",
         ]
       interval: 5s
       timeout: 5s
@@ -30,22 +30,22 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/server.Dockerfile
-    image: ${COMPOSE_PROJECT_NAME:-weshot-prod}-server:${IMAGE_TAG:-latest}
+    image: ${COMPOSE_PROJECT_NAME:-vakedit-prod}-server:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file:
       - ../../.env
     environment:
       SERVER_PORT: 8080
       APP_ENV: ${APP_ENV:-prod}
-      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-weshot}
-      DB_USER: ${POSTGRES_USER:-weshot}
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-vakedit}
+      DB_USER: ${POSTGRES_USER:-vakedit}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     ports:
       - "127.0.0.1:${HOST_API_PORT:-8303}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
-      - weshot_net
+      - vakedit_net
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,8 +63,8 @@ services:
 
 volumes:
   postgres_data:
-    name: ${COMPOSE_PROJECT_NAME:-weshot-prod}_postgres_data
+    name: ${COMPOSE_PROJECT_NAME:-vakedit-prod}_postgres_data
 
 networks:
-  weshot_net:
-    name: ${COMPOSE_PROJECT_NAME:-weshot-prod}_net
+  vakedit_net:
+    name: ${COMPOSE_PROJECT_NAME:-vakedit-prod}_net

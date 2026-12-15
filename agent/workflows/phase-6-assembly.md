@@ -14,7 +14,7 @@ Read `ARCHITECTURE_CONTRACT.md` and `PROJECT_STATE.md` first, produce an Impleme
 2. **Assemble `:feature:editor`:**
    - Implement `EditorViewModel` managing `ProjectHistoryStore`, active `EditorTool`, playback `StateFlow`, and debounced auto-save to Room KMP.
    - Wire all 5 bottom tool sub-panels (`CanvasPanel`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`) and the `ExportSheet` (`720p`/`1080p`/`4K`, `24`/`30`/`60fps` + live progress bar).
-   - Wire `WeshotConfirmDialog` when exiting the editor with unsaved changes.
+   - Wire `VakEditConfirmDialog` when exiting the editor with unsaved changes.
 
 3. **Wire `:composeApp` & Koin Dependency Injection:**
    - Configure Koin modules (`domainModule`, `databaseModule`, `mediaEngineModule`, `projectsModule`, `editorModule`) and clean type-safe navigation between `ProjectsDashboard`, `MediaPicker`, `EditorScreen`, and debug `PreviewCatalogScreen`.

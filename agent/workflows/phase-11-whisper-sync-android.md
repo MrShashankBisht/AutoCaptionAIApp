@@ -16,7 +16,7 @@ Read `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/OVERNIGHT_WHISPER_AND
    - Add JPA entities, repositories, and DTOs (`TextStyleDtos.kt`, `TranscriptionDtos.kt`).
 
 2. **Whisper Studio API Client (`WhisperStudioClient`):**
-   - Parameterize via `weshot.whisper`: `base-url` (`WHISPER_API_BASE_URL`), `api-key` (`WHISPER_API_KEY`), `service-email`/`service-password` optional fallback, `default-model` (`WHISPER_DEFAULT_MODEL`), `timeout-seconds`.
+   - Parameterize via `vakedit.whisper`: `base-url` (`WHISPER_API_BASE_URL`), `api-key` (`WHISPER_API_KEY`), `service-email`/`service-password` optional fallback, `default-model` (`WHISPER_DEFAULT_MODEL`), `timeout-seconds`.
    - Implement using `RestClient`:
      - `POST /files/upload` (`multipart/form-data` `file` + optional `project_id`, header `X-API-Key`)
      - `POST /transcriptions` (`media_file_id`, `language_mode`, `word_timestamps_enabled=true`, `vad_enabled=true`, `Idempotency-Key`)
@@ -34,7 +34,7 @@ Read `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/OVERNIGHT_WHISPER_AND
    - `TextStyleController` (`/api/v1/text-styles`: `GET`, `POST`, `PUT /{id}`, `DELETE /{id}`).
    - `TranscriptionController` (`/api/v1/transcriptions/audio` returning `202 Accepted`, `GET /api/v1/transcriptions/{id}`, `GET /api/v1/transcriptions`).
    - Configure `spring.servlet.multipart.max-file-size: 100MB` and `max-request-size: 100MB`.
-   - Update `infrastructure/nginx/shashankbisht.com.nginx.conf` `client_max_body_size 128M` for `/weshot`, `/weshot-staging`, `/weshot-dev`.
+   - Update `infrastructure/nginx/shashankbisht.com.nginx.conf` `client_max_body_size 128M` for `/vakedit`, `/vakedit-staging`, `/vakedit-dev`.
    - Update `infrastructure/docker/docker-compose.server.yml` (`extra_hosts: ["host.docker.internal:host-gateway"]`) and `.env.server.example`.
 
 5. **Server Verification Gate:**
@@ -48,9 +48,9 @@ Read `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/OVERNIGHT_WHISPER_AND
 1. Update `composeApp/build.gradle.kts`:
    - Enable `buildFeatures { buildConfig = true }`.
    - Add `flavorDimensions += "env"` and `productFlavors`:
-     - `development`: `.dev`, `"WESHOT Dev"`, `API_BASE_URL = "https://www.shashankbisht.com/weshot-dev"`, `ENV_NAME = "development"`
-     - `staging`: `.staging`, `"WESHOT Staging"`, `API_BASE_URL = "https://www.shashankbisht.com/weshot-staging"`, `ENV_NAME = "staging"`
-     - `main`: `com.weshot.app`, `"WESHOT"`, `API_BASE_URL = "https://www.shashankbisht.com/weshot"`, `ENV_NAME = "production"`
+     - `development`: `.dev`, `"VakEdit Dev"`, `API_BASE_URL = "https://www.shashankbisht.com/vakedit-dev"`, `ENV_NAME = "development"`
+     - `staging`: `.staging`, `"VakEdit Staging"`, `API_BASE_URL = "https://www.shashankbisht.com/vakedit-staging"`, `ENV_NAME = "staging"`
+     - `main`: `com.vakedit.app`, `"VakEdit"`, `API_BASE_URL = "https://www.shashankbisht.com/vakedit"`, `ENV_NAME = "production"`
 2. Update `composeApp/src/androidMain/AndroidManifest.xml`:
    - Add `<uses-permission android:name="android.permission.INTERNET" />` and `<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />` (remove `tools:node="remove"`).
 3. Bind `AppEnvironmentConfig` in Koin across Android (`BuildConfig`), Desktop, iOS, and Web.
@@ -65,7 +65,7 @@ Read `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/OVERNIGHT_WHISPER_AND
    - Implement `SessionTokenStore` with automatic JWT refresh on `401`.
 2. **Local Persistence (`:core:database` v2):**
    - Add `SavedTextStyleEntity` + `SavedTextStyleDao` + `SyncMetadata` fields on `ProjectEntity`.
-   - Increment `WeshotDatabase` version to `2` with `MIGRATION_1_2` and add Room migration + repository tests.
+   - Increment `VakEditDatabase` version to `2` with `MIGRATION_1_2` and add Room migration + repository tests.
 3. **UI & ViewModels (`:feature:projects` & `:feature:editor`):**
    - **Account & Cloud Sync (`ProjectsDashboardScreen` & `ProjectsViewModel`):** Google/LinkedIn login dialog/flow, profile status, and `Sync Now` (push dirty local projects, pull `updatedAfter` remote projects, resolve version conflicts cleanly). Offline mode remains fully functional when logged out.
    - **Saved Text Styles (`TextPanel` & `EditorViewModel`):** "Save Style" button on selected `TextLayer`, saved style chips alongside `TextStylePreset`s, delete custom style, and sync with `/api/v1/text-styles`.
