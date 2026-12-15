@@ -48,7 +48,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.weshot.previewcatalog"
+    namespace = "com.vakedit.previewcatalog"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

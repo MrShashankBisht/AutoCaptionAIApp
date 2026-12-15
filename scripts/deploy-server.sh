@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent, health-gated, rollback-safe deployment script for WESHOT Server (:server).
+# Idempotent, health-gated, rollback-safe deployment script for VakEdit Server (:server).
 # Usage: scripts/deploy-server.sh <dev|staging|prod> [commit_sha]
 
 ENVIRONMENT_RAW="${1:-}"
@@ -16,23 +16,23 @@ case "${ENVIRONMENT_RAW}" in
   dev|development)
     ENV_NAME="dev"
     BRANCH="development"
-    COMPOSE_PROJECT_NAME="weshot-dev"
+    COMPOSE_PROJECT_NAME="vakedit-dev"
     HOST_API_PORT="8301"
-    PUBLIC_PREFIX="/weshot-dev"
+    PUBLIC_PREFIX="/vakedit-dev"
     ;;
   staging)
     ENV_NAME="staging"
     BRANCH="staging"
-    COMPOSE_PROJECT_NAME="weshot-staging"
+    COMPOSE_PROJECT_NAME="vakedit-staging"
     HOST_API_PORT="8302"
-    PUBLIC_PREFIX="/weshot-staging"
+    PUBLIC_PREFIX="/vakedit-staging"
     ;;
   prod|production|main)
     ENV_NAME="prod"
     BRANCH="main"
-    COMPOSE_PROJECT_NAME="weshot-prod"
+    COMPOSE_PROJECT_NAME="vakedit-prod"
     HOST_API_PORT="8303"
-    PUBLIC_PREFIX="/weshot"
+    PUBLIC_PREFIX="/vakedit"
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT_RAW}'. Expected dev|staging|prod." >&2
@@ -40,7 +40,7 @@ case "${ENVIRONMENT_RAW}" in
     ;;
 esac
 
-DEPLOY_BASE_DIR="${DEPLOY_BASE_DIR:-${HOME}/deployments/weshot-server}"
+DEPLOY_BASE_DIR="${DEPLOY_BASE_DIR:-${HOME}/deployments/vakedit-server}"
 APP_DIR="${DEPLOY_BASE_DIR}/${ENV_NAME}"
 COMPOSE_FILE="infrastructure/docker/docker-compose.server.yml"
 
@@ -74,7 +74,7 @@ compose() {
 }
 
 PREV_SHA="$(git rev-parse HEAD)"
-echo "==> [${ENV_NAME}] Starting WESHOT Server deployment (previous SHA: ${PREV_SHA})"
+echo "==> [${ENV_NAME}] Starting VakEdit Server deployment (previous SHA: ${PREV_SHA})"
 
 PREV_STATE_FILE="${APP_DIR}/.last_good_sha"
 if [[ -f "${PREV_STATE_FILE}" ]]; then
@@ -129,7 +129,7 @@ done
 # Pre-cutover DB safety backup (best-effort if schema already exists)
 mkdir -p "${APP_DIR}/backups"
 BACKUP_FILE="${APP_DIR}/backups/pre_deploy_${ENV_NAME}_${NEW_SHA}_$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-if compose exec -T postgres pg_dump -U "${POSTGRES_USER:-weshot}" "${POSTGRES_DB:-weshot}" 2>/dev/null | gzip > "${BACKUP_FILE}"; then
+if compose exec -T postgres pg_dump -U "${POSTGRES_USER:-vakedit}" "${POSTGRES_DB:-vakedit}" 2>/dev/null | gzip > "${BACKUP_FILE}"; then
   chmod 600 "${BACKUP_FILE}"
   ls -1t "${APP_DIR}/backups"/pre_deploy_*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
 else
@@ -137,7 +137,7 @@ else
 fi
 
 # Start/recreate Spring Boot server (Flyway runs automatically on boot)
-echo "==> [${ENV_NAME}] Starting WESHOT Spring Boot server..."
+echo "==> [${ENV_NAME}] Starting VakEdit Spring Boot server..."
 if ! compose up -d --remove-orphans; then
   echo "Error: docker compose up failed." >&2
   rollback

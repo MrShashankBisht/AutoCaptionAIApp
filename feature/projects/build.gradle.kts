@@ -69,7 +69,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.weshot.feature.projects"
+    namespace = "com.vakedit.feature.projects"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Applies the unified Nginx configuration (preserving Portfolio, pgAdmin, Ollama,
-# Whisper Studio, and adding WESHOT dev/staging/prod upstreams & locations).
+# Whisper Studio, and adding VakEdit dev/staging/prod upstreams & locations).
 # Usage: sudo bash scripts/apply-nginx.sh [path_to_nginx_conf]
 
 if [[ "${EUID}" -ne 0 ]]; then

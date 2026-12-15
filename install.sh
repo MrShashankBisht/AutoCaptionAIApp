@@ -3,4 +3,4 @@ set -e
 mkdir -p .agent/rules .agent/workflows
 cp -R agent/rules/* .agent/rules/
 cp -R agent/workflows/* .agent/workflows/
-echo "Installed WESHOT rules and workflows into .agent/ successfully."
+echo "Installed VakEdit rules and workflows into .agent/ successfully."

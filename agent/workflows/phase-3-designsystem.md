@@ -9,15 +9,15 @@ Read `ARCHITECTURE_CONTRACT.md` and `PROJECT_STATE.md` first, produce an Impleme
 ## EXECUTION STEPS
 1. **Implement `:core:designsystem`:**
    - **Design Tokens:**
-     - `WeshotColors`: `#0D0D0F` primary background, `#1A1A1F` elevated surface, `#26262E` subtle border, `#6C63FF` primary accent purple, `#FF4D6A` destructive red.
-     - `WeshotTypography`: Wired to bundled offline fonts in `composeResources/font/` (*Poppins*, *Bebas Neue*, *Oswald*, *Playfair Display*, *Lobster*, *Raleway*).
-     - `WeshotSpacing`: Consistent 4dp grid tokens.
+     - `VakEditColors`: `#0D0D0F` primary background, `#1A1A1F` elevated surface, `#26262E` subtle border, `#6C63FF` primary accent purple, `#FF4D6A` destructive red.
+     - `VakEditTypography`: Wired to bundled offline fonts in `composeResources/font/` (*Poppins*, *Bebas Neue*, *Oswald*, *Playfair Display*, *Lobster*, *Raleway*).
+     - `VakEditSpacing`: Consistent 4dp grid tokens.
    - **Reusable Atomic Components:**
-     - `WeshotPillButton` (primary, secondary, destructive variants).
-     - `WeshotLabeledSlider` (custom sleek track, live numeric readout, double-tap to reset to default value).
-     - `WeshotToolItem` & `WeshotSubPanelHeader` (consistent `X` cancel and `✓` commit header shared across Canvas, Filter, Speed, Text, and Audio panels).
-     - `WeshotConfirmDialog` (blurred backdrop modal matching the *"Are you sure?"* exit screen).
-     - `WeshotSafeAreaOverlay` (toggleable YouTube Shorts / Instagram Reels UI safe-zone guides).
+     - `VakEditPillButton` (primary, secondary, destructive variants).
+     - `VakEditLabeledSlider` (custom sleek track, live numeric readout, double-tap to reset to default value).
+     - `VakEditToolItem` & `VakEditSubPanelHeader` (consistent `X` cancel and `✓` commit header shared across Canvas, Filter, Speed, Text, and Audio panels).
+     - `VakEditConfirmDialog` (blurred backdrop modal matching the *"Are you sure?"* exit screen).
+     - `VakEditSafeAreaOverlay` (toggleable YouTube Shorts / Instagram Reels UI safe-zone guides).
 
 2. **Implement `:preview-catalog` (Completely Separate Preview Module):**
    - Create `FakeVideoPlayerPort`, `FakeFrameExtractorPort`, `FakeMediaPickerPort`, and rich mock `VideoProject` fixtures.

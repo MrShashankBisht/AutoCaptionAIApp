@@ -4,7 +4,7 @@ description: Phase 1 - Generate ARCHITECTURE_CONTRACT.md and PROJECT_STATE.md or
 
 # PHASE 1: DEEP PROJECT UNDERSTANDING & BLUEPRINT GENERATION
 
-Initialize the **WESHOT Offline KMP Video Editor** workspace by creating our foundational architectural contracts and orchestration ledger before writing application code.
+Initialize the **VakEdit Offline KMP Video Editor** workspace by creating our foundational architectural contracts and orchestration ledger before writing application code.
 
 ## EXECUTION STEPS
 1. **Analyze the Full Product Scope:**

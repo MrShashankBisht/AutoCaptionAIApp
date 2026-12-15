@@ -1,0 +1,39 @@
+package com.vakedit.core.database.di
+
+import com.vakedit.core.database.VakEditDatabase
+import com.vakedit.core.database.buildVakEditDatabase
+import com.vakedit.core.database.mapper.ProjectMapper
+import com.vakedit.core.database.repository.ProjectRepositoryImpl
+import com.vakedit.core.database.repository.TextStyleRepositoryImpl
+import com.vakedit.core.database.seed.FirstLaunchSeeder
+import com.vakedit.core.domain.repository.ProjectRepository
+import com.vakedit.core.domain.repository.TextStyleRepository
+import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
+import org.koin.core.module.Module
+import org.koin.dsl.module
+
+expect val platformDatabaseModule: Module
+
+actual val databaseModule: Module = module {
+    includes(platformDatabaseModule)
+
+    single { buildVakEditDatabase(get()) }
+    single { get<VakEditDatabase>().projectDao() }
+    single { get<VakEditDatabase>().savedTextStyleDao() }
+    single { FirstLaunchSeeder() }
+    single {
+        ProjectMapper(
+            evaluateSpeedCurve = getOrNull<EvaluateSpeedCurveUseCase>() ?: EvaluateSpeedCurveUseCase()
+        )
+    }
+    single<ProjectRepository> {
+        ProjectRepositoryImpl(
+            projectDao = get(),
+            mapper = get(),
+            firstLaunchSeeder = get()
+        )
+    }
+    single<TextStyleRepository> {
+        TextStyleRepositoryImpl(dao = get())
+    }
+}

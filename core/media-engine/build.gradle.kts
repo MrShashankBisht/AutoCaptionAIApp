@@ -70,7 +70,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.weshot.core.mediaengine"
+    namespace = "com.vakedit.core.mediaengine"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

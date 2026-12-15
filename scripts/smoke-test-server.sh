@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end live verification script for a deployed WESHOT Server environment.
+# End-to-end live verification script for a deployed VakEdit Server environment.
 # Usage: scripts/smoke-test-server.sh <dev|staging|prod> [--with-db-e2e]
 
 ENV_RAW="${1:-}"
@@ -11,20 +11,20 @@ case "${ENV_RAW}" in
   dev|development)
     ENV_NAME="dev"
     HOST_PORT="8301"
-    PREFIX="/weshot-dev"
-    COMPOSE_PROJECT="weshot-dev"
+    PREFIX="/vakedit-dev"
+    COMPOSE_PROJECT="vakedit-dev"
     ;;
   staging)
     ENV_NAME="staging"
     HOST_PORT="8302"
-    PREFIX="/weshot-staging"
-    COMPOSE_PROJECT="weshot-staging"
+    PREFIX="/vakedit-staging"
+    COMPOSE_PROJECT="vakedit-staging"
     ;;
   prod|production|main)
     ENV_NAME="prod"
     HOST_PORT="8303"
-    PREFIX="/weshot"
-    COMPOSE_PROJECT="weshot-prod"
+    PREFIX="/vakedit"
+    COMPOSE_PROJECT="vakedit-prod"
     ;;
   *)
     echo "Usage: $0 <dev|staging|prod> [--with-db-e2e]" >&2
@@ -40,10 +40,10 @@ assert_status() {
   local path="$3"
   shift 3
   local code
-  code="$(curl -sS -o /tmp/weshot_smoke_body.txt -w "%{http_code}" -X "${method}" "$@" "${BASE_URL}${path}")"
+  code="$(curl -sS -o /tmp/vakedit_smoke_body.txt -w "%{http_code}" -X "${method}" "$@" "${BASE_URL}${path}")"
   if [[ "${code}" != "${expected}" ]]; then
     echo "FAIL [${ENV_NAME}] ${method} ${path} -> expected HTTP ${expected}, got ${code}" >&2
-    cat /tmp/weshot_smoke_body.txt >&2 || true
+    cat /tmp/vakedit_smoke_body.txt >&2 || true
     exit 1
   fi
   echo "PASS [${ENV_NAME}] ${method} ${path} -> HTTP ${code}"
@@ -52,7 +52,7 @@ assert_status() {
 echo "==> Running HTTP & Reverse-Proxy Smoke Tests against ${BASE_URL} (prefix: ${PREFIX})"
 
 assert_status "200" GET "/"
-grep -q '"service":"weshot-server"' /tmp/weshot_smoke_body.txt
+grep -q '"service":"vakedit-server"' /tmp/vakedit_smoke_body.txt
 
 assert_status "200" GET "/actuator/health"
 assert_status "200" GET "/actuator/health/liveness"
@@ -66,7 +66,7 @@ assert_status "200" GET "/v3/api-docs" \
   -H "X-Forwarded-Host: www.shashankbisht.com" \
   -H "X-Forwarded-Port: 443" \
   -H "X-Forwarded-Prefix: ${PREFIX}"
-grep -q "https://www.shashankbisht.com${PREFIX}" /tmp/weshot_smoke_body.txt
+grep -q "https://www.shashankbisht.com${PREFIX}" /tmp/vakedit_smoke_body.txt
 echo "PASS [${ENV_NAME}] OpenAPI server URL reflects X-Forwarded-Prefix=${PREFIX}"
 
 # Security & RFC 7807 ProblemDetail negative cases
@@ -88,7 +88,7 @@ echo "${CORS_HEADERS}" | grep -qi "Access-Control-Allow-Origin: https://www.shas
 echo "PASS [${ENV_NAME}] CORS preflight verified for https://www.shashankbisht.com"
 
 if [[ "${WITH_DB_E2E}" == "--with-db-e2e" ]]; then
-  DEPLOY_DIR="${HOME}/deployments/weshot-server/${ENV_NAME}"
+  DEPLOY_DIR="${HOME}/deployments/vakedit-server/${ENV_NAME}"
   ENV_FILE="${DEPLOY_DIR}/.env"
   if [[ ! -f "${ENV_FILE}" ]]; then
     echo "Missing ${ENV_FILE} for --with-db-e2e" >&2
@@ -101,14 +101,14 @@ if [[ "${WITH_DB_E2E}" == "--with-db-e2e" ]]; then
 
   echo "==> Running Authenticated PostgreSQL E2E CRUD + Optimistic Lock + Cascade Cleanup (${ENV_NAME})"
   USER_ID="$(cat /proc/sys/kernel/random/uuid)"
-  EMAIL="smoke-${USER_ID}@weshot.app"
+  EMAIL="smoke-${USER_ID}@vakedit.app"
   NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   docker compose -p "${COMPOSE_PROJECT}" -f "${DEPLOY_DIR}/infrastructure/docker/docker-compose.server.yml" exec -T postgres \
-    psql -U "${POSTGRES_USER:-weshot}" -d "${POSTGRES_DB:-weshot}" -v ON_ERROR_STOP=1 -c \
+    psql -U "${POSTGRES_USER:-vakedit}" -d "${POSTGRES_DB:-vakedit}" -v ON_ERROR_STOP=1 -c \
     "INSERT INTO users (id, email, display_name, created_at, updated_at) VALUES ('${USER_ID}', '${EMAIL}', 'Smoke Test User', '${NOW_ISO}', '${NOW_ISO}');" >/dev/null
 
-  TOKEN="$(python3 - "${USER_ID}" "${EMAIL}" "${JWT_SECRET}" "${JWT_ISSUER:-weshot-server}" <<'PY'
+  TOKEN="$(python3 - "${USER_ID}" "${EMAIL}" "${JWT_SECRET}" "${JWT_ISSUER:-vakedit-server}" <<'PY'
 import base64, hashlib, hmac, json, sys, time
 uid, email, secret, issuer = sys.argv[1:5]
 def b64u(data: bytes) -> str:
@@ -135,7 +135,7 @@ PY
   # Valid project creation -> 201
   assert_status "201" POST "/api/v1/projects" -H "${AUTH_HDR}" -H "Content-Type: application/json" \
     -d '{"title":"Smoke Project","projectJson":"{\"id\":\"smoke\",\"clips\":[]}","assets":[{"assetType":"VIDEO","localStoragePath":"/local/smoke.mp4"}]}'
-  PROJECT_ID="$(python3 -c 'import json; print(json.load(open("/tmp/weshot_smoke_body.txt"))["id"])')"
+  PROJECT_ID="$(python3 -c 'import json; print(json.load(open("/tmp/vakedit_smoke_body.txt"))["id"])')"
 
   assert_status "200" GET "/api/v1/projects/${PROJECT_ID}" -H "${AUTH_HDR}"
   assert_status "400" GET "/api/v1/projects/not-a-uuid" -H "${AUTH_HDR}"
@@ -154,7 +154,7 @@ PY
   # Custom text style CRUD -> 201, 200, 200, 204
   assert_status "201" POST "/api/v1/text-styles" -H "${AUTH_HDR}" -H "Content-Type: application/json" \
     -d '{"name":"Smoke Style","fontId":"oswald","fontSizeSp":30.0,"textColorArgb":4294967295,"borderColorArgb":4278190080,"hasShadow":true}'
-  STYLE_ID="$(python3 -c 'import json; print(json.load(open("/tmp/weshot_smoke_body.txt"))["id"])')"
+  STYLE_ID="$(python3 -c 'import json; print(json.load(open("/tmp/vakedit_smoke_body.txt"))["id"])')"
   assert_status "200" GET "/api/v1/text-styles" -H "${AUTH_HDR}"
   assert_status "200" PUT "/api/v1/text-styles/${STYLE_ID}" -H "${AUTH_HDR}" -H "Content-Type: application/json" \
     -d '{"name":"Smoke Style v2","fontId":"poppins","fontSizeSp":28.0,"textColorArgb":4294967295}'
@@ -168,5 +168,5 @@ PY
   assert_status "404" GET "/api/v1/users/me" -H "${AUTH_HDR}"
 fi
 
-rm -f /tmp/weshot_smoke_body.txt
+rm -f /tmp/vakedit_smoke_body.txt
 echo "==> All smoke checks passed for ${ENV_NAME}!"

@@ -1,4 +1,4 @@
-# WESHOT KMP — Project State & Orchestration Ledger
+# VakEdit KMP — Project State & Orchestration Ledger
 
 > **Current Phase:** Phase 11 Complete — **Whisper Studio Integration, Cloud Sync, Custom Text Styles & 3-Flavor Android App (`development`, `staging`, `production`)**
 > **Last Updated:** 2026-12-13
@@ -17,9 +17,9 @@
 | **Phase 6** | `/phase-6-assembly` — Full Screen Assembly, Koin DI & Senior Security Audit | **DONE** | `./gradlew check assembleDebug :composeApp:compileKotlinIosSimulatorArm64` (iOS test binary linking excluded: host `iphonesimulator` SDK missing via `xcrun`) | `0` |
 | **Phase 7** | Feature Expansion — Multi-Video Overlays, Multi-Audio Editing, Blocking Loader, Keyframes & App Name Removal | **DONE** | `./gradlew :core:domain:jvmTest :core:database:testDebugUnitTest :core:media-engine:testDebugUnitTest :feature:projects:testDebugUnitTest :feature:editor:testDebugUnitTest :composeApp:assembleDebug :preview-catalog:assembleDebug :composeApp:compileKotlinIosSimulatorArm64` | `0` |
 | **Phase 8** | Improvements & Bug Fixes — Track/Item Icons, Engine JSON Data Flow (`EngineTimelineResponse`), Item Locking (`isLocked`), Trim Handle Anchoring, Play Transport Reliability, Single Timeline Selection, Overlay Speed, Base Video Volume & Parallel Audio Extraction (`AudioExtractorPort`) | **DONE** | `./gradlew :core:domain:jvmTest :core:database:testDebugUnitTest :core:media-engine:testDebugUnitTest :feature:projects:testDebugUnitTest :feature:editor:testDebugUnitTest :composeApp:assembleDebug :preview-catalog:assembleDebug :composeApp:compileKotlinIosSimulatorArm64` | `0` |
-| **Phase 9** | Desktop & Web Expansion — `jvm("desktop")` + `wasmJs` across all 8 modules, Room KMP OS app-data DB (`desktopMain`), IndexedDB + OPFS (`wasmJsMain`), JavaCV/FFmpeg LGPL Desktop engine + native `MenuBar`/DnD/`.icns`/`.ico`, WebGL2 + WebCodecs + local ISO-BMFF `WeshotMp4Muxer` + PWA (`manifest.json`/`sw.js`/COOP+COEP), `WeshotWindowSizeClass` 3-pane NLE & shortcuts | **DONE** | `./gradlew :core:domain:allTests :core:database:desktopTest :core:database:testDebugUnitTest :core:database:wasmJsBrowserTest :core:media-engine:desktopTest :core:media-engine:wasmJsBrowserTest :core:media-engine:testDebugUnitTest :feature:projects:desktopTest :feature:projects:wasmJsBrowserTest :feature:projects:testDebugUnitTest :feature:editor:desktopTest :feature:editor:wasmJsBrowserTest :feature:editor:testDebugUnitTest :composeApp:desktopTest :composeApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :preview-catalog:compileKotlinDesktop :preview-catalog:compileKotlinWasmJs :composeApp:wasmJsBrowserProductionWebpack :composeApp:createDistributable :composeApp:wasmJsBrowserDistribution` | `0` |
+| **Phase 9** | Desktop & Web Expansion — `jvm("desktop")` + `wasmJs` across all 8 modules, Room KMP OS app-data DB (`desktopMain`), IndexedDB + OPFS (`wasmJsMain`), JavaCV/FFmpeg LGPL Desktop engine + native `MenuBar`/DnD/`.icns`/`.ico`, WebGL2 + WebCodecs + local ISO-BMFF `VakEditMp4Muxer` + PWA (`manifest.json`/`sw.js`/COOP+COEP), `VakEditWindowSizeClass` 3-pane NLE & shortcuts | **DONE** | `./gradlew :core:domain:allTests :core:database:desktopTest :core:database:testDebugUnitTest :core:database:wasmJsBrowserTest :core:media-engine:desktopTest :core:media-engine:wasmJsBrowserTest :core:media-engine:testDebugUnitTest :feature:projects:desktopTest :feature:projects:wasmJsBrowserTest :feature:projects:testDebugUnitTest :feature:editor:desktopTest :feature:editor:wasmJsBrowserTest :feature:editor:testDebugUnitTest :composeApp:desktopTest :composeApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 :preview-catalog:compileKotlinDesktop :preview-catalog:compileKotlinWasmJs :composeApp:wasmJsBrowserProductionWebpack :composeApp:createDistributable :composeApp:wasmJsBrowserDistribution` | `0` |
 | **Phase 8 (Backend)** | `/phase-8-spring-backend` — Kotlin Spring Boot `:server` (Google/LinkedIn OAuth2, JWT, Flyway PostgreSQL schema, User Profile & JSON Project CRUD with optimistic locking, RFC 7807 `ProblemDetail`, Swagger UI, Actuator) | **DONE** | `./gradlew :server:test :server:bootJar` (17/17 tests passed: 14 unit + 3 MockMvc integration) | `0` |
-| **Phase 10 (Server Infra & CI/CD)** | Server-Only Docker Isolation, Reverse-Proxy Hardening (`X-Forwarded-Prefix`, CORS, JSONB validation, probes), Unified Nginx Config (`/weshot-dev/`, `/weshot-staging/`, `/weshot/`), 3-Environment GitFlow CI/CD (`development` → `staging` → `main`), & Docs | **DONE** | `./gradlew -PserverOnly=true :server:test :server:bootJar` (`18/18` passed), live PostgreSQL 16 + Flyway integration (`3/3` passed), `nginx -t`, `docker compose config -q`, and 3-env live deployment smoke tests | `0` |
+| **Phase 10 (Server Infra & CI/CD)** | Server-Only Docker Isolation, Reverse-Proxy Hardening (`X-Forwarded-Prefix`, CORS, JSONB validation, probes), Unified Nginx Config (`/vakedit-dev/`, `/vakedit-staging/`, `/vakedit/`), 3-Environment GitFlow CI/CD (`development` → `staging` → `main`), & Docs | **DONE** | `./gradlew -PserverOnly=true :server:test :server:bootJar` (`18/18` passed), live PostgreSQL 16 + Flyway integration (`3/3` passed), `nginx -t`, `docker compose config -q`, and 3-env live deployment smoke tests | `0` |
 | **Phase 11 (Whisper, Sync & 3-Flavor Android)** | `:server` Flyway `V2__whisper_captions_and_styles.sql`, `WhisperStudioClient`, `CaptionTimelineMapper` (`trackLane = 0, 1, 2`), `/api/v1/text-styles` & `/api/v1/transcriptions/audio`, KMP `:core:network` (Ktor 3 + `SessionTokenStore`), `:core:database` v2 (`MIGRATION_1_2`, `SavedTextStyleEntity`), OAuth2 + Sync + Auto Caption UI, 3-flavor Android (`development`, `staging`, `production`), & `android-ci.yml` | **DONE** | `:server:test` (`25/25`), PostgreSQL 16 Flyway V1+V2 (`4/4`), `nginx -t`, `docker compose config -q`, KMP/Android tests (`:core:domain` `25/25`, `:core:database` `5/5` desktop + `4/4` android, `:core:network` `1/1` desktop + `1/1` android, `:core:media-engine` `3/3` desktop + `2/2` android, `:feature:projects` `3/3` desktop + `3/3` android, `:feature:editor` `6/6` desktop + `6/6` android, `:composeApp` `1/1` desktop), 6 flavor APKs (`development`, `staging`, `production` debug & release), and 3-env live smoke tests | `0` |
 
 ---
@@ -27,7 +27,7 @@
 ## 2. Phase Checklist Breakdown
 
 ### Phase 1: Deep Project Understanding & Blueprint Generation
-- [x] Inspect official WESHOT Figma design (`yl2nm92sudT1xJxSOIo9Gx`, node `502:10`, 15 frames) via Figma MCP (`get_metadata`, `get_variable_defs`, `get_design_context`, `get_screenshot`).
+- [x] Inspect official VakEdit Figma design (`yl2nm92sudT1xJxSOIo9Gx`, node `502:10`, 15 frames) via Figma MCP (`get_metadata`, `get_variable_defs`, `get_design_context`, `get_screenshot`).
 - [x] Extract exact color palette hex codes, typography scale, corner radii, spacing tokens, and screen-by-screen component inventory.
 - [x] Author `ARCHITECTURE_CONTRACT.md` with module dependency DAG, strict module boundaries, exact Kotlin `Port` signatures, Figma design tokens, and `composeResources` offline asset layout.
 - [x] Author `PROJECT_STATE.md` with phase gates and Architectural Decision Records (ADRs).
@@ -41,25 +41,25 @@
 - [x] Write and pass 18 unit tests in `:core:domain/src/commonTest` on `jvmTest` and compile `iosArm64` / `iosSimulatorArm64` / `iosX64` `.klib` targets.
 
 #### Exposed `:core:domain` APIs (Phase 2)
-- `com.weshot.core.domain.model.*`: `VideoProject`, `VideoClip`, `SpeedPoint`, `SpeedPreset`, `TextLayer`, `TextAlignment`, `TextStylePreset`, `AudioClip`, `AudioCategory`, `AspectRatio`, `CropMode`, `LutFilter`, `EditorTool`, `TextSubTab`.
-- `com.weshot.core.domain.port.*`: `VideoPlayerPort`, `PlaybackState`, `VideoExporterPort`, `ExportConfig`, `ExportResolution`, `ExportFps`, `ExportProgress`, `FrameExtractorPort`, `ExtractedFrame`, `MediaPickerPort`, `LocalMediaAlbum`, `LocalMediaItem`, `MediaType`.
-- `com.weshot.core.domain.repository.ProjectRepository`
-- `com.weshot.core.domain.history`: `ProjectHistoryStore`, `EditorSnapshot`
-- `com.weshot.core.domain.usecase`: `EvaluateSpeedCurveUseCase`, `SplitVideoClipUseCase`, `TrimVideoClipUseCase`, `UpdateTextLayerUseCase`, `CenterSnapResult`, `ReorderClipsUseCase`
+- `com.vakedit.core.domain.model.*`: `VideoProject`, `VideoClip`, `SpeedPoint`, `SpeedPreset`, `TextLayer`, `TextAlignment`, `TextStylePreset`, `AudioClip`, `AudioCategory`, `AspectRatio`, `CropMode`, `LutFilter`, `EditorTool`, `TextSubTab`.
+- `com.vakedit.core.domain.port.*`: `VideoPlayerPort`, `PlaybackState`, `VideoExporterPort`, `ExportConfig`, `ExportResolution`, `ExportFps`, `ExportProgress`, `FrameExtractorPort`, `ExtractedFrame`, `MediaPickerPort`, `LocalMediaAlbum`, `LocalMediaItem`, `MediaType`.
+- `com.vakedit.core.domain.repository.ProjectRepository`
+- `com.vakedit.core.domain.history`: `ProjectHistoryStore`, `EditorSnapshot`
+- `com.vakedit.core.domain.usecase`: `EvaluateSpeedCurveUseCase`, `SplitVideoClipUseCase`, `TrimVideoClipUseCase`, `UpdateTextLayerUseCase`, `CenterSnapResult`, `ReorderClipsUseCase`
 
 ### Phase 3: Atomic Design System & Isolated Preview Catalog (`/phase-3-designsystem`)
 - [x] Wire `composeResources/font/` OFL fonts (`Inter`, `Medula One`, `Bebas Neue`, `Oswald`, `Poppins`, `Playfair Display`, `Lobster`, `Raleway`).
-- [x] Implement `WeshotColors`, `WeshotTypography`, `WeshotShapes`, `WeshotSpacing`, and `WeshotTheme` matching extracted Figma tokens pixel-for-pixel.
-- [x] Build atomic components (`WeshotPillButton`, `WeshotPrimaryCta`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotBottomToolBar`, `WeshotConfirmDialog`, `WeshotSafeAreaOverlay`).
+- [x] Implement `VakEditColors`, `VakEditTypography`, `VakEditShapes`, `VakEditSpacing`, and `VakEditTheme` matching extracted Figma tokens pixel-for-pixel.
+- [x] Build atomic components (`VakEditPillButton`, `VakEditPrimaryCta`, `VakEditLabeledSlider`, `VakEditSubPanelHeader`, `VakEditSegmentedControl`, `VakEditToolItem`, `VakEditBottomToolBar`, `VakEditConfirmDialog`, `VakEditSafeAreaOverlay`).
 - [x] Implement `:preview-catalog` with `FakeVideoPlayerPort`, `FakeFrameExtractorPort`, `FakeMediaPickerPort`, `VideoProjectFixtures`, `@Preview` files (`DesignSystemPreview.kt`, `DialogsAndSlidersPreview.kt`), and `PreviewCatalogScreen`.
 - [x] Pass `./gradlew :core:designsystem:assembleDebug :preview-catalog:assembleDebug` and `compileKotlinIosSimulatorArm64` with exit code `0` and zero warnings.
 
 #### Exposed `:core:designsystem` & `:preview-catalog` APIs (Phase 3)
-- `com.weshot.core.designsystem.theme`: `WeshotTheme`, `WeshotColors`, `WeshotColorScheme`, `WeshotShapes`, `WeshotSpacing`, `WeshotTypographySet`, `WeshotOverlayFonts`, `OverlayFontOption`, `rememberWeshotTypography`, `rememberOverlayFontFamily`.
-- `com.weshot.core.designsystem.component`: `WeshotPillButton`, `WeshotPrimaryCta`, `WeshotPillVariant`, `WeshotPillSize`, `WeshotLabeledSlider`, `WeshotSubPanelHeader`, `WeshotSegmentedControl`, `WeshotToolItem`, `WeshotBottomToolBar`, `WeshotConfirmDialog`, `weshotModalBlurBackdrop`, `WeshotSafeAreaOverlay`, `SafeAreaPlatform`.
-- `com.weshot.core.designsystem.resources`: `WeshotBundledResources`.
-- `com.weshot.core.designsystem.util`: `ByteArray.toImageBitmapOrNull`.
-- `com.weshot.previewcatalog`: `PreviewCatalogScreen`, `fake.FakeVideoPlayerPort`, `fake.FakeFrameExtractorPort`, `fake.FakeMediaPickerPort`, `fixture.VideoProjectFixtures`.
+- `com.vakedit.core.designsystem.theme`: `VakEditTheme`, `VakEditColors`, `VakEditColorScheme`, `VakEditShapes`, `VakEditSpacing`, `VakEditTypographySet`, `VakEditOverlayFonts`, `OverlayFontOption`, `rememberVakEditTypography`, `rememberOverlayFontFamily`.
+- `com.vakedit.core.designsystem.component`: `VakEditPillButton`, `VakEditPrimaryCta`, `VakEditPillVariant`, `VakEditPillSize`, `VakEditLabeledSlider`, `VakEditSubPanelHeader`, `VakEditSegmentedControl`, `VakEditToolItem`, `VakEditBottomToolBar`, `VakEditConfirmDialog`, `vakeditModalBlurBackdrop`, `VakEditSafeAreaOverlay`, `SafeAreaPlatform`.
+- `com.vakedit.core.designsystem.resources`: `VakEditBundledResources`.
+- `com.vakedit.core.designsystem.util`: `ByteArray.toImageBitmapOrNull`.
+- `com.vakedit.previewcatalog`: `PreviewCatalogScreen`, `fake.FakeVideoPlayerPort`, `fake.FakeFrameExtractorPort`, `fake.FakeMediaPickerPort`, `fixture.VideoProjectFixtures`.
 
 ### Phase 4: Interactive Timeline, Speed Curve & Text Gesture Canvases (`/phase-4-canvases`)
 - [x] Build `TimelineCanvas.kt` (center playhead, pinch-to-zoom `pixelsPerMs`, filmstrip clips, trim handles with haptic ticks, `T` text track, audio waveform track).
@@ -69,47 +69,47 @@
 - [x] Pass `./gradlew :feature:editor:assembleDebug :preview-catalog:assembleDebug`.
 
 #### Exposed `:feature:editor` & `:preview-catalog` APIs (Phase 4)
-- `com.weshot.feature.editor.canvas`: `TimelineCanvas`, `TimelineDefaults`, `SpeedCurveCanvas`, `SpeedCurveEditorPanel`, `TextOverlayCanvas`
-- `com.weshot.feature.editor.util`: `ByteArray.toImageBitmapOrNull`
-- `com.weshot.previewcatalog.preview`: `InteractiveTimelineShowcase`, `TimelineCanvasPreview`, `InteractiveSpeedCurveShowcase`, `SpeedCurveCanvasPreview`, `SpeedCurveHeroPresetPreview`, `InteractiveTextOverlayShowcase`, `TextOverlayCanvasPreview`
+- `com.vakedit.feature.editor.canvas`: `TimelineCanvas`, `TimelineDefaults`, `SpeedCurveCanvas`, `SpeedCurveEditorPanel`, `TextOverlayCanvas`
+- `com.vakedit.feature.editor.util`: `ByteArray.toImageBitmapOrNull`
+- `com.vakedit.previewcatalog.preview`: `InteractiveTimelineShowcase`, `TimelineCanvasPreview`, `InteractiveSpeedCurveShowcase`, `SpeedCurveCanvasPreview`, `SpeedCurveHeroPresetPreview`, `InteractiveTextOverlayShowcase`, `TextOverlayCanvasPreview`
 
 ### Phase 5: Hardware Video Engine & Room KMP Persistence (`/phase-5-engine`)
-- [x] Implement `:core:database` Room KMP (`WeshotDatabase`, `ProjectEntity`, `ProjectDao`, `ProjectMapper`, `ProjectRepositoryImpl`, `FirstLaunchSeeder` for offline *LIGHTHOUSE* demo, `databaseModule`).
+- [x] Implement `:core:database` Room KMP (`VakEditDatabase`, `ProjectEntity`, `ProjectDao`, `ProjectMapper`, `ProjectRepositoryImpl`, `FirstLaunchSeeder` for offline *LIGHTHOUSE* demo, `databaseModule`).
 - [x] Implement `:core:media-engine/androidMain` (`AndroidVideoPlayer`, `AndroidFrameExtractor`, `AndroidVideoExporter`, `AndroidTextOverlayRenderer`, `AndroidLutEffectFactory`, `AndroidMediaPicker`, `VideoPlayerSurface`, `OfflineAssetResolver`).
 - [x] Implement `:core:media-engine/iosMain` (`IosVideoPlayer`, `IosFrameExtractor`, `IosVideoExporter`, `IosCubeLutBuilder`, `IosMediaPicker`, `VideoPlayerSurface`, `OfflineAssetResolver`).
 - [x] Implement shared `CubeLutParser` (`commonMain`) + unit tests in `:core:database` (2/2) and `:core:media-engine` (2/2).
 - [x] Bundle 12 CC0 offline assets in `:core:designsystem/src/commonMain/composeResources/files/` (`5 .cube` LUTs, `3 .mp3` music tracks, `3 .wav` SFX, `lighthouse_sample.mp4`).
 
 #### Exposed `:core:database` & `:core:media-engine` APIs (Phase 5)
-- `com.weshot.core.database.di`: `databaseModule`, `platformDatabaseModule`.
-- `com.weshot.core.database.seed`: `FirstLaunchSeeder`.
-- `com.weshot.core.mediaengine.di`: `mediaEngineModule`, `platformMediaEngineModule`.
-- `com.weshot.core.mediaengine.asset`: `BundledAssetDelegate`, `OfflineAssetResolver`.
-- `com.weshot.core.mediaengine.player`: `VideoPlayerSurface`.
+- `com.vakedit.core.database.di`: `databaseModule`, `platformDatabaseModule`.
+- `com.vakedit.core.database.seed`: `FirstLaunchSeeder`.
+- `com.vakedit.core.mediaengine.di`: `mediaEngineModule`, `platformMediaEngineModule`.
+- `com.vakedit.core.mediaengine.asset`: `BundledAssetDelegate`, `OfflineAssetResolver`.
+- `com.vakedit.core.mediaengine.player`: `VideoPlayerSurface`.
 
 ### Phase 6: Full Screen Assembly, Koin DI & Final Audit (`/phase-6-assembly`)
 - [x] Assemble `:feature:projects` (`ProjectsViewModel`, `MediaPickerViewModel`, `ProjectsDashboardScreen`, `MediaPickerScreen`, `rememberMediaPermissionRequester`, 2/2 unit tests).
-- [x] Assemble `:feature:editor` (`EditorViewModel`, `EditorScreen`, `CanvasPanel`, `CanvasCropOverlay`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`, `BundledAudioCatalog`, `ExportSheet`, exit `WeshotConfirmDialog`, 2/2 unit tests).
-- [x] Wire `:composeApp` Koin DI (`domainModule`, `bundledAssetsModule`, `databaseModule`, `mediaEngineModule`, `projectsModule`, `editorModule`), type-safe Navigation Compose (`ProjectsDashboardRoute`, `MediaPickerRoute`, `EditorRoute`, `PreviewCatalogRoute`), `WeshotApplication`, `MainActivity`, `MainViewController`, and `iosApp` SwiftUI shell + `Info.plist`.
+- [x] Assemble `:feature:editor` (`EditorViewModel`, `EditorScreen`, `CanvasPanel`, `CanvasCropOverlay`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`, `BundledAudioCatalog`, `ExportSheet`, exit `VakEditConfirmDialog`, 2/2 unit tests).
+- [x] Wire `:composeApp` Koin DI (`domainModule`, `bundledAssetsModule`, `databaseModule`, `mediaEngineModule`, `projectsModule`, `editorModule`), type-safe Navigation Compose (`ProjectsDashboardRoute`, `MediaPickerRoute`, `EditorRoute`, `PreviewCatalogRoute`), `VakEditApplication`, `MainActivity`, `MainViewController`, and `iosApp` SwiftUI shell + `Info.plist`.
 - [x] Senior Security & Lifecycle Audit:
   - Verified zero `INTERNET` and stripped transitive `ACCESS_NETWORK_STATE` in merged `AndroidManifest.xml` (debug & release) and zero network/ATS keys in `iosApp/iosApp/Info.plist`.
   - Verified lifecycle cleanup (`DisposableEffect` pause on exit, `EditorViewModel.onCleared` cancelling auto-save/export jobs and calling `videoExporter.cancelExport()` + `videoPlayer.release()`, `PlayerView.onRelease = { it.player = null }`).
   - Verified `./gradlew check assembleDebug :composeApp:compileKotlinIosSimulatorArm64` exits `0` (excluding `iosSimulatorArm64Test`/`linkDebugTestIosSimulatorArm64`/`iosX64Test`/`linkDebugTestIosX64` because `xcrun` lacks `iphonesimulator` SDK on this host).
 
 #### Exposed `:feature:projects`, `:feature:editor`, & `:composeApp` APIs (Phase 6)
-- `com.weshot.feature.projects`: `ProjectsDashboardScreen`, `ProjectsViewModel`, `MediaPickerScreen`, `MediaPickerViewModel`.
-- `com.weshot.feature.editor`: `EditorScreen`, `EditorViewModel`.
-- `com.weshot.feature.editor.panel`: `CanvasPanel`, `CanvasCropOverlay`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`, `ExportSheet`.
-- `com.weshot.app.di`: `weshotModules`, `initWeshotKoin`.
-- `com.weshot.app.navigation`: `WeshotApp`, `ProjectsDashboardRoute`, `MediaPickerRoute`, `EditorRoute`, `PreviewCatalogRoute`.
-- `com.weshot.app`: `WeshotApplication`, `MainActivity`, `MainViewController`.
+- `com.vakedit.feature.projects`: `ProjectsDashboardScreen`, `ProjectsViewModel`, `MediaPickerScreen`, `MediaPickerViewModel`.
+- `com.vakedit.feature.editor`: `EditorScreen`, `EditorViewModel`.
+- `com.vakedit.feature.editor.panel`: `CanvasPanel`, `CanvasCropOverlay`, `FilterPanel`, `SpeedPanel`, `TextPanel`, `AudioPanel`, `ExportSheet`.
+- `com.vakedit.app.di`: `vakeditModules`, `initVakEditKoin`.
+- `com.vakedit.app.navigation`: `VakEditApp`, `ProjectsDashboardRoute`, `MediaPickerRoute`, `EditorRoute`, `PreviewCatalogRoute`.
+- `com.vakedit.app`: `VakEditApplication`, `MainActivity`, `MainViewController`.
 
 ### Phase 9: Desktop (macOS/Windows) & Web (`wasmJs`) Expansion
-- [x] Updated `ARCHITECTURE_CONTRACT.md`, `gradle/libs.versions.toml`, and all 8 `build.gradle.kts` modules with `jvm("desktop")` and `wasmJs { browser { ... } }` targets, `compose.desktop.application` packaging (`.dmg` with `weshot.icns`, `.msi` with `weshot.ico`), and webpack COOP/COEP headers (`composeApp/webpack.config.d/coop-coep.js`).
-- [x] Split `:core:database` into `roomMain` (`androidMain`, `desktopMain`, `iosMain`) and `wasmJsMain`: Desktop `DatabaseFactory` uses OS-standard app-data dirs (`~/Library/Application Support/WESHOT`, `%APPDATA%/WESHOT`); Web `WebProjectRepository` uses IndexedDB (`weshot_projects_db`) + `OpfsMediaStore` (`opfs://`).
-- [x] Added `WeshotWindowSizeClass` (`Compact`, `Medium`, `Expanded`), `WeshotSplitDivider`, `WeshotContextMenu`, `WeshotCommandBus`, resize pointer icons, and hover/secondary-click modifiers in `:core:designsystem`, plus `WidescreenEditorPreview` & `DesktopShortcutsPreview` in `:preview-catalog`.
-- [x] Implemented Desktop hardware media engine (`desktopMain`) via JavaCV + LGPL FFmpeg (`DesktopVideoPlayer` with VideoToolbox/D3D11VA + CPU fallback + `javax.sound.sampled` mixer, `DesktopLutProcessor`, `DesktopFrameExtractor`, `DesktopVideoExporter` via Skia + `FFmpegFrameRecorder`, `DesktopAudioExtractor`, `DesktopMediaPicker`, `DesktopLocalMediaImporter`) and `composeApp/src/desktopMain/kotlin/com/weshot/app/Main.kt` (native `MenuBar` + OS Drag-and-Drop).
-- [x] Implemented Web local media engine (`wasmJsMain`): `WebVideoPlayer` (HTML5 `<video>`/`<audio>` + `WebGl2LutRenderer` 3D texture LUT shader + `playbackRate` speed modulation), `WebFrameExtractor`, `WebVideoExporter` (WebCodecs `VideoEncoder` + local pure-JS `WeshotMp4Muxer` + `MediaRecorder` fallback), `WebAudioExtractor` (Web Audio `decodeAudioData` -> OPFS `.wav`), `WebMediaPicker`, `WebLocalMediaImporter`, plus PWA `manifest.json` & offline `sw.js`.
+- [x] Updated `ARCHITECTURE_CONTRACT.md`, `gradle/libs.versions.toml`, and all 8 `build.gradle.kts` modules with `jvm("desktop")` and `wasmJs { browser { ... } }` targets, `compose.desktop.application` packaging (`.dmg` with `vakedit.icns`, `.msi` with `vakedit.ico`), and webpack COOP/COEP headers (`composeApp/webpack.config.d/coop-coep.js`).
+- [x] Split `:core:database` into `roomMain` (`androidMain`, `desktopMain`, `iosMain`) and `wasmJsMain`: Desktop `DatabaseFactory` uses OS-standard app-data dirs (`~/Library/Application Support/VakEdit`, `%APPDATA%/VakEdit`); Web `WebProjectRepository` uses IndexedDB (`vakedit_projects_db`) + `OpfsMediaStore` (`opfs://`).
+- [x] Added `VakEditWindowSizeClass` (`Compact`, `Medium`, `Expanded`), `VakEditSplitDivider`, `VakEditContextMenu`, `VakEditCommandBus`, resize pointer icons, and hover/secondary-click modifiers in `:core:designsystem`, plus `WidescreenEditorPreview` & `DesktopShortcutsPreview` in `:preview-catalog`.
+- [x] Implemented Desktop hardware media engine (`desktopMain`) via JavaCV + LGPL FFmpeg (`DesktopVideoPlayer` with VideoToolbox/D3D11VA + CPU fallback + `javax.sound.sampled` mixer, `DesktopLutProcessor`, `DesktopFrameExtractor`, `DesktopVideoExporter` via Skia + `FFmpegFrameRecorder`, `DesktopAudioExtractor`, `DesktopMediaPicker`, `DesktopLocalMediaImporter`) and `composeApp/src/desktopMain/kotlin/com/vakedit/app/Main.kt` (native `MenuBar` + OS Drag-and-Drop).
+- [x] Implemented Web local media engine (`wasmJsMain`): `WebVideoPlayer` (HTML5 `<video>`/`<audio>` + `WebGl2LutRenderer` 3D texture LUT shader + `playbackRate` speed modulation), `WebFrameExtractor`, `WebVideoExporter` (WebCodecs `VideoEncoder` + local pure-JS `VakEditMp4Muxer` + `MediaRecorder` fallback), `WebAudioExtractor` (Web Audio `decodeAudioData` -> OPFS `.wav`), `WebMediaPicker`, `WebLocalMediaImporter`, plus PWA `manifest.json` & offline `sw.js`.
 - [x] Upgraded `ProjectsDashboardScreen`, `MediaPickerScreen`, `TimelineCanvas`, and `EditorScreen` (`WidescreenEditorWorkspace`) for adaptive 3-pane NLE layout, horizontal timeline scrollbar, right-click context menus, and global `onPreviewKeyEvent` shortcuts.
 
 ### Phase 8 (Backend): Kotlin Spring Boot Backend (`:server`) (`/phase-8-spring-backend`)
@@ -117,26 +117,26 @@
 - [x] Added `server/docker-compose.yml` (PostgreSQL 16) and `server/src/main/resources/application.yml` with env-var placeholders (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `DB_URL`, `DB_USER`, `DB_PASSWORD`).
 - [x] Created Flyway migration `server/src/main/resources/db/migration/V1__init.sql` (`users`, `user_auth_providers`, `refresh_tokens`, `projects`, `project_assets` with `LOCAL` storage provider and nullable unused S3 columns).
 - [x] Implemented stateless JWT Bearer security (`SecurityConfig`, `JwtTokenProvider`), Google/LinkedIn OAuth2 verification & token rotation (`HttpOAuth2TokenVerifier`, `OAuth2AuthService`, `AuthController`), User Profile endpoints (`/api/v1/users/me`), Project CRUD with ownership, `updatedAfter` delta sync, optimistic locking `409 Conflict`, and soft delete (`/api/v1/projects`), RFC 7807 `ProblemDetail` (`GlobalExceptionHandler`), and OpenAPI config (`OpenApiConfig`).
-- [x] Verified with 14 service unit tests (`ProjectServiceTest`, `UserProfileServiceTest`, `OAuth2AuthServiceTest`) and 3 end-to-end MockMvc integration tests (`WeshotApiIntegrationTest`); `./gradlew :server:test :server:bootJar` exited `0`.
+- [x] Verified with 14 service unit tests (`ProjectServiceTest`, `UserProfileServiceTest`, `OAuth2AuthServiceTest`) and 3 end-to-end MockMvc integration tests (`VakEditApiIntegrationTest`); `./gradlew :server:test :server:bootJar` exited `0`.
 
 #### Exposed `:server` APIs (Phase 8 Backend)
-- `com.weshot.server.controller`: `AuthController` (`/api/v1/auth/oauth/{provider}`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`), `UserProfileController` (`/api/v1/users/me`), `ProjectController` (`/api/v1/projects`, `/api/v1/projects/{id}`), `ServiceInfoController` (`/`).
-- `com.weshot.server.service`: `OAuth2AuthService`, `UserProfileService`, `ProjectService`.
-- `com.weshot.server.security`: `SecurityConfig`, `JwtTokenProvider`, `OAuth2TokenVerifier`, `HttpOAuth2TokenVerifier`.
-- `com.weshot.server.exception`: `GlobalExceptionHandler` (RFC 7807 `ProblemDetail`).
+- `com.vakedit.server.controller`: `AuthController` (`/api/v1/auth/oauth/{provider}`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`), `UserProfileController` (`/api/v1/users/me`), `ProjectController` (`/api/v1/projects`, `/api/v1/projects/{id}`), `ServiceInfoController` (`/`).
+- `com.vakedit.server.service`: `OAuth2AuthService`, `UserProfileService`, `ProjectService`.
+- `com.vakedit.server.security`: `SecurityConfig`, `JwtTokenProvider`, `OAuth2TokenVerifier`, `HttpOAuth2TokenVerifier`.
+- `com.vakedit.server.exception`: `GlobalExceptionHandler` (RFC 7807 `ProblemDetail`).
 
 ### Phase 10: Server-Only Deployment, Nginx & 3-Environment CI/CD (`development` → `staging` → `main`)
 - [x] Isolated `:server` Gradle builds via `settings.gradle.kts` (`-PserverOnly=true`), `settings.server.gradle.kts`, `infrastructure/docker/build.server.gradle.kts`, `.dockerignore`, `infrastructure/docker/server.Dockerfile`, and `infrastructure/docker/docker-compose.server.yml`.
 - [x] Hardened `:server` for Nginx subpath reverse proxy & production (`server.forward-headers-strategy: framework`, graceful shutdown, readiness/liveness probes, `ServiceInfoController`, `CORS_ORIGINS`, `projectJson` JSON object validation, RFC 7807 handlers, `application-postgres-test.yml`).
-- [x] Added unified Nginx configuration (`infrastructure/nginx/shashankbisht.com.nginx.conf` + `infrastructure/nginx/weshot.locations.conf`) routing `/weshot-dev/` (`127.0.0.1:8301`), `/weshot-staging/` (`127.0.0.1:8302`), and `/weshot/` (`127.0.0.1:8303`) while preserving existing host services.
+- [x] Added unified Nginx configuration (`infrastructure/nginx/shashankbisht.com.nginx.conf` + `infrastructure/nginx/vakedit.locations.conf`) routing `/vakedit-dev/` (`127.0.0.1:8301`), `/vakedit-staging/` (`127.0.0.1:8302`), and `/vakedit/` (`127.0.0.1:8303`) while preserving existing host services.
 - [x] Added deployment & operational scripts (`scripts/deploy-server.sh`, `scripts/apply-nginx.sh`, `scripts/smoke-test-server.sh`) and `.env.server.example`.
 - [x] Configured GitHub Actions 3-environment GitFlow CI/CD (`.github/workflows/server-ci.yml` + `.github/workflows/server-cd.yml`) for `development` → `staging` → `main`.
 - [x] Updated project documentation (`README.md`, `ARCHITECTURE_CONTRACT.md`, `PROJECT_STATE.md`, `docs/SERVER_DEPLOYMENT_AND_CICD.md`, `docs/SERVER_API_GUIDE.md`).
 
 ### Phase 11: Whisper Studio Integration, Cloud Sync, Custom Text Styles & 3-Flavor Android App
 - [x] `:server`: Added Flyway `V2__whisper_captions_and_styles.sql` (`user_text_styles`, `transcription_jobs`), `WhisperStudioClient` (`X-API-Key` + JWT login fallback, `/files/upload`, `/transcriptions`, `/transcriptions/{job_id}`, paginated `/segments/by-result/{result_id}`), `CaptionTimelineMapper` (`trackLane = 0` sentences, `trackLane = 1` words, `trackLane = 2` top header), `TextStyleController` (`/api/v1/text-styles`), `TranscriptionController` (`/api/v1/transcriptions/audio` `202 Accepted`), `100MB` multipart limit, `128M` Nginx limit, and `extra_hosts: ["host.docker.internal:host-gateway"]`.
-- [x] Android 3-Environment Flavors (`composeApp/build.gradle.kts`, `AndroidManifest.xml`): Configured `INTERNET` + `ACCESS_NETWORK_STATE`, `buildFeatures.buildConfig = true`, and `productFlavors` (`development` -> `com.weshot.app.dev` / `weshot-dev`, `staging` -> `com.weshot.app.staging` / `weshot-staging`, `production` -> `com.weshot.app` / `weshot`; `production` maps to `main` branch since AGP 9 reserves `main` as a source set name).
-- [x] `:core:network` & `:core:database` v2: Added Ktor 3 multiplatform HTTP client (`OkHttp`, `Darwin`, `Js`, `MockEngine`), `SessionTokenStore` with automatic JWT refresh on `401`, `WeshotCloudService` (`CloudAuthPort`, `CloudSyncPort`, `AutoCaptionPort`), `TextStyleRepository`, and `WeshotDatabase` v2 with `MIGRATION_1_2` (`SavedTextStyleEntity` + `ProjectEntity` sync metadata) + `WebTextStyleRepository` (`wasmJsMain`).
+- [x] Android 3-Environment Flavors (`composeApp/build.gradle.kts`, `AndroidManifest.xml`): Configured `INTERNET` + `ACCESS_NETWORK_STATE`, `buildFeatures.buildConfig = true`, and `productFlavors` (`development` -> `com.vakedit.app.dev` / `vakedit-dev`, `staging` -> `com.vakedit.app.staging` / `vakedit-staging`, `production` -> `com.vakedit.app` / `vakedit`; `production` maps to `main` branch since AGP 9 reserves `main` as a source set name).
+- [x] `:core:network` & `:core:database` v2: Added Ktor 3 multiplatform HTTP client (`OkHttp`, `Darwin`, `Js`, `MockEngine`), `SessionTokenStore` with automatic JWT refresh on `401`, `VakEditCloudService` (`CloudAuthPort`, `CloudSyncPort`, `AutoCaptionPort`), `TextStyleRepository`, and `VakEditDatabase` v2 with `MIGRATION_1_2` (`SavedTextStyleEntity` + `ProjectEntity` sync metadata) + `WebTextStyleRepository` (`wasmJsMain`).
 - [x] `:feature:projects` & `:feature:editor`: Added Google/LinkedIn OAuth2 login, profile editor, and `Sync Now` (`ProjectsDashboardScreen` & `ProjectsViewModel`) while preserving offline editing; added `Save Style`, saved style chips, and `Auto Caption (AI)` multi-layer caption generation (`TextPanel` & `EditorViewModel`).
 - [x] CI/CD & Verification: Added `.github/workflows/android-ci.yml`, verified all server & KMP/Android tests (`0` failed/skipped), verified all 6 flavor APKs (`development`, `staging`, `production` debug & release), and deployed + smoke-tested all 3 server environments.
 
@@ -146,15 +146,15 @@
 
 ### ADR-001: Adaptation of Figma Template Auth, Paywall, and Cloud Tab to 100% Offline Scope
 - **Context:** The Figma community template includes Frame 1 (`Login` / `Sign in`), Frame 2 (`Go pro` `$25,99/year` / `$11,99/week` paywall), and Frame 3's `Recents | Cloud` tab.
-- **Decision:** Per `weshot-architect.md` and `phase-1-blueprint.md`, WESHOT is strictly 100% offline-first with zero network access, zero `INTERNET` permissions, and 100% free bundled assets. Therefore:
+- **Decision:** Per `vakedit-architect.md` and `phase-1-blueprint.md`, VakEdit is strictly 100% offline-first with zero network access, zero `INTERNET` permissions, and 100% free bundled assets. Therefore:
   1. The app launches directly into `ProjectsDashboardScreen` (Frame 4) without Login/Sign-in gates or Pro paywall screens.
   2. Frame 3's `Recents | Cloud` segmented pill maps directly to `Recents | Albums` querying local device storage offline via `MediaPickerPort`.
-  3. Frame 4's context menu `Share` item maps to offline project `Duplicate` (while exported `.mp4` files are saved locally to gallery via `Movies/WESHOT` / `PHPhotoLibrary`).
+  3. Frame 4's context menu `Share` item maps to offline project `Duplicate` (while exported `.mp4` files are saved locally to gallery via `Movies/VakEdit` / `PHPhotoLibrary`).
 - **Consequences:** All visual tokens (glow borders, pill radii, typography, dark surfaces) from Frames 1–2 are preserved in `:core:designsystem`, while zero network or IAP code enters the codebase.
 
 ### ADR-002: Canonical Figma Color Palette Overrides Placeholder Brief Colors
 - **Context:** `phase-3-designsystem.md` listed illustrative hex values (`#0D0D0F`, `#1A1A1F`, `#26262E`, `#6C63FF`, `#FF4D6A`). Direct inspection of the official Figma file (`yl2nm92sudT1xJxSOIo9Gx`) revealed exact production colors: `#000000` background, `#1C1C1E`/`#272729`/`#25242C` elevated surfaces, `#343437` borders, `#7A78FF` primary purple, `#E478FF`/`#DC4CBD` gradient accents, and `#FF0000`/`#FFE5E5` destructive accents.
-- **Decision:** `WeshotColors.kt` in Phase 3 will use the exact hex codes extracted from Figma (`#000000`, `#7A78FF`, `#272729`, `#1C1C1E`, `#E478FF`, `#DC4CBD`, `#FF0000`, `#FFE5E5`, `#FFFFFF`).
+- **Decision:** `VakEditColors.kt` in Phase 3 will use the exact hex codes extracted from Figma (`#000000`, `#7A78FF`, `#272729`, `#1C1C1E`, `#E478FF`, `#DC4CBD`, `#FF0000`, `#FFE5E5`, `#FFFFFF`).
 - **Consequences:** Pixel-accurate fidelity against all 15 Figma frames.
 
 ### ADR-003: Substitution of Proprietary Font (`Helvetica Neue`) with Bundled OFL Font

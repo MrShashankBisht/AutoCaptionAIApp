@@ -26,12 +26,12 @@ kotlin {
 
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
-        outputModuleName = "weshotApp"
+        outputModuleName = "vakeditApp"
         browser {
             val rootDirPath = project.rootDir.path
             val projectDirPath = project.projectDir.path
             commonWebpackConfig {
-                outputFileName = "weshotApp.js"
+                outputFileName = "vakeditApp.js"
                 devServer = (devServer ?: KotlinWebpackConfig.DevServer()).apply {
                     static = (static ?: mutableListOf()).apply {
                         add(rootDirPath)
@@ -107,11 +107,11 @@ kotlin {
 }
 
 android {
-    namespace = "com.weshot.app"
+    namespace = "com.vakedit.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.weshot.app"
+        applicationId = "com.vakedit.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
@@ -131,25 +131,25 @@ android {
             dimension = "env"
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "WESHOT Dev")
+            resValue("string", "app_name", "VakEdit Dev")
             manifestPlaceholders["oauthCallbackPath"] = "/callback/development"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-dev\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit-dev\"")
             buildConfigField("String", "ENV_NAME", "\"development\"")
         }
         create("staging") {
             dimension = "env"
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
-            resValue("string", "app_name", "WESHOT Staging")
+            resValue("string", "app_name", "VakEdit Staging")
             manifestPlaceholders["oauthCallbackPath"] = "/callback/staging"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot-staging\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit-staging\"")
             buildConfigField("String", "ENV_NAME", "\"staging\"")
         }
         create("production") {
             dimension = "env"
-            resValue("string", "app_name", "WESHOT")
+            resValue("string", "app_name", "VakEdit")
             manifestPlaceholders["oauthCallbackPath"] = "/callback"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/weshot\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit\"")
             buildConfigField("String", "ENV_NAME", "\"production\"")
         }
     }
@@ -166,7 +166,7 @@ android {
 
 compose.desktop {
     application {
-        mainClass = "com.weshot.app.MainKt"
+        mainClass = "com.vakedit.app.MainKt"
         val currentJavaHome = file(System.getProperty("java.home"))
         if (!file("$currentJavaHome/bin/jpackage").exists() && !file("$currentJavaHome/bin/jpackage.exe").exists()) {
             val envJavaHome = System.getenv("JAVA_HOME")?.let { file(it) }
@@ -178,21 +178,21 @@ compose.desktop {
         }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "WESHOT"
+            packageName = "VakEdit"
             packageVersion = "1.0.0"
-            description = "WESHOT Offline Video Editor"
-            vendor = "WESHOT"
+            description = "VakEdit Offline Video Editor"
+            vendor = "VakEdit"
 
             macOS {
-                bundleID = "com.weshot.app"
-                dockName = "WESHOT"
-                iconFile.set(project.file("src/desktopMain/resources/icons/weshot.icns"))
+                bundleID = "com.vakedit.app"
+                dockName = "VakEdit"
+                iconFile.set(project.file("src/desktopMain/resources/icons/vakedit.icns"))
             }
             windows {
-                menuGroup = "WESHOT"
+                menuGroup = "VakEdit"
                 shortcut = true
                 perUserInstall = true
-                iconFile.set(project.file("src/desktopMain/resources/icons/weshot.ico"))
+                iconFile.set(project.file("src/desktopMain/resources/icons/vakedit.ico"))
             }
         }
     }
