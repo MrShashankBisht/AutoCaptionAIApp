@@ -107,7 +107,17 @@ rollback() {
   echo "!! [${ENV_NAME}] Rollback complete to ${IMAGE_TAG}." >&2
 }
 
-# Build server image (only :server module via settings.server.gradle.kts)
+# Build Kotlin/Wasm web marketing bundle and stage into infrastructure/docker/web-dist
+WEB_STAGE_DIR="${APP_DIR}/infrastructure/docker/web-dist"
+mkdir -p "${WEB_STAGE_DIR}"
+if [[ -f "${APP_DIR}/composeApp/build.gradle.kts" ]]; then
+  echo "==> [${ENV_NAME}] Building Kotlin/Wasm web frontend (:composeApp:wasmJsBrowserDistribution)..."
+  ./gradlew :composeApp:wasmJsBrowserDistribution --no-daemon
+  rm -rf "${WEB_STAGE_DIR:?}"/*
+  cp -R "${APP_DIR}/composeApp/build/dist/wasmJs/productionExecutable/." "${WEB_STAGE_DIR}/"
+fi
+
+# Build server image (only :server module via settings.server.gradle.kts + staged Kotlin/Wasm static bundle)
 compose build
 
 # Start Postgres first and wait for healthcheck
@@ -144,8 +154,9 @@ if ! compose up -d --remove-orphans; then
   exit 1
 fi
 
-# Health gate: root info, liveness, readiness (includes DB), and OpenAPI spec
+# Health gate: web root, API service info, liveness, readiness (includes DB), and OpenAPI spec
 ROOT_URL="http://127.0.0.1:${HOST_API_PORT}/"
+INFO_URL="http://127.0.0.1:${HOST_API_PORT}/api/v1/info"
 HEALTH_URL="http://127.0.0.1:${HOST_API_PORT}/actuator/health"
 READY_URL="http://127.0.0.1:${HOST_API_PORT}/actuator/health/readiness"
 OPENAPI_URL="http://127.0.0.1:${HOST_API_PORT}/v3/api-docs"
@@ -154,6 +165,7 @@ echo "==> [${ENV_NAME}] Waiting for Spring Boot + Flyway health gate..."
 HEALTH_OK=0
 for i in $(seq 1 45); do
   if curl -fsS --max-time 3 "${ROOT_URL}" >/dev/null 2>&1 \
+    && curl -fsS --max-time 3 "${INFO_URL}" >/dev/null 2>&1 \
     && curl -fsS --max-time 3 "${HEALTH_URL}" >/dev/null 2>&1 \
     && curl -fsS --max-time 5 "${READY_URL}" >/dev/null 2>&1 \
     && curl -fsS --max-time 5 "${OPENAPI_URL}" >/dev/null 2>&1; then

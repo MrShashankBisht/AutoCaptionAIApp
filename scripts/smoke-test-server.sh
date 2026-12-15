@@ -52,6 +52,10 @@ assert_status() {
 echo "==> Running HTTP & Reverse-Proxy Smoke Tests against ${BASE_URL} (prefix: ${PREFIX})"
 
 assert_status "200" GET "/"
+grep -q "vakeditApp.js" /tmp/vakedit_smoke_body.txt
+assert_status "200" GET "/vakeditApp.js"
+
+assert_status "200" GET "/api/v1/info"
 grep -q '"service":"vakedit-server"' /tmp/vakedit_smoke_body.txt
 
 assert_status "200" GET "/actuator/health"

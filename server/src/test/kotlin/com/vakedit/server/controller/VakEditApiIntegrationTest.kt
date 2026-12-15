@@ -75,7 +75,7 @@ class VakEditApiIntegrationTest {
         mockMvc.perform(get("/actuator/health/readiness"))
             .andExpect(status().isOk)
 
-        mockMvc.perform(get("/"))
+        mockMvc.perform(get("/api/v1/info"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.service").value("vakedit-server"))
             .andExpect(jsonPath("$.status").value("UP"))
