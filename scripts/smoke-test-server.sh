@@ -11,19 +11,19 @@ case "${ENV_RAW}" in
   dev|development)
     ENV_NAME="dev"
     HOST_PORT="8301"
-    PREFIX="/vakedit-dev"
+    PUBLIC_HOST="dev.vakedit.com"
     COMPOSE_PROJECT="vakedit-dev"
     ;;
   staging)
     ENV_NAME="staging"
     HOST_PORT="8302"
-    PREFIX="/vakedit-staging"
+    PUBLIC_HOST="staging.vakedit.com"
     COMPOSE_PROJECT="vakedit-staging"
     ;;
   prod|production|main)
     ENV_NAME="prod"
     HOST_PORT="8303"
-    PREFIX="/vakedit"
+    PUBLIC_HOST="vakedit.com"
     COMPOSE_PROJECT="vakedit-prod"
     ;;
   *)
@@ -49,7 +49,7 @@ assert_status() {
   echo "PASS [${ENV_NAME}] ${method} ${path} -> HTTP ${code}"
 }
 
-echo "==> Running HTTP & Reverse-Proxy Smoke Tests against ${BASE_URL} (prefix: ${PREFIX})"
+echo "==> Running HTTP & Reverse-Proxy Smoke Tests against ${BASE_URL} (host: https://${PUBLIC_HOST})"
 
 assert_status "200" GET "/"
 grep -q "vakeditApp.js" /tmp/vakedit_smoke_body.txt
@@ -63,15 +63,14 @@ assert_status "200" GET "/actuator/health/liveness"
 assert_status "200" GET "/actuator/health/readiness"
 assert_status "200" GET "/actuator/info"
 
-# Swagger UI & OpenAPI with forwarded subpath headers
+# Swagger UI & OpenAPI with forwarded domain headers (mounted at / on vakedit.com subdomains)
 assert_status "200" GET "/swagger-ui/index.html"
 assert_status "200" GET "/v3/api-docs" \
   -H "X-Forwarded-Proto: https" \
-  -H "X-Forwarded-Host: www.shashankbisht.com" \
-  -H "X-Forwarded-Port: 443" \
-  -H "X-Forwarded-Prefix: ${PREFIX}"
-grep -q "https://www.shashankbisht.com${PREFIX}" /tmp/vakedit_smoke_body.txt
-echo "PASS [${ENV_NAME}] OpenAPI server URL reflects X-Forwarded-Prefix=${PREFIX}"
+  -H "X-Forwarded-Host: ${PUBLIC_HOST}" \
+  -H "X-Forwarded-Port: 443"
+grep -q "https://${PUBLIC_HOST}" /tmp/vakedit_smoke_body.txt
+echo "PASS [${ENV_NAME}] OpenAPI server URL reflects https://${PUBLIC_HOST}"
 
 # Security & RFC 7807 ProblemDetail negative cases
 assert_status "401" GET "/api/v1/users/me"
@@ -85,11 +84,11 @@ assert_status "204" POST "/api/v1/auth/logout" -H "Content-Type: application/jso
 
 # CORS preflight
 CORS_HEADERS="$(curl -sS -D - -o /dev/null -X OPTIONS "${BASE_URL}/api/v1/projects" \
-  -H "Origin: https://www.shashankbisht.com" \
+  -H "Origin: https://${PUBLIC_HOST}" \
   -H "Access-Control-Request-Method: GET" \
   -H "Access-Control-Request-Headers: Authorization,Content-Type")"
-echo "${CORS_HEADERS}" | grep -qi "Access-Control-Allow-Origin: https://www.shashankbisht.com"
-echo "PASS [${ENV_NAME}] CORS preflight verified for https://www.shashankbisht.com"
+echo "${CORS_HEADERS}" | grep -qi "Access-Control-Allow-Origin: https://${PUBLIC_HOST}"
+echo "PASS [${ENV_NAME}] CORS preflight verified for https://${PUBLIC_HOST}"
 
 if [[ "${WITH_DB_E2E}" == "--with-db-e2e" ]]; then
   DEPLOY_DIR="${HOME}/deployments/vakedit-server/${ENV_NAME}"

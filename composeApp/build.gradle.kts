@@ -134,7 +134,7 @@ android {
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "VakEdit Dev")
             manifestPlaceholders["oauthCallbackPath"] = "/callback/development"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit-dev\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://dev.vakedit.com\"")
             buildConfigField("String", "ENV_NAME", "\"development\"")
         }
         create("staging") {
@@ -143,14 +143,14 @@ android {
             versionNameSuffix = "-staging"
             resValue("string", "app_name", "VakEdit Staging")
             manifestPlaceholders["oauthCallbackPath"] = "/callback/staging"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit-staging\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://staging.vakedit.com\"")
             buildConfigField("String", "ENV_NAME", "\"staging\"")
         }
         create("production") {
             dimension = "env"
             resValue("string", "app_name", "VakEdit")
             manifestPlaceholders["oauthCallbackPath"] = "/callback"
-            buildConfigField("String", "API_BASE_URL", "\"https://www.shashankbisht.com/vakedit\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://vakedit.com\"")
             buildConfigField("String", "ENV_NAME", "\"production\"")
         }
     }

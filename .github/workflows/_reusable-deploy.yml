@@ -1,0 +1,111 @@
+name: Reusable VakEdit Deploy
+
+on:
+  workflow_call:
+    inputs:
+      deploy_env:
+        description: Server deploy environment (dev, staging, prod)
+        required: true
+        type: string
+      github_env:
+        description: GitHub Environment name (development, staging, production)
+        required: true
+        type: string
+      public_url:
+        description: Public HTTPS origin for live post-deploy verification
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy VakEdit to ${{ inputs.github_env }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.github_env }}
+    steps:
+      - name: Download Kotlin/Wasm web-dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vakedit-web-dist-${{ inputs.github_env }}
+          path: .
+
+      - name: Verify web-dist tarball
+        run: test -s web-dist.tar.gz
+
+      - name: Bootstrap & prepare server deployment directory
+        uses: appleboy/ssh-action@v1.2.1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            ENV_ARG="${{ inputs.deploy_env }}"
+            case "${ENV_ARG}" in
+              dev) BRANCH_ARG="development" ;;
+              staging) BRANCH_ARG="staging" ;;
+              prod) BRANCH_ARG="main" ;;
+              *) echo "Unsupported deploy_env: ${ENV_ARG}" >&2; exit 2 ;;
+            esac
+            DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
+            LEGACY_BASE_DIR="${HOME}/deployments/weshot-server"
+            APP_DIR="${DEPLOY_BASE_DIR}/${ENV_ARG}"
+            REPO_URL="https://github.com/${{ github.repository }}.git"
+
+            mkdir -p "${DEPLOY_BASE_DIR}"
+            if [[ ! -d "${APP_DIR}/.git" ]]; then
+              if [[ -d "${LEGACY_BASE_DIR}/${ENV_ARG}/.git" ]]; then
+                echo "Migrating legacy deployment from ${LEGACY_BASE_DIR}/${ENV_ARG} to ${APP_DIR}"
+                cp -a "${LEGACY_BASE_DIR}/${ENV_ARG}" "${APP_DIR}"
+                git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
+              else
+                echo "Bootstrapping ${APP_DIR} on branch ${BRANCH_ARG} from ${REPO_URL}"
+                git clone -b "${BRANCH_ARG}" "${REPO_URL}" "${APP_DIR}"
+              fi
+            fi
+
+            mkdir -p "${APP_DIR}/infrastructure/docker/web-dist"
+            rm -rf "${APP_DIR}/infrastructure/docker/web-dist/"*
+
+      - name: Upload Kotlin/Wasm web-dist tarball to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: "web-dist.tar.gz"
+          target: "~/deployments/vakedit-server/${{ inputs.deploy_env }}/infrastructure/docker/web-dist"
+
+      - name: Deploy & verify VakEdit Server + Kotlin/Wasm frontend
+        uses: appleboy/ssh-action@v1.2.1
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            ENV_ARG="${{ inputs.deploy_env }}"
+            SHA_ARG="${{ github.sha }}"
+            PUBLIC_URL="${{ inputs.public_url }}"
+            APP_DIR="${HOME}/deployments/vakedit-server/${ENV_ARG}"
+            WEB_DIR="${APP_DIR}/infrastructure/docker/web-dist"
+
+            tar -xzf "${WEB_DIR}/web-dist.tar.gz" -C "${WEB_DIR}"
+            rm -f "${WEB_DIR}/web-dist.tar.gz"
+            test -f "${WEB_DIR}/index.html"
+
+            git -C "${APP_DIR}" fetch origin "${SHA_ARG}" --depth=1 || git -C "${APP_DIR}" fetch origin --prune
+            git -C "${APP_DIR}" checkout --force "${SHA_ARG}" -- scripts/deploy-server.sh scripts/smoke-test-server.sh
+
+            SKIP_WEB_BUILD=1 bash "${APP_DIR}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"
+            bash "${APP_DIR}/scripts/smoke-test-server.sh" "${ENV_ARG}"
+
+            echo "==> Verifying live public HTTPS endpoints at ${PUBLIC_URL}"
+            curl -fsS --max-time 15 "${PUBLIC_URL}/" | grep -qi "VakEdit"
+            curl -fsS --max-time 15 "${PUBLIC_URL}/api/v1/info" | grep -q '"status":"UP"'
+            curl -fsS --max-time 15 "${PUBLIC_URL}/actuator/health/readiness" | grep -q '"status":"UP"'
+            echo "==> Live verification passed for ${PUBLIC_URL} at SHA ${SHA_ARG}"

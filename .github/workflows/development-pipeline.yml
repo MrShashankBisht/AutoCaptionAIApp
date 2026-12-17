@@ -1,0 +1,27 @@
+name: Development CI/CD
+
+on:
+  pull_request:
+    branches: [development]
+  push:
+    branches: [development]
+
+concurrency:
+  group: pipeline-development-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/_reusable-ci.yml
+    with:
+      target_env: development
+
+  deploy:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development'
+    uses: ./.github/workflows/_reusable-deploy.yml
+    with:
+      deploy_env: dev
+      github_env: development
+      public_url: https://dev.vakedit.com
+    secrets: inherit

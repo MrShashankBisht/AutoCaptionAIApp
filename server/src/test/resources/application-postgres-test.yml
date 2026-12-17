@@ -23,4 +23,4 @@ vakedit:
       access-token-ttl-seconds: 3600
       refresh-token-ttl-seconds: 86400
     cors:
-      allowed-origins: https://shashankbisht.com,https://www.shashankbisht.com,http://localhost:8080
+      allowed-origins: https://vakedit.com,https://www.vakedit.com,https://staging.vakedit.com,https://dev.vakedit.com,http://localhost:8080

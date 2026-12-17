@@ -40,7 +40,7 @@ data class ProjectsUiState(
     val errorMessage: String? = null,
     val session: AuthSession? = null,
     val environmentName: String = "production",
-    val apiBaseUrl: String = "https://www.shashankbisht.com/vakedit",
+    val apiBaseUrl: String = "https://vakedit.com",
     val isSyncing: Boolean = false,
     val isOnline: Boolean = true,
     val autoSyncStatus: AutoSyncStatus = AutoSyncStatus.IDLE,
