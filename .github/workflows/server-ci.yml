@@ -90,13 +90,22 @@ jobs:
 
       - name: Validate Nginx configuration syntax
         run: |
-          mkdir -p /tmp/nginx-certs /tmp/nginx-html
+          mkdir -p /tmp/nginx-certs/shashankbisht.com /tmp/nginx-certs/vakedit.com /tmp/nginx-html
           openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
-            -keyout /tmp/nginx-certs/privkey.pem \
-            -out /tmp/nginx-certs/fullchain.pem \
+            -keyout /tmp/nginx-certs/shashankbisht.com/privkey.pem \
+            -out /tmp/nginx-certs/shashankbisht.com/fullchain.pem \
             -subj "/CN=shashankbisht.com"
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
+            -keyout /tmp/nginx-certs/vakedit.com/privkey.pem \
+            -out /tmp/nginx-certs/vakedit.com/fullchain.pem \
+            -subj "/CN=vakedit.com"
           docker run --rm \
-            -v "${PWD}/infrastructure/nginx/shashankbisht.com.nginx.conf:/tmp/nginx.conf.src:ro" \
-            -v "/tmp/nginx-certs:/etc/letsencrypt/live/shashankbisht.com:ro" \
+            -v "${PWD}/infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "${PWD}/infrastructure/nginx/conf.d:/etc/nginx/conf.d:ro" \
+            -v "${PWD}/infrastructure/nginx/snippets:/etc/nginx/snippets:ro" \
+            -v "${PWD}/infrastructure/nginx/sites-available:/etc/nginx/sites-available:ro" \
+            -v "${PWD}/infrastructure/nginx/sites-enabled:/etc/nginx/sites-enabled:ro" \
+            -v "/tmp/nginx-certs/shashankbisht.com:/etc/letsencrypt/live/shashankbisht.com:ro" \
+            -v "/tmp/nginx-certs/vakedit.com:/etc/letsencrypt/live/vakedit.com:ro" \
             -v "/tmp/nginx-html:/var/www/html:ro" \
-            nginx:1.27-alpine sh -c "cp /tmp/nginx.conf.src /etc/nginx/nginx.conf && nginx -t"
+            nginx:1.27-alpine nginx -t
