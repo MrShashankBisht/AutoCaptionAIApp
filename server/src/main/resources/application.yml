@@ -7,6 +7,10 @@ spring:
   application:
     name: vakedit-server
 
+  web:
+    resources:
+      static-locations: file:/app/static/,classpath:/static/
+
   servlet:
     multipart:
       max-file-size: ${MAX_UPLOAD_FILE_SIZE:100MB}

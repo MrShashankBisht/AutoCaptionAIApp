@@ -22,7 +22,7 @@ class ServiceInfoController(
     private val environment: String
 ) {
 
-    @GetMapping("/")
+    @GetMapping("/api/v1/info")
     @Operation(summary = "Return VakEdit Server status and documentation links")
     fun getServiceInfo(): ServiceInfoResponse = ServiceInfoResponse(
         service = "vakedit-server",

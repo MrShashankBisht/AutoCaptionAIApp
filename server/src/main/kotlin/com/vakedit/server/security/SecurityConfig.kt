@@ -73,7 +73,17 @@ class SecurityConfig(
             .authorizeHttpRequests { auth ->
                 auth.requestMatchers(
                     "/",
+                    "/index.html",
+                    "/manifest.json",
+                    "/sw.js",
+                    "/*.js",
+                    "/*.wasm",
+                    "/*.map",
+                    "/*.txt",
+                    "/icons/**",
+                    "/composeResources/**",
                     "/error",
+                    "/api/v1/info",
                     "/api/v1/auth/**",
                     "/actuator/health",
                     "/actuator/health/**",

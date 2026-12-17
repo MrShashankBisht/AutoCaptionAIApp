@@ -72,6 +72,7 @@ kotlin {
         }
         wasmJsMain.dependencies {
             implementation(libs.kotlinx.browser)
+            implementation(libs.lucide.icons)
         }
         commonMain.dependencies {
             implementation(projects.core.domain)
