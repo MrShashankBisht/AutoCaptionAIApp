@@ -5,7 +5,11 @@ server:
 
 spring:
   application:
-    name: weshot-server
+    name: vakedit-server
+
+  web:
+    resources:
+      static-locations: file:/app/static/,classpath:/static/
 
   servlet:
     multipart:
@@ -16,9 +20,9 @@ spring:
     timeout-per-shutdown-phase: 20s
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/weshot}
-    username: ${DB_USER:weshot}
-    password: ${DB_PASSWORD:weshot_dev_password}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/vakedit}
+    username: ${DB_USER:vakedit}
+    password: ${DB_PASSWORD:vakedit_dev_password}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
@@ -65,16 +69,16 @@ spring:
             user-info-uri: https://api.linkedin.com/v2/userinfo
             jwk-set-uri: https://www.linkedin.com/oauth/openid/jwks
 
-weshot:
+vakedit:
   environment: ${APP_ENV:local}
   security:
     jwt:
-      secret: ${JWT_SECRET:weshot-dev-jwt-secret-key-must-be-at-least-32-bytes-long}
-      issuer: ${JWT_ISSUER:weshot-server}
+      secret: ${JWT_SECRET:vakedit-dev-jwt-secret-key-must-be-at-least-32-bytes-long}
+      issuer: ${JWT_ISSUER:vakedit-server}
       access-token-ttl-seconds: ${JWT_ACCESS_TOKEN_TTL_SECONDS:3600}
       refresh-token-ttl-seconds: ${JWT_REFRESH_TOKEN_TTL_SECONDS:2592000}
     cors:
-      allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:3000,https://shashankbisht.com,https://www.shashankbisht.com}
+      allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:3000,https://vakedit.com,https://www.vakedit.com,https://staging.vakedit.com,https://dev.vakedit.com}
   whisper:
     base-url: ${WHISPER_API_BASE_URL:http://host.docker.internal:8201/api/v1}
     api-key: ${WHISPER_API_KEY:}
@@ -101,7 +105,7 @@ management:
 
 info:
   app:
-    name: weshot-server
+    name: vakedit-server
     version: 1.0.0
     environment: ${APP_ENV:local}
 

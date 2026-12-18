@@ -31,11 +31,11 @@ dependencyResolutionManagement {
 val serverOnly = providers.gradleProperty("serverOnly").orNull?.toBoolean() == true
 
 if (serverOnly) {
-    rootProject.name = "WESHOT-SERVER"
+    rootProject.name = "VakEdit-Server"
     rootProject.buildFileName = "infrastructure/docker/build.server.gradle.kts"
     include(":server")
 } else {
-    rootProject.name = "WESHOT"
+    rootProject.name = "VakEdit"
     enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
     include(":core:domain")

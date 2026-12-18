@@ -1,6 +1,6 @@
 {
-  "name": "WESHOT Offline Video Studio",
-  "short_name": "WESHOT",
+  "name": "VakEdit Offline Video Studio",
+  "short_name": "VakEdit",
   "description": "100% offline-first Compose Multiplatform video editor powered by WebAssembly, WebGL2, and WebCodecs.",
   "start_url": ".",
   "display": "standalone",

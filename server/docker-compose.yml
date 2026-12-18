@@ -1,20 +1,20 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: weshot-postgres
+    container_name: vakedit-postgres
     environment:
-      POSTGRES_DB: weshot
-      POSTGRES_USER: weshot
-      POSTGRES_PASSWORD: weshot_dev_password
+      POSTGRES_DB: vakedit
+      POSTGRES_USER: vakedit
+      POSTGRES_PASSWORD: vakedit_dev_password
     ports:
       - "5432:5432"
     volumes:
-      - weshot_pg_data:/var/lib/postgresql/data
+      - vakedit_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U weshot -d weshot"]
+      test: ["CMD-SHELL", "pg_isready -U vakedit -d vakedit"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
-  weshot_pg_data:
+  vakedit_pg_data:

@@ -96,7 +96,7 @@ dependencies {
 }
 
 android {
-    namespace = "com.weshot.core.database"
+    namespace = "com.vakedit.core.database"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

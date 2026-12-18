@@ -1,8 +1,8 @@
 spring:
   datasource:
-    url: ${POSTGRES_TEST_URL:jdbc:postgresql://localhost:5432/weshot_test}
-    username: ${POSTGRES_TEST_USER:weshot}
-    password: ${POSTGRES_TEST_PASSWORD:weshot_ci_password}
+    url: ${POSTGRES_TEST_URL:jdbc:postgresql://localhost:5432/vakedit_test}
+    username: ${POSTGRES_TEST_USER:vakedit}
+    password: ${POSTGRES_TEST_PASSWORD:vakedit_ci_password}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -14,13 +14,13 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
-weshot:
+vakedit:
   environment: postgres-test
   security:
     jwt:
       secret: test-jwt-secret-key-with-at-least-32-bytes-length
-      issuer: weshot-server-test
+      issuer: vakedit-server-test
       access-token-ttl-seconds: 3600
       refresh-token-ttl-seconds: 86400
     cors:
-      allowed-origins: https://shashankbisht.com,https://www.shashankbisht.com,http://localhost:8080
+      allowed-origins: https://vakedit.com,https://www.vakedit.com,https://staging.vakedit.com,https://dev.vakedit.com,http://localhost:8080

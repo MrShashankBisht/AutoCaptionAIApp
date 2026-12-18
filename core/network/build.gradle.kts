@@ -74,7 +74,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.weshot.core.network"
+    namespace = "com.vakedit.core.network"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

@@ -1,4 +1,4 @@
-# WESHOT Server — REST API & Operations Guide
+# VakEdit Server — REST API & Operations Guide
 
 The `:server` module provides an optional stateless cloud-sync REST API built with **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17), **PostgreSQL 16**, **Flyway**, **HS256 JWT Bearer authentication**, and **RFC 7807 `ProblemDetail`** error responses.
 
@@ -8,11 +8,11 @@ The `:server` module provides an optional stateless cloud-sync REST API built wi
 
 | Environment | Branch | Direct Loopback | Public HTTPS Base URL | Swagger UI |
 | :--- | :--- | :--- | :--- | :--- |
-| **Development** | `development` | `http://127.0.0.1:8301` | `https://www.shashankbisht.com/weshot-dev` | `https://www.shashankbisht.com/weshot-dev/swagger-ui.html` |
-| **Staging** | `staging` | `http://127.0.0.1:8302` | `https://www.shashankbisht.com/weshot-staging` | `https://www.shashankbisht.com/weshot-staging/swagger-ui.html` |
-| **Production** | `main` | `http://127.0.0.1:8303` | `https://www.shashankbisht.com/weshot` | `https://www.shashankbisht.com/weshot/swagger-ui.html` |
+| **Development** | `development` | `http://127.0.0.1:8301` | `https://www.shashankbisht.com/vakedit-dev` | `https://www.shashankbisht.com/vakedit-dev/swagger-ui.html` |
+| **Staging** | `staging` | `http://127.0.0.1:8302` | `https://www.shashankbisht.com/vakedit-staging` | `https://www.shashankbisht.com/vakedit-staging/swagger-ui.html` |
+| **Production** | `main` | `http://127.0.0.1:8303` | `https://www.shashankbisht.com/vakedit` | `https://www.shashankbisht.com/vakedit/swagger-ui.html` |
 
-*(Shortcut `/docs` redirects to `/swagger-ui.html` in every environment, e.g., `https://www.shashankbisht.com/weshot/docs`.)*
+*(Shortcut `/docs` redirects to `/swagger-ui.html` in every environment, e.g., `https://www.shashankbisht.com/vakedit/docs`.)*
 
 ---
 
@@ -90,16 +90,16 @@ All error responses use `Content-Type: application/problem+json` with `status`, 
 
 ```bash
 # Public health & metadata
-curl -fsS https://www.shashankbisht.com/weshot/
-curl -fsS https://www.shashankbisht.com/weshot/actuator/health/readiness
+curl -fsS https://www.shashankbisht.com/vakedit/
+curl -fsS https://www.shashankbisht.com/vakedit/actuator/health/readiness
 
 # Google OAuth2 login
-curl -X POST https://www.shashankbisht.com/weshot/api/v1/auth/oauth/google \
+curl -X POST https://www.shashankbisht.com/vakedit/api/v1/auth/oauth/google \
   -H "Content-Type: application/json" \
   -d '{"token":"<GOOGLE_ID_OR_ACCESS_TOKEN>"}'
 
 # Create project snapshot
-curl -X POST https://www.shashankbisht.com/weshot/api/v1/projects \
+curl -X POST https://www.shashankbisht.com/vakedit/api/v1/projects \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"title":"Demo","projectJson":"{\"id\":\"p1\",\"clips\":[]}","assets":[{"assetType":"VIDEO","localStoragePath":"/Movies/demo.mp4"}]}'

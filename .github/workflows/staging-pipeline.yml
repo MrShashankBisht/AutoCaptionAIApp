@@ -1,0 +1,27 @@
+name: Staging CI/CD
+
+on:
+  pull_request:
+    branches: [staging]
+  push:
+    branches: [staging]
+
+concurrency:
+  group: pipeline-staging-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/_reusable-ci.yml
+    with:
+      target_env: staging
+
+  deploy:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    uses: ./.github/workflows/_reusable-deploy.yml
+    with:
+      deploy_env: staging
+      github_env: staging
+      public_url: https://staging.vakedit.com
+    secrets: inherit

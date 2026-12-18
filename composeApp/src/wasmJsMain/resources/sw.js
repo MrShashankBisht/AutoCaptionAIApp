@@ -1,4 +1,4 @@
-const CACHE_NAME = 'weshot-offline-v1';
+const CACHE_NAME = 'vakedit-offline-v1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -7,8 +7,8 @@ self.addEventListener('install', (event) => {
         './',
         './index.html',
         './manifest.json',
-        './weshot-mp4-muxer.js',
-        './weshotApp.js',
+        './vakedit-mp4-muxer.js',
+        './vakeditApp.js',
         './icons/icon-192.png',
         './icons/icon-512.png'
       ]).catch(() => undefined)

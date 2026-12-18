@@ -1,4 +1,4 @@
-# WESHOT Offline KMP Video Editor — Architecture Contract
+# VakEdit Offline KMP Video Editor — Architecture Contract
 
 > **Source of Truth:** This document governs all module boundaries, Kotlin Multiplatform `Port` contracts, bundled offline assets, and pixel-accurate Figma design tokens for Phases 2–6.
 > **Official Figma Design:** `Video-editor-app--Community-` (`fileKey = yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, Page `0:1 UI screens`, reference viewport `428 × 928 dp`).
@@ -9,11 +9,11 @@
 
 1. **Offline-First Core with Optional Cloud Sync & AI Captions (Phase 11):**
    - Local video editing, playback, LUTs, speed curves, and hardware export work 100% offline even when signed out, with all bundled fonts (OFL), icons (Lucide Apache 2.0), `.cube` 3D LUTs (CC0), and audio/SFX tracks (CC0) packaged locally in `composeResources`.
-   - `composeApp/src/androidMain/AndroidManifest.xml` enables `INTERNET` and `ACCESS_NETWORK_STATE` for optional WESHOT Cloud Sync, Google/LinkedIn OAuth2 login, custom text style sync, and Whisper Studio AI Auto Captions via `:core:network` (Ktor 3).
-   - Android builds define 3 environment `productFlavors` (`development` -> `com.weshot.app.dev`, `staging` -> `com.weshot.app.staging`, `production` -> `com.weshot.app`; `production` maps to the `main` branch because AGP 9 reserves `main` as a source set name).
+   - `composeApp/src/androidMain/AndroidManifest.xml` enables `INTERNET` and `ACCESS_NETWORK_STATE` for optional VakEdit Cloud Sync, Google/LinkedIn OAuth2 login, custom text style sync, and Whisper Studio AI Auto Captions via `:core:network` (Ktor 3).
+   - Android builds define 3 environment `productFlavors` (`development` -> `com.vakedit.app.dev`, `staging` -> `com.vakedit.app.staging`, `production` -> `com.vakedit.app`; `production` maps to the `main` branch because AGP 9 reserves `main` as a source set name).
 2. **SOLID & KISS Architecture:**
    - **SRP:** UI composables render state and emit intents; state holders/use-cases compute timeline math; hardware/local engines (`Media3` / `AVFoundation` / `JavaCV FFmpeg` / `WebCodecs + WebGL2`) only execute playback, frame extraction, and export.
-   - **OCP:** Editor tools (`Canvas`, `Filter`, `Speed`, `Text`, `Audio`, `Overlay`, `Keyframe`) plug into a sealed `EditorTool` hierarchy without altering the core timeline engine. Adaptive layouts use `WeshotWindowSizeClass` (`Compact`, `Medium`, `Expanded`) in `:core:designsystem` rather than forking screens per platform.
+   - **OCP:** Editor tools (`Canvas`, `Filter`, `Speed`, `Text`, `Audio`, `Overlay`, `Keyframe`) plug into a sealed `EditorTool` hierarchy without altering the core timeline engine. Adaptive layouts use `VakEditWindowSizeClass` (`Compact`, `Medium`, `Expanded`) in `:core:designsystem` rather than forking screens per platform.
    - **DIP:** `commonMain` never imports Android (`android.*`, `androidx.media3.*`), iOS (`platform.*`, `AVFoundation.*`, `CoreImage.*`), Desktop (`java.awt.*`, `javax.sound.*`, `org.bytedeco.*`), or Browser (`org.w3c.dom.*`, `kotlinx.browser.*`, Web APIs). All platform capabilities sit behind `:core:domain` `Port` interfaces.
    - **KISS:** One single immutable `@Serializable` `VideoProject` state tree drives the editor, Room KMP (`androidMain`, `desktopMain`, `iosMain`) / IndexedDB+OPFS (`wasmJsMain`) persistence, and the bounded `ArrayDeque(30)` Undo/Redo stack (`ProjectHistoryStore`).
 3. **Isolated Preview Catalog:**
@@ -66,7 +66,7 @@
 | :--- | :--- | :--- |
 | `:core:domain` | **None** (Pure Kotlin `commonMain`: stdlib, `coroutines`, `serialization`, `datetime`) | Compose, Material, Android SDK, iOS Foundation/UIKit, AWT/Swing/FFmpeg, Browser DOM/JS, Room, Media3 |
 | `:core:designsystem` | `:core:domain` (only if pure UI enums/models are shared; prefer self-contained UI models), Compose Multiplatform, `composeResources`, Lucide Icons | `:core:database`, `:core:media-engine`, `:feature:*`, platform video SDKs |
-| `:core:database` | `:core:domain`, Room KMP (`WeshotDatabase` v2 with `MIGRATION_1_2`, `ProjectEntity` sync metadata, `SavedTextStyleEntity`) + SQLite Bundled (`roomMain`), Browser IndexedDB/OPFS + `localStorage` (`wasmJsMain`) | `:core:designsystem`, `:core:media-engine`, `:feature:*` |
+| `:core:database` | `:core:domain`, Room KMP (`VakEditDatabase` v2 with `MIGRATION_1_2`, `ProjectEntity` sync metadata, `SavedTextStyleEntity`) + SQLite Bundled (`roomMain`), Browser IndexedDB/OPFS + `localStorage` (`wasmJsMain`) | `:core:designsystem`, `:core:media-engine`, `:feature:*` |
 | `:core:network` | `:core:domain`, Ktor 3 (`OkHttp` Android/Desktop, `Darwin` iOS, `Js` wasmJs), `SessionTokenStore`, OAuth2/Profile/ProjectSync/TextStyle/AutoCaption clients | `:core:designsystem`, `:core:database`, `:core:media-engine`, `:feature:*` |
 | `:core:media-engine` | `:core:domain` (`Media3` on Android, `AVFoundation`/`CoreImage` on iOS, `JavaCV`/`FFmpeg` on Desktop, `WebGL2`/`WebCodecs`/OPFS on WasmJs) | `:core:database`, `:core:designsystem`, `:feature:*` |
 | `:feature:projects` | `:core:domain`, `:core:designsystem`, `:core:database` (via repository interfaces) | `:feature:editor`, `:core:media-engine` implementation classes |
@@ -78,14 +78,14 @@
 
 ## 3. Canonical Port Interfaces & Domain Contracts (`:core:domain`)
 
-All platform and storage capabilities live in `com.weshot.core.domain.port` and `com.weshot.core.domain.repository` as pure Kotlin interfaces.
+All platform and storage capabilities live in `com.vakedit.core.domain.port` and `com.vakedit.core.domain.repository` as pure Kotlin interfaces.
 
 ### 3.1 `VideoPlayerPort`
 
 ```kotlin
-package com.weshot.core.domain.port
+package com.vakedit.core.domain.port
 
-import com.weshot.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.VideoProject
 import kotlinx.coroutines.flow.StateFlow
 
 data class PlaybackState(
@@ -116,9 +116,9 @@ interface VideoPlayerPort {
 ### 3.2 `VideoExporterPort`
 
 ```kotlin
-package com.weshot.core.domain.port
+package com.vakedit.core.domain.port
 
-import com.weshot.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.VideoProject
 import kotlinx.coroutines.flow.Flow
 
 enum class ExportResolution(val label: String, val width: Int, val height: Int) {
@@ -161,7 +161,7 @@ interface VideoExporterPort {
 ### 3.3 `FrameExtractorPort`
 
 ```kotlin
-package com.weshot.core.domain.port
+package com.vakedit.core.domain.port
 
 /**
  * Platform-backed thumbnail frame extractor for timeline filmstrips and project cover cards.
@@ -201,7 +201,7 @@ interface FrameExtractorPort {
 ### 3.4 `MediaPickerPort`
 
 ```kotlin
-package com.weshot.core.domain.port
+package com.vakedit.core.domain.port
 
 import kotlinx.coroutines.flow.Flow
 
@@ -241,9 +241,9 @@ interface MediaPickerPort {
 ### 3.5 `ProjectRepository` (`:core:domain/repository`)
 
 ```kotlin
-package com.weshot.core.domain.repository
+package com.vakedit.core.domain.repository
 
-import com.weshot.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.VideoProject
 import kotlinx.coroutines.flow.Flow
 
 interface ProjectRepository {
@@ -261,9 +261,9 @@ interface ProjectRepository {
 
 ## 4. Extracted Figma Design System Contract (`:core:designsystem`)
 
-All tokens below were extracted directly from the official WESHOT Figma file (`yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, frames `1..15`) and serve as the **pixel-exact specification** for Phase 3 (`:core:designsystem`).
+All tokens below were extracted directly from the official VakEdit Figma file (`yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, frames `1..15`) and serve as the **pixel-exact specification** for Phase 3 (`:core:designsystem`).
 
-### 4.1 Color Palette (`WeshotColors.kt`)
+### 4.1 Color Palette (`VakEditColors.kt`)
 
 | Token Name | Hex / ARGB | Opacity | Figma Source & Role |
 | :--- | :--- | :--- | :--- |
@@ -299,17 +299,17 @@ All tokens below were extracted directly from the official WESHOT Figma file (`y
 | `StatusIndicatorGreen` | `#34C759` | 100% | `6.dp` status dot beside top-left profile badge (Frame 4 `1:2843`) |
 | `TextColorSwatches` | List | 100% | Frame 15 swatch strip: `#FFFFFF`, `#C8C8C8`, `#777777`, `#404040`, `#1E1E1E`, `#FFDF36`, `#FBD301`, `#FB9600`, `#FB4B00`, `#FE0000`, `#F5C6E8` |
 
-> **Design Note vs. Phase 3 Brief:** The official Figma file specifies `#000000` (pure black), `#1C1C1E`/`#272729` (surfaces), `#7A78FF` (primary accent purple), `#E478FF`/`#DC4CBD` (magenta/pink gradient stops), and `#FF0000`/`#FFE5E5` (destructive). Phase 3 MUST implement these exact Figma hex codes in `WeshotColors.kt`.
+> **Design Note vs. Phase 3 Brief:** The official Figma file specifies `#000000` (pure black), `#1C1C1E`/`#272729` (surfaces), `#7A78FF` (primary accent purple), `#E478FF`/`#DC4CBD` (magenta/pink gradient stops), and `#FF0000`/`#FFE5E5` (destructive). Phase 3 MUST implement these exact Figma hex codes in `VakEditColors.kt`.
 
-### 4.2 Typography Scale (`WeshotTypography.kt`)
+### 4.2 Typography Scale (`VakEditTypography.kt`)
 
 **Primary UI Typeface:** `Inter` (Light `300`, Regular `400`, Medium `500`, Bold `700`).
 **Brand Wordmark Typeface:** `Medula One` (Regular `400`).
 
 | Token Name | Font Family & Weight | Size (`sp`) | Line Height (`sp`) | Figma Reference |
 | :--- | :--- | :--- | :--- | :--- |
-| `brandSplash` | `Medula One` Regular | `68.56.sp` | `52.56.sp` | Frame 1 `WESHOT` (`1:2891`) |
-| `brandHeader` | `Medula One` Regular | `33.91.sp` | `26.sp` | Frame 4 `WESHOT` (`1:2835`) |
+| `brandSplash` | `Medula One` Regular | `68.56.sp` | `52.56.sp` | Frame 1 `VakEdit` (`1:2891`) |
+| `brandHeader` | `Medula One` Regular | `33.91.sp` | `26.sp` | Frame 4 `VakEdit` (`1:2835`) |
 | `projectCardTitle` | `Inter` Bold (700) | `30.sp` | `23.sp` | Frame 4 `LIGHTHOUSE` (`1:2795`) |
 | `heroTitle` | `Inter` Medium (500) | `24.sp` | `32.sp` | Frame 2 headline (`1:1802`) |
 | `heroSubtitle` | `Inter` Medium (500) | `20.sp` | `26.5.sp` | Frame 1 headline (`1:2904`) |
@@ -329,9 +329,9 @@ All tokens below were extracted directly from the official WESHOT Figma file (`y
 4. *Lobster* (`Lobster` — Bold Brush Script; also powers *Origin* style card)
 5. *Playfair Display* (`Playfair` — High-Contrast Serif; also powers *LAST SHOT* template)
 6. *Raleway* (`Raleway` — Thin/Light Geometric Sans)
-7. *Medula One* (WESHOT Brand Display)
+7. *Medula One* (VakEdit Brand Display)
 
-### 4.3 Corner Radii Tokens (`WeshotShapes.kt`)
+### 4.3 Corner Radii Tokens (`VakEditShapes.kt`)
 
 | Token Name | Value (`dp`) | Figma Usage |
 | :--- | :--- | :--- |
@@ -343,7 +343,7 @@ All tokens below were extracted directly from the official WESHOT Figma file (`y
 | `RadiusPill` | `30.5.dp` | Primary `Create` CTA (`1:2756`), Modal buttons (`1:939`), Floating text action pill, Selection badge circle (`CircleShape`), Speed `2x` active pill |
 | `RadiusDock` | `43.5.dp` | Floating bottom dashboard dock (`1:2823`) |
 
-### 4.4 Spacing & Component Dimension Tokens (`WeshotSpacing.kt`)
+### 4.4 Spacing & Component Dimension Tokens (`VakEditSpacing.kt`)
 
 - **Base Grid:** `4.dp` (`xs = 4.dp`, `sm = 8.dp`, `md = 12.dp`, `lg = 16.dp`, `xl = 24.dp`, `xxl = 32.dp`)
 - **Screen Horizontal Padding:** `31.dp` (Dashboard cards & Media Grid `31.dp`, Modal horizontal inset `38.dp`, Full-width CTA horizontal inset `48.dp`)
@@ -366,21 +366,21 @@ All tokens below were extracted directly from the official WESHOT Figma file (`y
 
 | Frame | Screen / Modal | Components & Layout Inventory | Target Module |
 | :--- | :--- | :--- | :--- |
-| **Frame 1** (`1:2863`) | Onboarding / Splash *(Reference)* | Full-bleed video cover, `WESHOT` `Medula One` `68.56.sp`, `61.dp` center play circle, tagline, 4-dot pager, dual `30.5.dp`-radius pills. *(Skipped in offline flow per ADR-001; tokens reused).* | `:core:designsystem` |
+| **Frame 1** (`1:2863`) | Onboarding / Splash *(Reference)* | Full-bleed video cover, `VakEdit` `Medula One` `68.56.sp`, `61.dp` center play circle, tagline, 4-dot pager, dual `30.5.dp`-radius pills. *(Skipped in offline flow per ADR-001; tokens reused).* | `:core:designsystem` |
 | **Frame 2** (`1:1800`) | Go Pro *(Reference)* | Top bar (`X`, `Go pro`), 2-col `#030303` cards (`15.dp` radius, `#7A78FF` border + `24.dp` glow, `21.dp` check badge), `#7A78FF` `61.dp` CTA. *(Omitted per offline/free ADR-001; glow/pill tokens reused).* | `:core:designsystem` |
-| **Frame 3** (`1:2728`) | Offline Media Picker (`Media`) | `SubPanelHeader` (`X`, `Media`), `WeshotSegmentedControl` (`Recents` \| `Albums` — adapted from Figma `Cloud`), 3-col thumbnail grid (`8.dp` radius, `8.dp` gap, `00:50` `#000000/50%` duration pill, `22.dp` `#7A78FF` numbered order badge), sticky `#7A78FF` `Create` CTA (`61.dp` height). | `:feature:projects` |
-| **Frame 4** (`1:2782`) | Projects Dashboard (`WESHOT`) | Top bar (`40.dp` avatar + `6.dp` green dot, `WESHOT` `33.91.sp`, quick tools), vertical project cards (`15.dp` radius, `42.dp` play icon, `#0B0B0B` gradient scrim, `30.sp` title `LIGHTHOUSE`, `14.sp` date, `10.sp` duration, `27.dp` `...` menu button -> `95×96.dp` white `8.dp`-radius popover with `Edit`/`Duplicate`/`Delete`), floating blurred dock (`269×87.dp`, `43.5.dp` radius, `60.dp` `#7A78FF` `+` FAB, Video & Photo buttons). | `:feature:projects` |
-| **Frame 5** (`1:931`) | Exit Confirmation Modal | `50.dp` blurred 50% backdrop, centered `351×245.dp` white `18.dp`-radius dialog, `46.dp` `#FFE5E5` circle + `#FF0000` trash icon, `Are you sure?` (`18.sp` bold), `#7A7A7A` `14.sp` body, dual `94×35.dp` pills (`I'm sure` `#000000` fill / `#FFFFFF` text; `Cancel` `#7A7A7A/50%` stroke). | `:core:designsystem` (`WeshotConfirmDialog`) |
+| **Frame 3** (`1:2728`) | Offline Media Picker (`Media`) | `SubPanelHeader` (`X`, `Media`), `VakEditSegmentedControl` (`Recents` \| `Albums` — adapted from Figma `Cloud`), 3-col thumbnail grid (`8.dp` radius, `8.dp` gap, `00:50` `#000000/50%` duration pill, `22.dp` `#7A78FF` numbered order badge), sticky `#7A78FF` `Create` CTA (`61.dp` height). | `:feature:projects` |
+| **Frame 4** (`1:2782`) | Projects Dashboard (`VakEdit`) | Top bar (`40.dp` avatar + `6.dp` green dot, `VakEdit` `33.91.sp`, quick tools), vertical project cards (`15.dp` radius, `42.dp` play icon, `#0B0B0B` gradient scrim, `30.sp` title `LIGHTHOUSE`, `14.sp` date, `10.sp` duration, `27.dp` `...` menu button -> `95×96.dp` white `8.dp`-radius popover with `Edit`/`Duplicate`/`Delete`), floating blurred dock (`269×87.dp`, `43.5.dp` radius, `60.dp` `#7A78FF` `+` FAB, Video & Photo buttons). | `:feature:projects` |
+| **Frame 5** (`1:931`) | Exit Confirmation Modal | `50.dp` blurred 50% backdrop, centered `351×245.dp` white `18.dp`-radius dialog, `46.dp` `#FFE5E5` circle + `#FF0000` trash icon, `Are you sure?` (`18.sp` bold), `#7A7A7A` `14.sp` body, dual `94×35.dp` pills (`I'm sure` `#000000` fill / `#FFFFFF` text; `Cancel` `#7A7A7A/50%` stroke). | `:core:designsystem` (`VakEditConfirmDialog`) |
 | **Frame 6** (`1:2270`) | Main Editor Workspace (`Edit`) | Top bar (Export button, `Edit` title, `✓` save/commit circle), Video Preview Canvas (`Settings` safe-zone toggle, `00:15 01:24` readout, Play/Pause, Fullscreen), Multi-Track Timeline (time ruler `0s/1s/5s/10s`, fixed center `2.dp` white playhead, `T` Text track pills with `#7A78FF` active border + trim ears, `+` clip insert circle, thumbnail filmstrip clips + `⇄` transition/split icon, `#25242C` Audio waveform track), 7-icon Bottom Action Bar (`Split`, `Filters`, `Audio`, `Canvas`, `Speed`, `Duplicate`, `Delete`). | `:feature:editor` |
-| **Frame 7** (`1:2427`) | Filters Sub-Panel (`Filter`) | `WeshotSubPanelHeader` (`X`, `Filter`, `✓`), Video Preview, mini scrub bar (`00:12`–`00:25`), active clip filmstrip with `#7A78FF` trim border, horizontal `.cube` LUT strip (`None`, `Cinematic`, `Film`, `SL Kodak`, `SL Blue`, `8.dp` radius, `2.dp` white active border), tick-ruler intensity slider (`0–100%`) with center dot & `#7A78FF` indicator needle, bottom mode switcher dock with `#7A78FF` dot. | `:feature:editor` |
-| **Frame 8** (`1:2212`) | Canvas Sub-Panel (`Canvas`) | `WeshotSubPanelHeader`, Video Preview with white crop frame, thick corner L-brackets, and `1.dp` dashed rule-of-thirds grid, inline Play + scrub bar, `Crop \| Fit` (adapted from `Crop \| Skew`) `#1C1C1E` toggle pill (`8.dp` radius), horizontal aspect ratio cards (`Free`, `1:1`, `4:5` active `#7A78FF`, `16:9`, `3:4`, `9:16`). | `:feature:editor` |
-| **Frame 9** (`1:1971`) | Text Style Presets (`Style`) | `WeshotSubPanelHeader`, Video Preview with rendered text + subtitle + Fullscreen button, 5-tab Text Sub-Toolbar (`Text`, `Align`, `Color`, `Easing`, `Style` active `#7A78FF`), 2-column grid of cinematic title preset cards (`8.dp` radius). | `:feature:editor` |
-| **Frame 10** (`1:2008`) | Text Align & Spacing (`Align`) | `WeshotSubPanelHeader`, Video Preview with `TextOverlayCanvas` selection box (white `1.dp` border, 4 pill handles, floating white `30.5.dp` Trash/Duplicate action pill), 5-tab Text Sub-Toolbar (`Align` active `#7A78FF`), 3 alignment buttons (`#272729`, `8.dp` radius), 3 gradient sliders (`#7A78FF → #E478FF`, `#191919` track, numeric readout) for Size (`TT`), Letter Spacing (`Aa↔`), Line Height (`↕≡`). | `:feature:editor` |
-| **Frame 11** (`1:949`) | Audio / Music Sub-Panel (`Music`) | `WeshotSubPanelHeader`, Video Preview, floating `#272729` `12.dp`-radius Now Playing track card (`#7A78FF` icon tile, track title, `Original sound` subtitle, circular Play/Pause), `Music \| Effect` segmented pill (`8.dp` radius), `#7A78FF` `+` add button + horizontal mood category cards (`Mood` active `2.dp` white border, `Harmony`, `Travel`), bottom mode switcher dock. | `:feature:editor` |
-| **Frame 12** (`1:2632`) | Speed Curve Editor (`Speed`) | `WeshotSubPanelHeader`, Video Preview, `Delete` / `#7A78FF` `48.dp` `+ Add` / `Preset` action row, horizontal preset curve chips (`8.dp` radius `#272729`, `#7A78FF` active border; *Montage*, *Hero*, *Bullet*, etc.), `SpeedCurveCanvas` (`#272729` `12.dp`-radius grid, `8x`..`1/8x`, dashed lines, center white playhead, `#7A78FF → #DC4CBD` Bezier spline + draggable nodes), clip filmstrip underneath. | `:feature:editor` |
-| **Frame 13** (`1:2103`) | Speed Presets (`Speed`) | `WeshotSubPanelHeader`, Video Preview, `Delete` / `+ Add` / `Preset` row, `Undo | Pause | Redo` bar, clip filmstrip with `#7A78FF` speed-zone highlight + `1/4x`, `2x`, `1x` speed tags above dense/sparse vertical ticks, horizontal speed pill selector (`1/8x`..`8x`, active `#FFFFFF` pill with `#000000` text). | `:feature:editor` |
-| **Frame 14** (`1:1482`) | Text Font Picker (`Text`) | `WeshotSubPanelHeader`, Video Preview with `TextOverlayCanvas` bounding box + floating white action pill, 5-tab Text Sub-Toolbar (`Text` active `#7A78FF`), vertical centered font-wheel selector (*Bebas Neue*, *Oswald* active `#7A78FF`, *Poppins*, *Lobster*, *Playfair*, *Raleway* with top/bottom alpha fade). | `:feature:editor` |
-| **Frame 15** (`1:1404`) | Text Color & Effects (`Color`) | `WeshotSubPanelHeader`, Video Preview with colored text bounding box, 5-tab Text Sub-Toolbar (`Color` active rainbow ring), 3 source buttons (Spectrum, Eyedropper, Swatches `#272729` `8.dp` radius), contiguous horizontal color swatch strip (`12.dp` radius), 4 property rows (`Text` color pill, `Border` toggle pill, `Shadow` icon toggle, `Opacity` `%` readout). | `:feature:editor` |
+| **Frame 7** (`1:2427`) | Filters Sub-Panel (`Filter`) | `VakEditSubPanelHeader` (`X`, `Filter`, `✓`), Video Preview, mini scrub bar (`00:12`–`00:25`), active clip filmstrip with `#7A78FF` trim border, horizontal `.cube` LUT strip (`None`, `Cinematic`, `Film`, `SL Kodak`, `SL Blue`, `8.dp` radius, `2.dp` white active border), tick-ruler intensity slider (`0–100%`) with center dot & `#7A78FF` indicator needle, bottom mode switcher dock with `#7A78FF` dot. | `:feature:editor` |
+| **Frame 8** (`1:2212`) | Canvas Sub-Panel (`Canvas`) | `VakEditSubPanelHeader`, Video Preview with white crop frame, thick corner L-brackets, and `1.dp` dashed rule-of-thirds grid, inline Play + scrub bar, `Crop \| Fit` (adapted from `Crop \| Skew`) `#1C1C1E` toggle pill (`8.dp` radius), horizontal aspect ratio cards (`Free`, `1:1`, `4:5` active `#7A78FF`, `16:9`, `3:4`, `9:16`). | `:feature:editor` |
+| **Frame 9** (`1:1971`) | Text Style Presets (`Style`) | `VakEditSubPanelHeader`, Video Preview with rendered text + subtitle + Fullscreen button, 5-tab Text Sub-Toolbar (`Text`, `Align`, `Color`, `Easing`, `Style` active `#7A78FF`), 2-column grid of cinematic title preset cards (`8.dp` radius). | `:feature:editor` |
+| **Frame 10** (`1:2008`) | Text Align & Spacing (`Align`) | `VakEditSubPanelHeader`, Video Preview with `TextOverlayCanvas` selection box (white `1.dp` border, 4 pill handles, floating white `30.5.dp` Trash/Duplicate action pill), 5-tab Text Sub-Toolbar (`Align` active `#7A78FF`), 3 alignment buttons (`#272729`, `8.dp` radius), 3 gradient sliders (`#7A78FF → #E478FF`, `#191919` track, numeric readout) for Size (`TT`), Letter Spacing (`Aa↔`), Line Height (`↕≡`). | `:feature:editor` |
+| **Frame 11** (`1:949`) | Audio / Music Sub-Panel (`Music`) | `VakEditSubPanelHeader`, Video Preview, floating `#272729` `12.dp`-radius Now Playing track card (`#7A78FF` icon tile, track title, `Original sound` subtitle, circular Play/Pause), `Music \| Effect` segmented pill (`8.dp` radius), `#7A78FF` `+` add button + horizontal mood category cards (`Mood` active `2.dp` white border, `Harmony`, `Travel`), bottom mode switcher dock. | `:feature:editor` |
+| **Frame 12** (`1:2632`) | Speed Curve Editor (`Speed`) | `VakEditSubPanelHeader`, Video Preview, `Delete` / `#7A78FF` `48.dp` `+ Add` / `Preset` action row, horizontal preset curve chips (`8.dp` radius `#272729`, `#7A78FF` active border; *Montage*, *Hero*, *Bullet*, etc.), `SpeedCurveCanvas` (`#272729` `12.dp`-radius grid, `8x`..`1/8x`, dashed lines, center white playhead, `#7A78FF → #DC4CBD` Bezier spline + draggable nodes), clip filmstrip underneath. | `:feature:editor` |
+| **Frame 13** (`1:2103`) | Speed Presets (`Speed`) | `VakEditSubPanelHeader`, Video Preview, `Delete` / `+ Add` / `Preset` row, `Undo | Pause | Redo` bar, clip filmstrip with `#7A78FF` speed-zone highlight + `1/4x`, `2x`, `1x` speed tags above dense/sparse vertical ticks, horizontal speed pill selector (`1/8x`..`8x`, active `#FFFFFF` pill with `#000000` text). | `:feature:editor` |
+| **Frame 14** (`1:1482`) | Text Font Picker (`Text`) | `VakEditSubPanelHeader`, Video Preview with `TextOverlayCanvas` bounding box + floating white action pill, 5-tab Text Sub-Toolbar (`Text` active `#7A78FF`), vertical centered font-wheel selector (*Bebas Neue*, *Oswald* active `#7A78FF`, *Poppins*, *Lobster*, *Playfair*, *Raleway* with top/bottom alpha fade). | `:feature:editor` |
+| **Frame 15** (`1:1404`) | Text Color & Effects (`Color`) | `VakEditSubPanelHeader`, Video Preview with colored text bounding box, 5-tab Text Sub-Toolbar (`Color` active rainbow ring), 3 source buttons (Spectrum, Eyedropper, Swatches `#272729` `8.dp` radius), contiguous horizontal color swatch strip (`12.dp` radius), 4 property rows (`Text` color pill, `Border` toggle pill, `Shadow` icon toggle, `Opacity` `%` readout). | `:feature:editor` |
 
 ---
 
@@ -395,7 +395,7 @@ composeResources/
 │   ├── inter_regular.ttf          # OFL - Inter 400
 │   ├── inter_medium.ttf           # OFL - Inter 500
 │   ├── inter_bold.ttf             # OFL - Inter 700
-│   ├── medula_one_regular.ttf     # OFL - WESHOT wordmark
+│   ├── medula_one_regular.ttf     # OFL - VakEdit wordmark
 │   ├── bebas_neue_regular.ttf     # OFL - Video overlay font
 │   ├── oswald_medium.ttf          # OFL - Video overlay font
 │   ├── poppins_semibold.ttf       # OFL - Video overlay font
@@ -436,8 +436,8 @@ composeResources/
   - Pure Kotlin in `:core:domain` backed by `ArrayDeque<VideoProject>` capped at **30 snapshots** (`maxHistorySize = 30`).
   - Every committed tool action (`✓` or discrete timeline mutation) pushes a new snapshot and clears the redo stack; continuous slider/drag gestures emit live preview updates and commit once on gesture end (`onDragStopped`).
 - **Auto-Save (`:core:database`):**
-  - `ProjectEntity` stores indexed metadata (`id`, `title`, `updatedAtEpochMs`, `durationMs`, `coverUri`) + serialized JSON blob of `VideoProject` in Room KMP (`sqlite-bundled`) on Android, iOS, and Desktop (`~/Library/Application Support/WESHOT` on macOS, `%APPDATA%/WESHOT` on Windows).
-  - On Web (`wasmJsMain`), `WebProjectRepository` persists serialized `VideoProject` records in **IndexedDB** (`weshot_db` / `projects`) and local imported media blobs in **OPFS** (`opfs://...`) so drafts survive offline reloads.
+  - `ProjectEntity` stores indexed metadata (`id`, `title`, `updatedAtEpochMs`, `durationMs`, `coverUri`) + serialized JSON blob of `VideoProject` in Room KMP (`sqlite-bundled`) on Android, iOS, and Desktop (`~/Library/Application Support/VakEdit` on macOS, `%APPDATA%/VakEdit` on Windows).
+  - On Web (`wasmJsMain`), `WebProjectRepository` persists serialized `VideoProject` records in **IndexedDB** (`vakedit_db` / `projects`) and local imported media blobs in **OPFS** (`opfs://...`) so drafts survive offline reloads.
   - `EditorViewModel` debounces `VideoProject` persistence every `800ms` and flushes immediately on `✓` commit or export.
 
 ---
@@ -450,7 +450,7 @@ composeResources/
   - `Expanded` (`>= 840.dp`): Pro NLE **3-Pane Widescreen Workspace** in `:feature:editor` (Left: Media Bin / Bundled Audio / LUT & Text Presets; Center: Scalable Video Preview Canvas + Transport; Right: Context-sensitive Inspector Panel; Bottom full width: Multi-track Timeline with horizontal scrollbar, zoom slider, and right-click context menus).
 - **Desktop & Web Input Ergonomics:**
   - Global `onPreviewKeyEvent` shortcuts (`Space` Play/Pause, `Cmd/Ctrl+Z` Undo, `Cmd/Ctrl+Shift+Z` Redo, `S` Split at playhead, `Delete`/`Backspace` remove selected item, `Left`/`Right` step 1 frame, `Cmd/Ctrl+E` Export).
-  - Pointer hover highlights, horizontal/vertical resize cursors on trim handles and `WeshotSplitDivider`, and right-click context menus (`Split`, `Duplicate`, `Reset Speed`, `Lock/Unlock`, `Delete`).
+  - Pointer hover highlights, horizontal/vertical resize cursors on trim handles and `VakEditSplitDivider`, and right-click context menus (`Split`, `Duplicate`, `Reset Speed`, `Lock/Unlock`, `Delete`).
   - Native macOS/Windows `MenuBar` (`File`, `Edit`, `View`) and OS file Drag-and-Drop in `composeApp/src/desktopMain`.
   - Web webpack/Vite dev server headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), PWA `manifest.json`, and offline Service Worker (`sw.js`) in `composeApp/src/wasmJsMain`.
 
@@ -463,7 +463,7 @@ The `:server` module is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3
 ### 9.1 Stack & Infrastructure
 - **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), isolated server builds via `settings.server.gradle.kts` / `-PserverOnly=true` + `infrastructure/docker/server.Dockerfile`, PostgreSQL 16 (`infrastructure/docker/docker-compose.server.yml` with `extra_hosts: ["host.docker.internal:host-gateway"]` and local `server/docker-compose.yml`), Flyway migrations (`V1__init.sql`, `V2__whisper_captions_and_styles.sql`), `100MB` Spring Boot multipart upload limit, SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/info`), and root discovery (`GET /` via `ServiceInfoController`).
 - **Configuration (`server/src/main/resources/application.yml` & `.env.server.example`):** Parameterized via `APP_ENV`, `SERVER_PORT`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `JWT_ISSUER`, `DB_URL`, `DB_USER`, `DB_PASSWORD`, `CORS_ORIGINS`, `SWAGGER_ENABLED`, and Whisper Studio settings (`WHISPER_API_BASE_URL`, `WHISPER_API_KEY`, `WHISPER_SERVICE_EMAIL`, `WHISPER_SERVICE_PASSWORD`, `WHISPER_DEFAULT_MODEL`, `WHISPER_TIMEOUT_SECONDS`). Enables `server.forward-headers-strategy: framework` (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`), graceful shutdown, and Hikari pool limits.
-- **Nginx & 3-Environment GitFlow CI/CD:** `infrastructure/nginx/shashankbisht.com.nginx.conf` proxies `/weshot-dev/` (`127.0.0.1:8301`), `/weshot-staging/` (`127.0.0.1:8302`), and `/weshot/` (`127.0.0.1:8303`) with `X-Forwarded-Prefix` and `client_max_body_size 128M`. GitHub Actions workflows (`.github/workflows/server-ci.yml`, `.github/workflows/server-cd.yml`, `.github/workflows/android-ci.yml`) validate server tests, live PostgreSQL 16 integration tests, Docker build, `nginx -t`, KMP tests, and 3-flavor Android APKs across `development` → `staging` → `main` and deploy via `scripts/deploy-server.sh`.
+- **Nginx & 3-Environment GitFlow CI/CD:** `infrastructure/nginx/shashankbisht.com.nginx.conf` proxies `/vakedit-dev/` (`127.0.0.1:8301`), `/vakedit-staging/` (`127.0.0.1:8302`), and `/vakedit/` (`127.0.0.1:8303`) with `X-Forwarded-Prefix` and `client_max_body_size 128M`. GitHub Actions workflows (`.github/workflows/server-ci.yml`, `.github/workflows/server-cd.yml`, `.github/workflows/android-ci.yml`) validate server tests, live PostgreSQL 16 integration tests, Docker build, `nginx -t`, KMP tests, and 3-flavor Android APKs across `development` → `staging` → `main` and deploy via `scripts/deploy-server.sh`.
 
 ### 9.2 Database Schema (`V1__init.sql` + `V2__whisper_captions_and_styles.sql`)
 - `users`: `id` (UUID PK), `email` (unique), `display_name`, `avatar_url`, `bio`, `created_at`, `updated_at`.

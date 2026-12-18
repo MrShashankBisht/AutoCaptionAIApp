@@ -1,6 +1,6 @@
-# WESHOT — Kotlin Multiplatform Video Editor & Cloud-Sync Server
+# VakEdit — Kotlin Multiplatform Video Editor & Cloud-Sync Server
 
-WESHOT is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`) video editor with an optional standalone **Kotlin Spring Boot 3.4.3** (`:server`) cloud-sync backend backed by **PostgreSQL 16** and **Flyway**.
+VakEdit is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`) video editor with an optional standalone **Kotlin Spring Boot 3.4.3** (`:server`) cloud-sync backend backed by **PostgreSQL 16** and **Flyway**.
 
 ---
 
@@ -20,7 +20,7 @@ WESHOT is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`)
 | [PROJECT_STATE.md](PROJECT_STATE.md) | Phase orchestration ledger and verification gates |
 | [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) | Server-only Docker/Nginx deployment & 3-environment GitFlow CI/CD (`development` → `staging` → `main`) |
 | [docs/SERVER_API_GUIDE.md](docs/SERVER_API_GUIDE.md) | `:server` REST API endpoints, Swagger UI links, `curl` examples, and RFC 7807 errors |
-| [doc/weshot_app_workflow.md](doc/weshot_app_workflow.md) | End-to-end client code workflow & sequence diagrams |
+| [doc/vakedit_app_workflow.md](doc/vakedit_app_workflow.md) | End-to-end client code workflow & sequence diagrams |
 
 ---
 
@@ -41,9 +41,9 @@ docker compose -f infrastructure/docker/docker-compose.server.yml up -d --build
 ### 3-Environment Deployment & Smoke Verification
 | Branch | Environment | Loopback Upstream | Public HTTPS Path |
 | :--- | :--- | :--- | :--- |
-| `development` | `dev` | `127.0.0.1:8301` | `https://www.shashankbisht.com/weshot-dev/` |
-| `staging` | `staging` | `127.0.0.1:8302` | `https://www.shashankbisht.com/weshot-staging/` |
-| `main` | `prod` | `127.0.0.1:8303` | `https://www.shashankbisht.com/weshot/` |
+| `development` | `dev` | `127.0.0.1:8301` | `https://www.shashankbisht.com/vakedit-dev/` |
+| `staging` | `staging` | `127.0.0.1:8302` | `https://www.shashankbisht.com/vakedit-staging/` |
+| `main` | `prod` | `127.0.0.1:8303` | `https://www.shashankbisht.com/vakedit/` |
 
 See [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) for Nginx activation (`sudo bash scripts/apply-nginx.sh`), GitHub Actions CI/CD secrets, and smoke testing (`scripts/smoke-test-server.sh`).
 
@@ -53,9 +53,9 @@ See [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) for
 
 | Branch | Android Flavor | Application ID | App Name | `BuildConfig.API_BASE_URL` |
 | :--- | :--- | :--- | :--- | :--- |
-| `development` | `development` | `com.weshot.app.dev` | `WESHOT Dev` | `https://www.shashankbisht.com/weshot-dev` |
-| `staging` | `staging` | `com.weshot.app.staging` | `WESHOT Staging` | `https://www.shashankbisht.com/weshot-staging` |
-| `main` | `production` | `com.weshot.app` | `WESHOT` | `https://www.shashankbisht.com/weshot` |
+| `development` | `development` | `com.vakedit.app.dev` | `VakEdit Dev` | `https://www.shashankbisht.com/vakedit-dev` |
+| `staging` | `staging` | `com.vakedit.app.staging` | `VakEdit Staging` | `https://www.shashankbisht.com/vakedit-staging` |
+| `main` | `production` | `com.vakedit.app` | `VakEdit` | `https://www.shashankbisht.com/vakedit` |
 
 ```bash
 # Build all 3 flavor Debug & Release APKs
