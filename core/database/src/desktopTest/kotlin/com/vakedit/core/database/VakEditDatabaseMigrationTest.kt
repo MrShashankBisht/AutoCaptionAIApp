@@ -57,7 +57,7 @@ class VakEditDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder<VakEditDatabase>(name = tempFile.absolutePath)
-            .addMigrations(VakEditDatabase.MIGRATION_1_2)
+            .addMigrations(VakEditDatabase.MIGRATION_1_2, VakEditDatabase.MIGRATION_2_3)
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
             .build()

@@ -153,7 +153,15 @@ class AndroidVideoPlayer(
     private suspend fun loadProjectInternal(project: VideoProject) {
         val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
         val resolvedUris = syncedClips.map { clip ->
-            assetResolver.resolveLocalFileUri(clip.sourceUri) ?: clip.sourceUri
+            val effectiveSource = when {
+                clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
+                clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
+                project.proxyModeEnabled &&
+                    clip.proxyState == com.vakedit.core.domain.model.ProxyState.READY &&
+                    !clip.proxyUri.isNullOrBlank() -> clip.proxyUri!!
+                else -> clip.sourceUri
+            }
+            assetResolver.resolveLocalFileUri(effectiveSource) ?: effectiveSource
         }
         val audioUris = project.audioClips.associate { audio ->
             audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
@@ -171,30 +179,34 @@ class AndroidVideoPlayer(
 
             mainEffectsJob?.cancel()
             val firstClip = syncedClips.firstOrNull()
-            val initialLut = if (firstClip != null && firstClip.lutFilter != LutFilter.NONE && firstClip.lutIntensity > 0.001f) {
-                lutEffectFactory.createLutEffect(firstClip.lutFilter, firstClip.lutIntensity)
+            val initialEffects = if (firstClip != null) {
+                lutEffectFactory.createClipEffects(firstClip)
             } else {
-                null
+                emptyList()
             }
             lastAppliedFilterKey = filterKeyFor(firstClip)
-            if (initialLut != null) {
+            if (initialEffects.isNotEmpty()) {
                 mainPlayerHasVideoSink = true
-                exoPlayer.setVideoEffects(listOf(initialLut))
+                exoPlayer.setVideoEffects(initialEffects)
             } else if (mainPlayerHasVideoSink) {
                 exoPlayer.setVideoEffects(emptyList())
             }
 
             val mediaItems = syncedClips.mapIndexed { index, clip ->
-                MediaItem.Builder()
+                val builder = MediaItem.Builder()
                     .setMediaId(clip.id)
                     .setUri(resolvedUris[index])
-                    .setClippingConfiguration(
+                if (clip.isFreezeFrame) {
+                    builder.setImageDurationMs(clip.sourceTrimmedDurationMs)
+                } else {
+                    builder.setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
                             .setStartPositionMs(clip.trimStartMs)
                             .setEndPositionMs(clip.trimEndMs)
                             .build()
                     )
-                    .build()
+                }
+                builder.build()
             }
 
             if (mediaItems.isEmpty()) {
@@ -387,7 +399,14 @@ class AndroidVideoPlayer(
     }
 
     private fun filterKeyFor(clip: VideoClip?): String =
-        "${clip?.lutFilter?.name}_${((clip?.lutIntensity ?: 0f) * 100f).toInt()}"
+        if (clip == null) {
+            "NONE"
+        } else {
+            "${clip.id}_${clip.lutFilter.name}_${(clip.lutIntensity * 100f).toInt()}_" +
+                "${clip.colorGrade.hashCode()}_${clip.effects.hashCode()}_" +
+                "${clip.mask.hashCode()}_${clip.chromaKey.hashCode()}_" +
+                "${clip.transitionOut.hashCode()}_${(clip.opacity * 100f).toInt()}_${clip.isHidden}"
+        }
 
     private fun applyEffectsForCurrentClip(force: Boolean = false, debounceIntensity: Boolean = false) {
         if (isReleased) return
@@ -404,14 +423,12 @@ class AndroidVideoPlayer(
             }
             if (isReleased) return@launch
 
-            val lutEffect = if (clip != null && clip.lutFilter != LutFilter.NONE && clip.lutIntensity > 0.001f) {
-                lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)
+            val targetEffects: List<Effect> = if (clip != null) {
+                lutEffectFactory.createClipEffects(clip)
             } else {
-                null
+                emptyList()
             }
             if (isReleased) return@launch
-
-            val targetEffects: List<Effect> = listOfNotNull(lutEffect)
             if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
                 return@launch
             }
@@ -578,19 +595,20 @@ class AndroidVideoPlayer(
                         )
                         .build()
 
-                    val needsLut = overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.001f
+                    val needsSink = (overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.001f) ||
+                        !overlay.colorGrade.isIdentity() ||
+                        overlay.effects.isNotEmpty() ||
+                        overlay.mask.shape != com.vakedit.core.domain.model.MaskShape.NONE ||
+                        overlay.chromaKey.enabled ||
+                        overlay.opacity < 0.999f ||
+                        overlay.isHidden
                     val hadSink = overlayHasVideoSink[overlay.id] == true
-                    if (needsLut || hadSink) {
+                    if (needsSink || hadSink) {
                         scope.launch {
                             if (isReleased) return@launch
-                            val effect = if (needsLut) {
-                                lutEffectFactory.createLutEffect(overlay.lutFilter, overlay.lutIntensity)
-                            } else {
-                                null
-                            }
+                            val effectsList = lutEffectFactory.createOverlayEffects(overlay)
                             if (isReleased) return@launch
                             val activePlayer = overlayVideoPlayers[overlay.id] ?: return@launch
-                            val effectsList = listOfNotNull(effect)
                             if (mediaChanged || !hadSink) {
                                 overlayHasVideoSink[overlay.id] = true
                                 activePlayer.stop()

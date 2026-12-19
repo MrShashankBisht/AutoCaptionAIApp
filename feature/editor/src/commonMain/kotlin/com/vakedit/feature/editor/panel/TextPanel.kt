@@ -60,6 +60,8 @@ import com.vakedit.core.designsystem.theme.VakEditColors
 import com.vakedit.core.designsystem.theme.VakEditOverlayFonts
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.designsystem.theme.rememberOverlayFontFamily
+import com.vakedit.core.domain.model.CaptionAnimationStyle
+import com.vakedit.core.domain.model.CaptionWord
 import com.vakedit.core.domain.model.CloudCaptionMode
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.TextAlignment
@@ -91,7 +93,10 @@ fun TextPanel(
     onSaveCurrentStyle: ((String) -> Unit)? = null,
     onApplySavedStyle: ((SavedTextStyle) -> Unit)? = null,
     onDeleteSavedStyle: ((String) -> Unit)? = null,
-    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)? = null
+    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)? = null,
+    onSetCaptionAnimation: ((String, CaptionAnimationStyle) -> Unit)? = null,
+    onUpdateCaptionWord: ((String, String, String, Long, Long) -> Unit)? = null,
+    onExportSrt: (() -> Unit)? = null
 ) {
     val colors = VakEditTheme.colors
     val spacing = VakEditTheme.spacing
@@ -219,7 +224,10 @@ fun TextPanel(
                         onSaveCurrentStyle = onSaveCurrentStyle,
                         onApplySavedStyle = onApplySavedStyle,
                         onDeleteSavedStyle = onDeleteSavedStyle,
-                        onGenerateAutoCaptions = onGenerateAutoCaptions
+                        onGenerateAutoCaptions = onGenerateAutoCaptions,
+                        onSetCaptionAnimation = onSetCaptionAnimation,
+                        onUpdateCaptionWord = onUpdateCaptionWord,
+                        onExportSrt = onExportSrt
                     )
                 }
             }
@@ -610,7 +618,10 @@ private fun TextStyleTabContent(
     onSaveCurrentStyle: ((String) -> Unit)?,
     onApplySavedStyle: ((SavedTextStyle) -> Unit)?,
     onDeleteSavedStyle: ((String) -> Unit)?,
-    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)?
+    onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)?,
+    onSetCaptionAnimation: ((String, CaptionAnimationStyle) -> Unit)? = null,
+    onUpdateCaptionWord: ((String, String, String, Long, Long) -> Unit)? = null,
+    onExportSrt: (() -> Unit)? = null
 ) {
     val colors = VakEditTheme.colors
     val spacing = VakEditTheme.spacing
@@ -651,6 +662,84 @@ private fun TextStyleTabContent(
                                 selectedPresetForAi,
                                 selectedSavedStyleIdForAi
                             )
+                        }
+                    )
+                }
+                if (onExportSrt != null) {
+                    VakEditPillButton(
+                        text = ".SRT",
+                        variant = VakEditPillVariant.Outline,
+                        size = VakEditPillSize.Compact,
+                        onClick = onExportSrt
+                    )
+                }
+            }
+        }
+
+        if (onSetCaptionAnimation != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                CaptionAnimationStyle.entries.forEach { anim ->
+                    val selected = layer.captionAnimation == anim
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.pill)
+                            .background(if (selected) colors.accentPurple else colors.surfaceCard)
+                            .border(1.dp, if (selected) colors.accentPurple else colors.borderSubtle, shapes.pill)
+                            .clickable { onSetCaptionAnimation(layer.id, anim) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(anim.displayName, style = typography.labelMedium, color = colors.textPrimary)
+                    }
+                }
+            }
+        }
+
+        if (layer.words.isNotEmpty() && onUpdateCaptionWord != null) {
+            var editingWord by remember { mutableStateOf<CaptionWord?>(null) }
+            var wordDraft by remember { mutableStateOf("") }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                layer.words.forEach { w ->
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.sm)
+                            .background(colors.surfaceCard)
+                            .border(1.dp, colors.borderSubtle, shapes.sm)
+                            .clickable {
+                                editingWord = w
+                                wordDraft = w.text
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("${w.text} (${w.startMs}ms)", style = typography.labelRegular, color = colors.textPrimary)
+                    }
+                }
+            }
+            val activeEdit = editingWord
+            if (activeEdit != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = wordDraft,
+                        onValueChange = { wordDraft = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VakEditPillButton(
+                        text = "Save Word",
+                        variant = VakEditPillVariant.Primary,
+                        size = VakEditPillSize.Compact,
+                        onClick = {
+                            onUpdateCaptionWord(layer.id, activeEdit.id, wordDraft, activeEdit.startMs, activeEdit.endMs)
+                            editingWord = null
                         }
                     )
                 }

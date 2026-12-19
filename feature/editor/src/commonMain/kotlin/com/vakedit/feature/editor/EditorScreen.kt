@@ -65,9 +65,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.composables.icons.lucide.ArrowLeftRight
 import com.composables.icons.lucide.AudioLines
+import com.composables.icons.lucide.Blend
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronLeft
+import com.composables.icons.lucide.CircleDot
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Crop
 import com.composables.icons.lucide.Diamond
@@ -75,24 +78,34 @@ import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.FolderOpen
 import com.composables.icons.lucide.Gauge
+import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
+import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Minimize2
 import com.composables.icons.lucide.Music
+import com.composables.icons.lucide.Palette
 import com.composables.icons.lucide.Pause
+import com.composables.icons.lucide.Pipette
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Redo2
+import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Scissors
 import com.composables.icons.lucide.Share
+import com.composables.icons.lucide.SlidersHorizontal
+import com.composables.icons.lucide.Snowflake
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Sticker
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.Undo2
+import com.composables.icons.lucide.Upload
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
+import com.composables.icons.lucide.WandSparkles
 import com.composables.icons.lucide.X
 import com.vakedit.core.designsystem.adaptive.LocalVakEditCommandBus
 import com.vakedit.core.designsystem.adaptive.LocalVakEditWindowSizeClass
@@ -118,14 +131,27 @@ import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.VideoPlayerPort
 import com.vakedit.feature.editor.canvas.PreviewOverlayGestureBox
 import com.vakedit.feature.editor.canvas.TimelineCanvas
+import com.vakedit.feature.editor.panel.AiSmartToolsPanel
 import com.vakedit.feature.editor.panel.AudioPanel
+import com.vakedit.feature.editor.panel.BatchExportPanel
+import com.vakedit.feature.editor.panel.BlendOpacityPanel
 import com.vakedit.feature.editor.panel.CanvasCropOverlay
 import com.vakedit.feature.editor.panel.CanvasPanel
+import com.vakedit.feature.editor.panel.ChromaKeyPanel
 import com.vakedit.feature.editor.panel.ExportSheet
 import com.vakedit.feature.editor.panel.FilterPanel
 import com.vakedit.feature.editor.panel.KeyframePanel
+import com.vakedit.feature.editor.panel.MaskingPanel
+import com.vakedit.feature.editor.panel.ProAudioPanel
+import com.vakedit.feature.editor.panel.ProColorPanel
+import com.vakedit.feature.editor.panel.ProTimelineQuickBar
+import com.vakedit.feature.editor.panel.SmartReframePanel
 import com.vakedit.feature.editor.panel.SpeedPanel
+import com.vakedit.feature.editor.panel.StickersAndTtsPanel
 import com.vakedit.feature.editor.panel.TextPanel
+import com.vakedit.feature.editor.panel.TransitionsPanel
+import com.vakedit.feature.editor.panel.VersionHistoryAndTemplatesPanel
+import com.vakedit.feature.editor.panel.VideoEffectsPanel
 import com.vakedit.feature.editor.panel.VideoOverlayPanel
 import com.vakedit.feature.editor.util.rememberAudioFilePickerLauncher
 import com.vakedit.feature.editor.util.rememberEditorMediaPermissionRequester
@@ -510,6 +536,15 @@ fun EditorScreen(
                             when (val tool = state.activeTool) {
                                 EditorTool.None -> {
                                     Column(modifier = Modifier.fillMaxSize()) {
+                                        ProTimelineQuickBar(
+                                            project = project,
+                                            onToggleSnap = viewModel::toggleMagneticSnap,
+                                            onToggleRipple = viewModel::toggleRippleDelete,
+                                            onToggleProxy = viewModel::toggleProxyMode,
+                                            onGroupCompound = { viewModel.groupSelectedIntoCompound() },
+                                            onToggleTrackLock = { t -> viewModel.toggleTrackHeader(t, toggleLock = true) },
+                                            onToggleTrackMute = { t -> viewModel.toggleTrackHeader(t, toggleMute = true) }
+                                        )
                                         timelineSection(
                                             Modifier
                                                 .fillMaxWidth()
@@ -537,7 +572,22 @@ fun EditorScreen(
                                             onKeyframeClick = { viewModel.openTool(EditorTool.Keyframe) },
                                             onToggleLockClick = viewModel::toggleLockSelectedItem,
                                             onDuplicateClick = viewModel::duplicateSelectedItem,
-                                            onDeleteClick = viewModel::deleteSelectedItem
+                                            onDeleteClick = viewModel::deleteSelectedItem,
+                                            onTransitionClick = { viewModel.openTool(EditorTool.Transition) },
+                                            onMaskClick = { viewModel.openTool(EditorTool.Mask) },
+                                            onBlendClick = { viewModel.openTool(EditorTool.Blend) },
+                                            onProColorClick = { viewModel.openTool(EditorTool.ProColor) },
+                                            onEffectsClick = { viewModel.openTool(EditorTool.Effects) },
+                                            onChromaKeyClick = { viewModel.openTool(EditorTool.ChromaKey) },
+                                            onReframeClick = { viewModel.openTool(EditorTool.Reframe) },
+                                            onProAudioClick = { viewModel.openTool(EditorTool.ProAudio) },
+                                            onStickersClick = { viewModel.openTool(EditorTool.Stickers) },
+                                            onAiCutClick = { viewModel.openTool(EditorTool.AiTools) },
+                                            onFreezeClick = { viewModel.insertFreezeFrame() },
+                                            onReverseClick = { state.selectedClip?.let { viewModel.toggleReverseClip(it.id) } },
+                                            onProxyClick = { state.selectedClip?.let { viewModel.generateProxyForClip(it.id) } },
+                                            onHistoryClick = { viewModel.openTool(EditorTool.VersionHistory) },
+                                            onBatchExportClick = { viewModel.openTool(EditorTool.BatchExport) }
                                         )
                                     }
                                 }
@@ -664,6 +714,11 @@ fun EditorScreen(
                                                 onGenerateAutoCaptions = { mode, preset, styleId ->
                                                     viewModel.generateAutoCaptions(mode, preset, styleId)
                                                 },
+                                                onSetCaptionAnimation = { layerId, anim ->
+                                                    viewModel.setCaptionAnimation(layerId, anim)
+                                                },
+                                                onUpdateCaptionWord = viewModel::updateCaptionWord,
+                                                onExportSrt = { viewModel.exportSrt() },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
@@ -815,6 +870,84 @@ fun EditorScreen(
                                         )
                                     }
                                 }
+                                EditorTool.Transition -> TransitionsPanel(
+                                    clip = state.selectedClip,
+                                    onSetTransition = viewModel::setClipTransition,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.Mask -> MaskingPanel(
+                                    clip = state.selectedClip,
+                                    onUpdateMask = viewModel::setClipMask,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.Blend -> BlendOpacityPanel(
+                                    clip = state.selectedClip,
+                                    onUpdateBlend = viewModel::setClipBlendAndOpacity,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.ProColor -> ProColorPanel(
+                                    clip = state.selectedClip,
+                                    beforeAfterSplitX = state.beforeAfterSplitX,
+                                    onUpdateColor = viewModel::updateProColorGrade,
+                                    onUpdateStabilization = viewModel::updateStabilization,
+                                    onSplitChange = viewModel::setBeforeAfterSplit,
+                                    onSavePreset = viewModel::saveCustomColorPreset,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.Effects -> VideoEffectsPanel(
+                                    clip = state.selectedClip,
+                                    onAddEffect = viewModel::addVideoEffect,
+                                    onUpdateEffect = viewModel::updateVideoEffect,
+                                    onRemoveEffect = viewModel::removeVideoEffect,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.ChromaKey -> ChromaKeyPanel(
+                                    clip = state.selectedClip,
+                                    onUpdateChromaKey = viewModel::updateChromaKey,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.Reframe -> SmartReframePanel(
+                                    currentRatio = project.aspectRatio,
+                                    onApplyReframe = viewModel::applySmartReframe,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.ProAudio -> ProAudioPanel(
+                                    selectedAudio = state.selectedAudioClip,
+                                    audioDucking = project.audioDucking,
+                                    isRecordingVoiceover = state.isRecordingVoiceover,
+                                    currentPositionMs = playback.positionMs,
+                                    onStartVoiceover = viewModel::startVoiceoverRecording,
+                                    onStopVoiceover = viewModel::stopVoiceoverRecording,
+                                    onDetectBeats = viewModel::detectBeatsOnAudio,
+                                    onUpdateDucking = viewModel::updateAudioDucking,
+                                    onUpdateFx = viewModel::updateAudioFx,
+                                    onAddVolumeKeyframe = viewModel::addAudioVolumeKeyframe,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.Stickers -> StickersAndTtsPanel(
+                                    onAddSticker = viewModel::addStickerLayer,
+                                    onGenerateTts = { text -> viewModel.generateTtsAudio(text) },
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.AiTools -> AiSmartToolsPanel(
+                                    candidates = state.silenceCandidates,
+                                    onScanSilence = { viewModel.scanSilenceAndFillers() },
+                                    onApplyCuts = viewModel::applySilenceCuts,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.VersionHistory -> VersionHistoryAndTemplatesPanel(
+                                    snapshots = state.snapshots,
+                                    templates = state.templates,
+                                    onSaveSnapshot = viewModel::saveNamedSnapshot,
+                                    onRestoreSnapshot = viewModel::restoreSnapshot,
+                                    onSaveTemplate = { name -> viewModel.saveAsTemplate(name) },
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
+                                EditorTool.BatchExport -> BatchExportPanel(
+                                    batchStatus = state.batchExportStatus,
+                                    onStartBatchExport = viewModel::startBatchExport,
+                                    onDone = { viewModel.openTool(EditorTool.None) }
+                                )
                             }
                         }
                     }
@@ -1152,7 +1285,22 @@ private fun MainEditorToolBar(
     onKeyframeClick: () -> Unit,
     onToggleLockClick: () -> Unit,
     onDuplicateClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onTransitionClick: () -> Unit = {},
+    onMaskClick: () -> Unit = {},
+    onBlendClick: () -> Unit = {},
+    onProColorClick: () -> Unit = {},
+    onEffectsClick: () -> Unit = {},
+    onChromaKeyClick: () -> Unit = {},
+    onReframeClick: () -> Unit = {},
+    onProAudioClick: () -> Unit = {},
+    onStickersClick: () -> Unit = {},
+    onAiCutClick: () -> Unit = {},
+    onFreezeClick: () -> Unit = {},
+    onReverseClick: () -> Unit = {},
+    onProxyClick: () -> Unit = {},
+    onHistoryClick: () -> Unit = {},
+    onBatchExportClick: () -> Unit = {}
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1196,6 +1344,21 @@ private fun MainEditorToolBar(
             enabled = canDeleteSelected,
             onClick = onDeleteClick
         )
+        VakEditToolItem(icon = Lucide.ArrowLeftRight, label = "Transitions", onClick = onTransitionClick)
+        VakEditToolItem(icon = Lucide.CircleDot, label = "Mask", onClick = onMaskClick)
+        VakEditToolItem(icon = Lucide.Blend, label = "Blend", onClick = onBlendClick)
+        VakEditToolItem(icon = Lucide.Palette, label = "Color+", onClick = onProColorClick)
+        VakEditToolItem(icon = Lucide.WandSparkles, label = "Effects", onClick = onEffectsClick)
+        VakEditToolItem(icon = Lucide.Pipette, label = "Chroma", onClick = onChromaKeyClick)
+        VakEditToolItem(icon = Lucide.SlidersHorizontal, label = "Reframe", onClick = onReframeClick)
+        VakEditToolItem(icon = Lucide.Mic, label = "Audio+", onClick = onProAudioClick)
+        VakEditToolItem(icon = Lucide.Sticker, label = "Stickers", onClick = onStickersClick)
+        VakEditToolItem(icon = Lucide.Scissors, label = "AI Cut", onClick = onAiCutClick)
+        VakEditToolItem(icon = Lucide.Snowflake, label = "Freeze", onClick = onFreezeClick)
+        VakEditToolItem(icon = Lucide.RotateCcw, label = "Reverse", onClick = onReverseClick)
+        VakEditToolItem(icon = Lucide.Film, label = "Proxy", onClick = onProxyClick)
+        VakEditToolItem(icon = Lucide.History, label = "History", onClick = onHistoryClick)
+        VakEditToolItem(icon = Lucide.Upload, label = "Batch", onClick = onBatchExportClick)
     }
 }
 
@@ -1519,6 +1682,18 @@ private fun toolTitle(tool: EditorTool): String = when (tool) {
     is EditorTool.Audio -> tool.activeTab.label
     is EditorTool.Overlay -> "Overlay • ${tool.activeSubTab.label}"
     EditorTool.Keyframe -> "Animate"
+    EditorTool.Transition -> "Transitions"
+    EditorTool.Mask -> "Mask"
+    EditorTool.Blend -> "Blend"
+    EditorTool.ProColor -> "Color+"
+    EditorTool.Effects -> "Effects"
+    EditorTool.ChromaKey -> "Chroma Key"
+    EditorTool.Reframe -> "Smart Reframe"
+    EditorTool.ProAudio -> "Audio+"
+    EditorTool.Stickers -> "Stickers & TTS"
+    EditorTool.AiTools -> "AI Smart Cut"
+    EditorTool.VersionHistory -> "Version History"
+    EditorTool.BatchExport -> "Batch Export"
 }
 
 private fun formatTimecode(ms: Long): String {

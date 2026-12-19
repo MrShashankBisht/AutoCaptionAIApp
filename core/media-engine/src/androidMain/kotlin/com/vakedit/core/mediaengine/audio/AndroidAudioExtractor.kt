@@ -126,6 +126,13 @@ class AndroidAudioExtractor(
 
     private fun setExtractorDataSource(extractor: MediaExtractor, uriString: String) {
         when {
+            uriString.startsWith("file:///android_asset/") -> {
+                val assetPath = uriString.removePrefix("file:///android_asset/")
+                val afd = context.assets.openFd(assetPath)
+                afd.use {
+                    extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                }
+            }
             uriString.startsWith("content://") -> extractor.setDataSource(context, Uri.parse(uriString), null)
             uriString.startsWith("file://") -> {
                 val path = Uri.parse(uriString).path

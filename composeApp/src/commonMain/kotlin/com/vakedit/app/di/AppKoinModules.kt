@@ -93,7 +93,16 @@ val editorModule: Module = module {
             autoCaptionPort = getOrNull(),
             localMediaReader = getOrNull(),
             cloudAuthPort = getOrNull(),
-            cloudSyncPort = getOrNull()
+            cloudSyncPort = getOrNull(),
+            offlineCaptionPort = getOrNull(),
+            beatDetectorPort = getOrNull(),
+            silenceDetectorPort = getOrNull(),
+            voiceoverRecorderPort = getOrNull(),
+            textToSpeechPort = getOrNull(),
+            proxyGeneratorPort = getOrNull(),
+            freezeFramePort = getOrNull(),
+            reverseVideoPort = getOrNull(),
+            snapshotRepository = getOrNull()
         )
     }
 }

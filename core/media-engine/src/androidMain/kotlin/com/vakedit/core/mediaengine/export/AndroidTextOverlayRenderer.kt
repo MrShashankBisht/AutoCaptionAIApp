@@ -7,12 +7,17 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
+import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
@@ -36,7 +41,9 @@ internal class AndroidTextOverlayRenderer(
     }
 
     fun createOverlay(layer: TextLayer, canvasWidthPx: Int): BitmapOverlay {
-        val textBitmap = rasterizeTextLayer(layer, canvasWidthPx)
+        val isAnimatedCaption = layer.captionAnimation != CaptionAnimationStyle.NONE && layer.words.isNotEmpty()
+        val staticBitmap = if (!isAnimatedCaption) rasterizeTextLayer(layer, canvasWidthPx, activeWordIdx = -1) else null
+        val cachedWordBitmaps = mutableMapOf<Int, Bitmap>()
         val startUs = layer.startMs * 1_000L
         val endUs = layer.endMs * 1_000L
         val baseTransform = layer.baseTransform()
@@ -46,11 +53,18 @@ internal class AndroidTextOverlayRenderer(
             .build()
 
         return object : BitmapOverlay() {
-            override fun getBitmap(presentationTimeUs: Long): Bitmap =
-                if (presentationTimeUs in startUs..endUs) textBitmap else transparentOneByOne
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                if (layer.isHidden || presentationTimeUs !in startUs..endUs) return transparentOneByOne
+                if (!isAnimatedCaption) return staticBitmap ?: transparentOneByOne
+                val timeMs = presentationTimeUs / 1_000L
+                val activeIdx = layer.words.indexOfFirst { timeMs in it.startMs..it.endMs }
+                return cachedWordBitmaps.getOrPut(activeIdx) {
+                    rasterizeTextLayer(layer, canvasWidthPx, activeWordIdx = activeIdx)
+                }
+            }
 
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                if (presentationTimeUs !in startUs..endUs) return hiddenSettings
+                if (layer.isHidden || presentationTimeUs !in startUs..endUs) return hiddenSettings
                 val timeOffsetMs = ((presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L)
                 val evaluated = evaluateKeyframes.evaluate(layer.keyframes, timeOffsetMs, baseTransform)
                 val ndcX = (evaluated.offsetXNorm * 2f - 1f).coerceIn(-1f, 1f)
@@ -66,14 +80,14 @@ internal class AndroidTextOverlayRenderer(
 
             override fun release() {
                 super.release()
-                if (!textBitmap.isRecycled) {
-                    textBitmap.recycle()
-                }
+                staticBitmap?.let { if (!it.isRecycled) it.recycle() }
+                cachedWordBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
+                cachedWordBitmaps.clear()
             }
         }
     }
 
-    private fun rasterizeTextLayer(layer: TextLayer, canvasWidthPx: Int): Bitmap {
+    private fun rasterizeTextLayer(layer: TextLayer, canvasWidthPx: Int, activeWordIdx: Int): Bitmap {
         val densityScale = (canvasWidthPx / REFERENCE_VIEWPORT_WIDTH_DP).coerceAtLeast(1f)
         val textSizePx = layer.fontSizeSp * densityScale
         val maxTextWidth = (canvasWidthPx * 0.85f).roundToInt().coerceAtLeast(120)
@@ -95,8 +109,44 @@ internal class AndroidTextOverlayRenderer(
             TextAlignment.END -> Layout.Alignment.ALIGN_OPPOSITE
         }
 
+        val displayText: CharSequence = if (layer.captionAnimation != CaptionAnimationStyle.NONE && layer.words.isNotEmpty()) {
+            val ssb = SpannableStringBuilder()
+            val visibleWords = if (layer.captionAnimation == CaptionAnimationStyle.TYPEWRITER && activeWordIdx >= 0) {
+                layer.words.take(activeWordIdx + 1)
+            } else {
+                layer.words
+            }
+            visibleWords.forEachIndexed { idx, word ->
+                val start = ssb.length
+                ssb.append(word.text)
+                val end = ssb.length
+                if (idx == activeWordIdx) {
+                    ssb.setSpan(
+                        ForegroundColorSpan(layer.highlightColorArgb.toInt()),
+                        start,
+                        end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    if (layer.captionAnimation == CaptionAnimationStyle.KARAOKE_POP ||
+                        layer.captionAnimation == CaptionAnimationStyle.BOUNCE
+                    ) {
+                        ssb.setSpan(
+                            RelativeSizeSpan(1.18f),
+                            start,
+                            end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+                if (idx < visibleWords.lastIndex) ssb.append(' ')
+            }
+            if (ssb.isEmpty()) " " else ssb
+        } else {
+            layer.text
+        }
+
         val textLayout = StaticLayout.Builder
-            .obtain(layer.text, 0, layer.text.length, fillPaint, maxTextWidth)
+            .obtain(displayText, 0, displayText.length, fillPaint, maxTextWidth)
             .setAlignment(layoutAlign)
             .setLineSpacing(0f, layer.lineHeightMultiplier)
             .setIncludePad(true)
@@ -112,6 +162,13 @@ internal class AndroidTextOverlayRenderer(
 
         val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        if (layer.backgroundColorArgb != null) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = layer.backgroundColorArgb!!.toInt()
+            }
+            val radius = 10f * densityScale
+            canvas.drawRoundRect(0f, 0f, bmpWidth.toFloat(), bmpHeight.toFloat(), radius, radius, bgPaint)
+        }
         canvas.translate(padding.toFloat() - (maxTextWidth - (bmpWidth - padding * 2)) / 2f, padding.toFloat())
 
         if (layer.borderColorArgb != null) {
@@ -123,7 +180,7 @@ internal class AndroidTextOverlayRenderer(
                 clearShadowLayer()
             }
             val strokeLayout = StaticLayout.Builder
-                .obtain(layer.text, 0, layer.text.length, strokePaint, maxTextWidth)
+                .obtain(displayText, 0, displayText.length, strokePaint, maxTextWidth)
                 .setAlignment(layoutAlign)
                 .setLineSpacing(0f, layer.lineHeightMultiplier)
                 .setIncludePad(true)

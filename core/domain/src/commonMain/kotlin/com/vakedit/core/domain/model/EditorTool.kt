@@ -47,4 +47,16 @@ sealed interface EditorTool {
     ) : EditorTool
     data class Overlay(val activeSubTab: VideoOverlaySubTab = VideoOverlaySubTab.SETTINGS) : EditorTool
     data object Keyframe : EditorTool
+    data object Transition : EditorTool
+    data object Mask : EditorTool
+    data object Blend : EditorTool
+    data object ProColor : EditorTool
+    data object Effects : EditorTool
+    data object ChromaKey : EditorTool
+    data object Reframe : EditorTool
+    data object ProAudio : EditorTool
+    data object Stickers : EditorTool
+    data object AiTools : EditorTool
+    data object VersionHistory : EditorTool
+    data object BatchExport : EditorTool
 }

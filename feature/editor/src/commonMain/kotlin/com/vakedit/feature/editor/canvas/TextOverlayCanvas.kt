@@ -40,8 +40,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -55,6 +59,7 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Trash2
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.designsystem.theme.rememberOverlayFontFamily
+import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
@@ -116,9 +121,9 @@ fun TextOverlayCanvas(
 
     val visibleLayers = remember(textLayers, currentPositionMs, showAllLayers) {
         if (showAllLayers) {
-            textLayers
+            textLayers.filter { !it.isHidden }
         } else {
-            textLayers.filter { currentPositionMs in it.startMs..it.endMs }
+            textLayers.filter { !it.isHidden && currentPositionMs in it.startMs..it.endMs }
         }
     }
 
@@ -409,7 +414,8 @@ fun TextOverlayCanvas(
                 ) {
                     StyledTextLayerContent(
                         layer = layer.copy(opacity = evaluated.opacity),
-                        isSelected = isSelected
+                        isSelected = isSelected,
+                        currentPositionMs = currentPositionMs
                     )
                 }
             }
@@ -480,7 +486,8 @@ fun TextOverlayCanvas(
 @Composable
 private fun StyledTextLayerContent(
     layer: TextLayer,
-    isSelected: Boolean
+    isSelected: Boolean,
+    currentPositionMs: Long
 ) {
     val colors = VakEditTheme.colors
     val shapes = VakEditTheme.shapes
@@ -524,21 +531,81 @@ private fun StyledTextLayerContent(
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.then(
+                if (layer.backgroundColorArgb != null) {
+                    Modifier
+                        .clip(shapes.sm)
+                        .background(Color(layer.backgroundColorArgb!!).copy(alpha = layer.opacity))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                } else {
+                    Modifier
+                }
+            )
+        ) {
+            val isAnimated = layer.captionAnimation != CaptionAnimationStyle.NONE && layer.words.isNotEmpty()
+            val annotatedText: AnnotatedString? = if (isAnimated) {
+                val activeIdx = layer.words.indexOfFirst { currentPositionMs in it.startMs..it.endMs }
+                val wordsToDraw = if (layer.captionAnimation == CaptionAnimationStyle.TYPEWRITER && activeIdx >= 0) {
+                    layer.words.take(activeIdx + 1)
+                } else {
+                    layer.words
+                }
+                buildAnnotatedString {
+                    wordsToDraw.forEachIndexed { idx, word ->
+                        if (idx == activeIdx) {
+                            val popScale = if (layer.captionAnimation == CaptionAnimationStyle.KARAOKE_POP ||
+                                layer.captionAnimation == CaptionAnimationStyle.BOUNCE
+                            ) 1.16f else 1.0f
+                            withStyle(
+                                SpanStyle(
+                                    color = Color(layer.highlightColorArgb).copy(alpha = layer.opacity),
+                                    fontSize = (layer.fontSizeSp * popScale).sp
+                                )
+                            ) {
+                                append(word.text)
+                            }
+                        } else {
+                            append(word.text)
+                        }
+                        if (idx < wordsToDraw.lastIndex) append(" ")
+                    }
+                }
+            } else null
+
             if (layer.borderColorArgb != null) {
+                if (annotatedText != null) {
+                    Text(
+                        text = annotatedText,
+                        style = baseStyle.copy(
+                            color = Color(layer.borderColorArgb!!).copy(alpha = layer.opacity),
+                            drawStyle = Stroke(width = 5f, join = StrokeJoin.Round),
+                            shadow = null
+                        )
+                    )
+                } else {
+                    Text(
+                        text = layer.text,
+                        style = baseStyle.copy(
+                            color = Color(layer.borderColorArgb!!).copy(alpha = layer.opacity),
+                            drawStyle = Stroke(width = 5f, join = StrokeJoin.Round),
+                            shadow = null
+                        )
+                    )
+                }
+            }
+            if (annotatedText != null) {
+                Text(
+                    text = annotatedText,
+                    style = baseStyle.copy(color = fillColor)
+                )
+            } else {
                 Text(
                     text = layer.text,
-                    style = baseStyle.copy(
-                        color = Color(layer.borderColorArgb!!).copy(alpha = layer.opacity),
-                        drawStyle = Stroke(width = 5f, join = StrokeJoin.Round),
-                        shadow = null
-                    )
+                    style = baseStyle.copy(color = fillColor)
                 )
             }
-            Text(
-                text = layer.text,
-                style = baseStyle.copy(color = fillColor)
-            )
         }
 
         if (isSelected && !layer.isLocked) {

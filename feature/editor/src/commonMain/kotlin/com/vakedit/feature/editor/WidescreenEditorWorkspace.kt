@@ -586,6 +586,7 @@ internal fun WidescreenEditorWorkspace(
                                 enableVerticalScroll = false
                             )
                         }
+                        else -> Unit
                     }
                 }
             }

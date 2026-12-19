@@ -4,9 +4,11 @@ import com.vakedit.core.database.VakEditDatabase
 import com.vakedit.core.database.buildVakEditDatabase
 import com.vakedit.core.database.mapper.ProjectMapper
 import com.vakedit.core.database.repository.ProjectRepositoryImpl
+import com.vakedit.core.database.repository.ProjectSnapshotRepositoryImpl
 import com.vakedit.core.database.repository.TextStyleRepositoryImpl
 import com.vakedit.core.database.seed.FirstLaunchSeeder
 import com.vakedit.core.domain.repository.ProjectRepository
+import com.vakedit.core.domain.repository.ProjectSnapshotRepository
 import com.vakedit.core.domain.repository.TextStyleRepository
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import org.koin.core.module.Module
@@ -20,6 +22,7 @@ actual val databaseModule: Module = module {
     single { buildVakEditDatabase(get()) }
     single { get<VakEditDatabase>().projectDao() }
     single { get<VakEditDatabase>().savedTextStyleDao() }
+    single { get<VakEditDatabase>().projectSnapshotDao() }
     single { FirstLaunchSeeder() }
     single {
         ProjectMapper(
@@ -35,5 +38,8 @@ actual val databaseModule: Module = module {
     }
     single<TextStyleRepository> {
         TextStyleRepositoryImpl(dao = get())
+    }
+    single<ProjectSnapshotRepository> {
+        ProjectSnapshotRepositoryImpl(dao = get())
     }
 }
