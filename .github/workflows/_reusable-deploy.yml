@@ -31,81 +31,165 @@ jobs:
       - name: Verify web-dist tarball
         run: test -s web-dist.tar.gz
 
+      - name: Configure SSH key & multiplexed connection
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
       - name: Bootstrap & prepare server deployment directory
-        uses: appleboy/ssh-action@v1.2.1
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          port: ${{ secrets.SSH_PORT }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 5m
-          script: |
-            set -euo pipefail
-            ENV_ARG="${{ inputs.deploy_env }}"
-            case "${ENV_ARG}" in
-              dev) BRANCH_ARG="development" ;;
-              staging) BRANCH_ARG="staging" ;;
-              prod) BRANCH_ARG="main" ;;
-              *) echo "Unsupported deploy_env: ${ENV_ARG}" >&2; exit 2 ;;
-            esac
-            DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
-            LEGACY_BASE_DIR="${HOME}/deployments/weshot-server"
-            APP_DIR="${DEPLOY_BASE_DIR}/${ENV_ARG}"
-            REPO_URL="https://github.com/${{ github.repository }}.git"
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_ENV: ${{ inputs.deploy_env }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          SSH_OPTS=(
+            -i "${KEY_FILE}"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=accept-new
+            -o ConnectTimeout=30
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=3
+            -o ControlMaster=auto
+            -o "ControlPath=${MUX_SOCK}"
+            -o ControlPersist=300
+          )
 
-            mkdir -p "${DEPLOY_BASE_DIR}"
-            if [[ ! -d "${APP_DIR}/.git" ]]; then
-              if [[ -d "${LEGACY_BASE_DIR}/${ENV_ARG}/.git" ]]; then
-                echo "Migrating legacy deployment from ${LEGACY_BASE_DIR}/${ENV_ARG} to ${APP_DIR}"
-                cp -a "${LEGACY_BASE_DIR}/${ENV_ARG}" "${APP_DIR}"
-                git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
-              else
-                echo "Bootstrapping ${APP_DIR} on branch ${BRANCH_ARG} from ${REPO_URL}"
-                git clone -b "${BRANCH_ARG}" "${REPO_URL}" "${APP_DIR}"
-              fi
+          run_bootstrap() {
+            ssh "${SSH_OPTS[@]}" -p "${PORT}" "${SSH_USER}@${SSH_HOST}" \
+              bash -s -- "${DEPLOY_ENV}" "${REPO_SLUG}" <<'EOF'
+          set -euo pipefail
+          ENV_ARG="$1"
+          REPO_SLUG="$2"
+          case "${ENV_ARG}" in
+            dev) BRANCH_ARG="development" ;;
+            staging) BRANCH_ARG="staging" ;;
+            prod) BRANCH_ARG="main" ;;
+            *) echo "Unsupported deploy_env: ${ENV_ARG}" >&2; exit 2 ;;
+          esac
+          DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
+          LEGACY_BASE_DIR="${HOME}/deployments/weshot-server"
+          APP_DIR="${DEPLOY_BASE_DIR}/${ENV_ARG}"
+          REPO_URL="https://github.com/${REPO_SLUG}.git"
+
+          mkdir -p "${DEPLOY_BASE_DIR}"
+          if [[ ! -d "${APP_DIR}/.git" ]]; then
+            if [[ -d "${LEGACY_BASE_DIR}/${ENV_ARG}/.git" ]]; then
+              echo "Migrating legacy deployment from ${LEGACY_BASE_DIR}/${ENV_ARG} to ${APP_DIR}"
+              cp -a "${LEGACY_BASE_DIR}/${ENV_ARG}" "${APP_DIR}"
+              git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
+            else
+              echo "Bootstrapping ${APP_DIR} on branch ${BRANCH_ARG} from ${REPO_URL}"
+              git clone -b "${BRANCH_ARG}" "${REPO_URL}" "${APP_DIR}"
             fi
+          fi
 
-            mkdir -p "${APP_DIR}/infrastructure/docker/web-dist"
-            rm -rf "${APP_DIR}/infrastructure/docker/web-dist/"*
+          mkdir -p "${APP_DIR}/infrastructure/docker/web-dist"
+          rm -rf "${APP_DIR}/infrastructure/docker/web-dist/"*
+          EOF
+          }
+
+          for attempt in 1 2 3; do
+            if run_bootstrap; then
+              exit 0
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "SSH bootstrap failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "SSH bootstrap attempt ${attempt} failed; retrying in 10s..." >&2
+            sleep 10
+          done
 
       - name: Upload Kotlin/Wasm web-dist tarball to server
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          port: ${{ secrets.SSH_PORT }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: "web-dist.tar.gz"
-          target: "~/deployments/vakedit-server/${{ inputs.deploy_env }}/infrastructure/docker/web-dist"
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_ENV: ${{ inputs.deploy_env }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          scp -i "${KEY_FILE}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=30 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            -o ControlMaster=auto \
+            -o "ControlPath=${MUX_SOCK}" \
+            -o ControlPersist=300 \
+            -P "${PORT}" \
+            web-dist.tar.gz \
+            "${SSH_USER}@${SSH_HOST}:deployments/vakedit-server/${DEPLOY_ENV}/infrastructure/docker/web-dist/web-dist.tar.gz"
 
       - name: Deploy & verify VakEdit Server + Kotlin/Wasm frontend
-        uses: appleboy/ssh-action@v1.2.1
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          port: ${{ secrets.SSH_PORT }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 20m
-          script: |
-            set -euo pipefail
-            ENV_ARG="${{ inputs.deploy_env }}"
-            SHA_ARG="${{ github.sha }}"
-            PUBLIC_URL="${{ inputs.public_url }}"
-            APP_DIR="${HOME}/deployments/vakedit-server/${ENV_ARG}"
-            WEB_DIR="${APP_DIR}/infrastructure/docker/web-dist"
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_ENV: ${{ inputs.deploy_env }}
+          PUBLIC_URL: ${{ inputs.public_url }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          ssh -i "${KEY_FILE}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=30 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            -o ControlMaster=auto \
+            -o "ControlPath=${MUX_SOCK}" \
+            -o ControlPersist=300 \
+            -p "${PORT}" \
+            "${SSH_USER}@${SSH_HOST}" \
+            bash -s -- "${DEPLOY_ENV}" "${GITHUB_SHA}" "${PUBLIC_URL}" <<'EOF'
+          set -euo pipefail
+          ENV_ARG="$1"
+          SHA_ARG="$2"
+          PUBLIC_URL="$3"
+          APP_DIR="${HOME}/deployments/vakedit-server/${ENV_ARG}"
+          WEB_DIR="${APP_DIR}/infrastructure/docker/web-dist"
 
-            tar -xzf "${WEB_DIR}/web-dist.tar.gz" -C "${WEB_DIR}"
-            rm -f "${WEB_DIR}/web-dist.tar.gz"
-            test -f "${WEB_DIR}/index.html"
+          tar -xzf "${WEB_DIR}/web-dist.tar.gz" -C "${WEB_DIR}"
+          rm -f "${WEB_DIR}/web-dist.tar.gz"
+          test -f "${WEB_DIR}/index.html"
 
-            git -C "${APP_DIR}" fetch origin "${SHA_ARG}" --depth=1 || git -C "${APP_DIR}" fetch origin --prune
-            git -C "${APP_DIR}" checkout --force "${SHA_ARG}" -- scripts/deploy-server.sh scripts/smoke-test-server.sh
+          git -C "${APP_DIR}" fetch origin "${SHA_ARG}" --depth=1 || git -C "${APP_DIR}" fetch origin --prune
+          git -C "${APP_DIR}" checkout --force "${SHA_ARG}" -- scripts/deploy-server.sh scripts/smoke-test-server.sh
 
-            SKIP_WEB_BUILD=1 bash "${APP_DIR}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"
-            bash "${APP_DIR}/scripts/smoke-test-server.sh" "${ENV_ARG}"
+          SKIP_WEB_BUILD=1 bash "${APP_DIR}/scripts/deploy-server.sh" "${ENV_ARG}" "${SHA_ARG}"
+          bash "${APP_DIR}/scripts/smoke-test-server.sh" "${ENV_ARG}"
 
-            echo "==> Verifying live public HTTPS endpoints at ${PUBLIC_URL}"
-            curl -fsS --max-time 15 "${PUBLIC_URL}/" | grep -qi "VakEdit"
-            curl -fsS --max-time 15 "${PUBLIC_URL}/api/v1/info" | grep -q '"status":"UP"'
-            curl -fsS --max-time 15 "${PUBLIC_URL}/actuator/health/readiness" | grep -q '"status":"UP"'
-            echo "==> Live verification passed for ${PUBLIC_URL} at SHA ${SHA_ARG}"
+          echo "==> Verifying live public HTTPS endpoints at ${PUBLIC_URL}"
+          curl -fsS --max-time 15 "${PUBLIC_URL}/" | grep -qi "VakEdit"
+          curl -fsS --max-time 15 "${PUBLIC_URL}/api/v1/info" | grep -q '"status":"UP"'
+          curl -fsS --max-time 15 "${PUBLIC_URL}/actuator/health/readiness" | grep -q '"status":"UP"'
+          echo "==> Live verification passed for ${PUBLIC_URL} at SHA ${SHA_ARG}"
+          EOF
+
+      - name: Cleanup SSH key & control socket
+        if: always()
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          if [[ -S "${MUX_SOCK}" ]]; then
+            ssh -o "ControlPath=${MUX_SOCK}" -O exit "${SSH_USER}@${SSH_HOST}" 2>/dev/null || true
+          fi
+          rm -f "${RUNNER_TEMP}/deploy_key" "${MUX_SOCK}"
