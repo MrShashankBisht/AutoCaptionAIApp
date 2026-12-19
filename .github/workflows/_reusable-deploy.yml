@@ -77,20 +77,13 @@ jobs:
             *) echo "Unsupported deploy_env: ${ENV_ARG}" >&2; exit 2 ;;
           esac
           DEPLOY_BASE_DIR="${HOME}/deployments/vakedit-server"
-          LEGACY_BASE_DIR="${HOME}/deployments/weshot-server"
           APP_DIR="${DEPLOY_BASE_DIR}/${ENV_ARG}"
           REPO_URL="https://github.com/${REPO_SLUG}.git"
 
           mkdir -p "${DEPLOY_BASE_DIR}"
           if [[ ! -d "${APP_DIR}/.git" ]]; then
-            if [[ -d "${LEGACY_BASE_DIR}/${ENV_ARG}/.git" ]]; then
-              echo "Migrating legacy deployment from ${LEGACY_BASE_DIR}/${ENV_ARG} to ${APP_DIR}"
-              cp -a "${LEGACY_BASE_DIR}/${ENV_ARG}" "${APP_DIR}"
-              git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
-            else
-              echo "Bootstrapping ${APP_DIR} on branch ${BRANCH_ARG} from ${REPO_URL}"
-              git clone -b "${BRANCH_ARG}" "${REPO_URL}" "${APP_DIR}"
-            fi
+            echo "Bootstrapping ${APP_DIR} on branch ${BRANCH_ARG} from ${REPO_URL}"
+            git clone -b "${BRANCH_ARG}" "${REPO_URL}" "${APP_DIR}"
           fi
 
           mkdir -p "${APP_DIR}/infrastructure/docker/web-dist"
