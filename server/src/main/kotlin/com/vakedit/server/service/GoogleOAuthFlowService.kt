@@ -159,7 +159,12 @@ class GoogleOAuthFlowService(
         val allowed = when {
             scheme == "vakedit" && host == "auth" -> true
             scheme == "http" && (host == "127.0.0.1" || host == "localhost") -> true
-            scheme == "https" && (host == "shashankbisht.com" || host == "www.shashankbisht.com") -> true
+            scheme == "https" && (
+                host == "vakedit.com" ||
+                    host == "www.vakedit.com" ||
+                    host == "staging.vakedit.com" ||
+                    host == "dev.vakedit.com"
+                ) -> true
             else -> false
         }
         if (!allowed) {

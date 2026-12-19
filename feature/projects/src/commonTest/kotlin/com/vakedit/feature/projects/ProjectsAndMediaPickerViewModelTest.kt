@@ -159,7 +159,7 @@ class ProjectsAndMediaPickerViewModelTest {
             frameExtractor = FakeFrameExtractor(),
             cloudAuthPort = auth,
             cloudSyncPort = sync,
-            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/vakedit-dev", "development")
+            environmentConfig = AppEnvironmentConfig("https://dev.vakedit.com", "development")
         )
         advanceUntilIdle()
 
@@ -194,7 +194,7 @@ class ProjectsAndMediaPickerViewModelTest {
             cloudAuthPort = auth,
             cloudSyncPort = sync,
             googleSignInPort = googleLauncher,
-            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/vakedit-dev", "development")
+            environmentConfig = AppEnvironmentConfig("https://dev.vakedit.com", "development")
         )
         advanceUntilIdle()
 

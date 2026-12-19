@@ -246,7 +246,7 @@ class VakEditCloudServiceTest {
         val styleRepo = FakeTextStyleRepo()
         val apiClient = VakEditApiClient(
             httpClient = createVakEditHttpClient(mockEngine),
-            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/vakedit-dev", "development"),
+            environmentConfig = AppEnvironmentConfig("https://dev.vakedit.com", "development"),
             tokenStore = tokenStore
         )
         val cloudService = VakEditCloudService(
@@ -377,7 +377,7 @@ class VakEditCloudServiceTest {
         val styleRepo = FakeTextStyleRepo()
         val apiClient = VakEditApiClient(
             httpClient = createVakEditHttpClient(mockEngine),
-            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/vakedit-dev", "development"),
+            environmentConfig = AppEnvironmentConfig("https://dev.vakedit.com", "development"),
             tokenStore = tokenStore
         )
         val testSyncScope = CoroutineScope(SupervisorJob() + testDispatcher)
@@ -497,7 +497,7 @@ class VakEditCloudServiceTest {
         val tokenStore = SessionTokenStore(InMemoryTokenStorage())
         val apiClient = VakEditApiClient(
             httpClient = createVakEditHttpClient(mockEngine),
-            environmentConfig = AppEnvironmentConfig("https://www.shashankbisht.com/vakedit-dev", "development"),
+            environmentConfig = AppEnvironmentConfig("https://dev.vakedit.com", "development"),
             tokenStore = tokenStore
         )
         val cloudService = VakEditCloudService(

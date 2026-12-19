@@ -30,6 +30,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/server.Dockerfile
+      args:
+        WEB_DIST_DIR: ${WEB_DIST_DIR:-infrastructure/docker/web-dist}
     image: ${COMPOSE_PROJECT_NAME:-vakedit-prod}-server:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file:

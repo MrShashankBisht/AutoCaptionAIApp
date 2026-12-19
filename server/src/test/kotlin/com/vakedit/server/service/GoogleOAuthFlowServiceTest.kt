@@ -55,7 +55,7 @@ class GoogleOAuthFlowServiceTest {
         val status = service.status()
         assertFalse(status.enabled)
         assertThrows(InvalidRequestException::class.java) {
-            service.buildAuthorizationRedirect("vakedit://auth/callback", "https://www.shashankbisht.com/vakedit/api/v1/auth/google/callback")
+            service.buildAuthorizationRedirect("vakedit://auth/callback", "https://vakedit.com/api/v1/auth/google/callback")
         }
     }
 
@@ -69,7 +69,7 @@ class GoogleOAuthFlowServiceTest {
         )
         assertTrue(service.status().enabled)
 
-        val serverCallback = "https://www.shashankbisht.com/vakedit-dev/api/v1/auth/google/callback"
+        val serverCallback = "https://dev.vakedit.com/api/v1/auth/google/callback"
         val googleUrl = service.buildAuthorizationRedirect(
             clientRedirectUri = "vakedit://auth/callback",
             serverCallbackUri = serverCallback
@@ -123,7 +123,7 @@ class GoogleOAuthFlowServiceTest {
             googleClientId = "real-google-client-id",
             googleClientSecret = "real-google-client-secret"
         )
-        val serverCallback = "https://www.shashankbisht.com/vakedit-dev/api/v1/auth/google/callback"
+        val serverCallback = "https://dev.vakedit.com/api/v1/auth/google/callback"
         val devUrl = service.buildAuthorizationRedirect("vakedit://auth/callback/development", serverCallback)
         val stateParam = devUrl.rawQuery.split('&')
             .first { it.startsWith("state=") }
@@ -135,6 +135,9 @@ class GoogleOAuthFlowServiceTest {
         assertEquals("auth", cancelledRedirect.host)
         assertEquals("/callback/development", cancelledRedirect.path)
         assertTrue(cancelledRedirect.rawQuery.contains("error=access_denied"))
+
+        val webDevUrl = service.buildAuthorizationRedirect("https://dev.vakedit.com/", serverCallback)
+        assertEquals("accounts.google.com", webDevUrl.host)
 
         assertThrows(InvalidRequestException::class.java) {
             service.buildAuthorizationRedirect("https://evil.example.com/steal", serverCallback)

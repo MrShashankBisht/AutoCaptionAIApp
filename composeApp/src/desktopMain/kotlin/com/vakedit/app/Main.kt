@@ -12,6 +12,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.vakedit.app.di.initVakEditKoin
 import com.vakedit.app.navigation.VakEditApp
+import com.vakedit.core.domain.model.AppEnvironmentConfig
 import com.vakedit.core.designsystem.adaptive.VakEditCommandBus
 import com.vakedit.core.designsystem.adaptive.VakEditMenuCommand
 import com.vakedit.core.mediaengine.picker.DesktopMediaRegistry
@@ -31,7 +32,7 @@ import org.jetbrains.skia.Image as SkiaImage
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
-    initVakEditKoin()
+    initVakEditKoin(environmentConfig = resolveDesktopEnvironmentConfig())
     val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
     if (isMac) {
         System.setProperty("apple.awt.application.name", "VakEdit")
@@ -143,6 +144,28 @@ fun main() {
                 commandBus = commandBus
             )
         }
+    }
+}
+
+private fun resolveDesktopEnvironmentConfig(): AppEnvironmentConfig {
+    val explicitUrl = System.getProperty("vakedit.apiBaseUrl")
+        ?: System.getenv("VAKEDIT_API_BASE_URL")
+    val rawEnv = (System.getProperty("vakedit.env")
+        ?: System.getenv("VAKEDIT_ENV")
+        ?: "production").trim().lowercase()
+    return when (rawEnv) {
+        "dev", "development" -> AppEnvironmentConfig(
+            apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://dev.vakedit.com",
+            envName = "development"
+        )
+        "staging" -> AppEnvironmentConfig(
+            apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://staging.vakedit.com",
+            envName = "staging"
+        )
+        else -> AppEnvironmentConfig(
+            apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://vakedit.com",
+            envName = "production"
+        )
     }
 }
 

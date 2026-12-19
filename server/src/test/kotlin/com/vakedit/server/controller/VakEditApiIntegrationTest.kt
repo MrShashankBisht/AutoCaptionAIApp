@@ -75,7 +75,7 @@ class VakEditApiIntegrationTest {
         mockMvc.perform(get("/actuator/health/readiness"))
             .andExpect(status().isOk)
 
-        mockMvc.perform(get("/"))
+        mockMvc.perform(get("/api/v1/info"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.service").value("vakedit-server"))
             .andExpect(jsonPath("$.status").value("UP"))
@@ -83,12 +83,11 @@ class VakEditApiIntegrationTest {
         mockMvc.perform(
             get("/v3/api-docs")
                 .header("X-Forwarded-Proto", "https")
-                .header("X-Forwarded-Host", "www.shashankbisht.com")
+                .header("X-Forwarded-Host", "dev.vakedit.com")
                 .header("X-Forwarded-Port", "443")
-                .header("X-Forwarded-Prefix", "/vakedit-dev")
         )
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.servers[0].url").value("https://www.shashankbisht.com/vakedit-dev"))
+            .andExpect(jsonPath("$.servers[0].url").value("https://dev.vakedit.com"))
 
         mockMvc.perform(get("/api/v1/users/me"))
             .andExpect(status().isUnauthorized)

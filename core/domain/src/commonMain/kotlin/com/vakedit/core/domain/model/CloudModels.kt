@@ -3,7 +3,7 @@ package com.vakedit.core.domain.model
 import kotlinx.serialization.Serializable
 
 data class AppEnvironmentConfig(
-    val apiBaseUrl: String = "https://www.shashankbisht.com/vakedit",
+    val apiBaseUrl: String = "https://vakedit.com",
     val envName: String = "production"
 )
 

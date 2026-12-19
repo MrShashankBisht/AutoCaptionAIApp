@@ -7,6 +7,10 @@ spring:
   application:
     name: vakedit-server
 
+  web:
+    resources:
+      static-locations: file:/app/static/,classpath:/static/
+
   servlet:
     multipart:
       max-file-size: ${MAX_UPLOAD_FILE_SIZE:100MB}
@@ -74,7 +78,7 @@ vakedit:
       access-token-ttl-seconds: ${JWT_ACCESS_TOKEN_TTL_SECONDS:3600}
       refresh-token-ttl-seconds: ${JWT_REFRESH_TOKEN_TTL_SECONDS:2592000}
     cors:
-      allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:3000,https://shashankbisht.com,https://www.shashankbisht.com}
+      allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:3000,https://vakedit.com,https://www.vakedit.com,https://staging.vakedit.com,https://dev.vakedit.com}
   whisper:
     base-url: ${WHISPER_API_BASE_URL:http://host.docker.internal:8201/api/v1}
     api-key: ${WHISPER_API_KEY:}
