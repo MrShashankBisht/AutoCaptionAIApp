@@ -36,6 +36,7 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            implementation(compose.uiTooling)
         }
         val desktopMain by getting {
             dependencies {
