@@ -38,7 +38,10 @@ import com.composables.icons.lucide.AlignLeft
 import com.composables.icons.lucide.AlignRight
 import com.composables.icons.lucide.BookmarkPlus
 import com.composables.icons.lucide.Clock
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Eye
+import com.composables.icons.lucide.EyeOff
+import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
@@ -47,7 +50,9 @@ import com.composables.icons.lucide.MoveVertical
 import com.composables.icons.lucide.Palette
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.Scissors
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.X
 import com.vakedit.core.designsystem.component.VakEditBottomToolBar
@@ -60,11 +65,13 @@ import com.vakedit.core.designsystem.theme.VakEditColors
 import com.vakedit.core.designsystem.theme.VakEditOverlayFonts
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.designsystem.theme.rememberOverlayFontFamily
+import com.vakedit.core.domain.model.AudioToTextDraft
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.CaptionWord
 import com.vakedit.core.domain.model.CloudCaptionMode
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.TextAlignment
+import com.vakedit.core.domain.model.TextApplicationMode
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.TextStylePreset
 import com.vakedit.core.domain.model.TextSubTab
@@ -96,11 +103,35 @@ fun TextPanel(
     onGenerateAutoCaptions: ((CloudCaptionMode, TextStylePreset?, String?) -> Unit)? = null,
     onSetCaptionAnimation: ((String, CaptionAnimationStyle) -> Unit)? = null,
     onUpdateCaptionWord: ((String, String, String, Long, Long) -> Unit)? = null,
-    onExportSrt: (() -> Unit)? = null
+    onExportSrt: (() -> Unit)? = null,
+    selectedLayerIds: Set<String> = emptySet(),
+    onToggleVisibility: ((String) -> Unit)? = null,
+    onSplitLayer: ((String) -> Unit)? = null,
+    onDuplicateLayer: ((String) -> Unit)? = null,
+    onDeleteLayer: ((String) -> Unit)? = null,
+    onMergeSelectedLayers: (() -> Unit)? = null,
+    audioToTextDraft: AudioToTextDraft? = null,
+    onSelectAudioToTextLanguage: ((String) -> Unit)? = null,
+    onStartAudioToText: (() -> Unit)? = null,
+    onCancelAudioToText: (() -> Unit)? = null,
+    onRetryAudioToText: (() -> Unit)? = null,
+    onEditTranscriptionSegment: ((String, String) -> Unit)? = null,
+    onToggleTranscriptionSegment: ((String) -> Unit)? = null,
+    onSelectAllTranscriptionSegments: ((Boolean) -> Unit)? = null,
+    onSelectTextApplicationMode: ((TextApplicationMode) -> Unit)? = null,
+    onToggleApplySelectedOnly: ((Boolean) -> Unit)? = null,
+    onSelectTargetTrackLane: ((Int) -> Unit)? = null,
+    onSelectAudioToTextPreset: ((TextStylePreset?) -> Unit)? = null,
+    onSelectAudioToTextAnimation: ((CaptionAnimationStyle) -> Unit)? = null,
+    onApplyAudioToText: (() -> Unit)? = null
 ) {
     val colors = VakEditTheme.colors
     val spacing = VakEditTheme.spacing
     val typography = VakEditTheme.typography
+    var showAudioToTextPanel by remember { mutableStateOf(false) }
+
+    val audioToTextVisible = showAudioToTextPanel ||
+        (audioToTextDraft != null && (audioToTextDraft.isRunning || audioToTextDraft.segments.isNotEmpty()))
 
     Column(
         verticalArrangement = Arrangement.spacedBy(spacing.md),
@@ -109,6 +140,30 @@ fun TextPanel(
             .background(colors.backgroundPrimary)
             .padding(top = spacing.sm)
     ) {
+        if (audioToTextVisible && audioToTextDraft != null && onStartAudioToText != null) {
+            AudioToTextReviewPanel(
+                draft = audioToTextDraft,
+                onSelectLanguage = { onSelectAudioToTextLanguage?.invoke(it) },
+                onStartTranscription = onStartAudioToText,
+                onCancelTranscription = { onCancelAudioToText?.invoke() },
+                onRetryTranscription = { onRetryAudioToText?.invoke() },
+                onEditSegmentText = { id, txt -> onEditTranscriptionSegment?.invoke(id, txt) },
+                onToggleSegmentSelected = { onToggleTranscriptionSegment?.invoke(it) },
+                onSelectAllSegments = { onSelectAllTranscriptionSegments?.invoke(it) },
+                onSelectApplicationMode = { onSelectTextApplicationMode?.invoke(it) },
+                onToggleApplySelectedOnly = { onToggleApplySelectedOnly?.invoke(it) },
+                onSelectTargetTrackLane = { onSelectTargetTrackLane?.invoke(it) },
+                onSelectStylePreset = { onSelectAudioToTextPreset?.invoke(it) },
+                onSelectCaptionAnimation = { onSelectAudioToTextAnimation?.invoke(it) },
+                onApplyToTimeline = {
+                    onApplyAudioToText?.invoke()
+                    showAudioToTextPanel = false
+                },
+                onClose = { showAudioToTextPanel = false },
+                modifier = Modifier.padding(horizontal = spacing.lg)
+            )
+        }
+
         if (isAutoCaptionRunning || autoCaptionStatus != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +206,16 @@ fun TextPanel(
                     leadingIcon = Lucide.Plus,
                     onClick = onAddTextLayer
                 )
-                if (onGenerateAutoCaptions != null) {
+                if (onStartAudioToText != null && audioToTextDraft != null) {
+                    VakEditPillButton(
+                        text = if (isAutoCaptionRunning) "Transcribing..." else "Audio to Text",
+                        leadingIcon = Lucide.Sparkles,
+                        variant = VakEditPillVariant.Primary,
+                        size = VakEditPillSize.Compact,
+                        enabled = !isAutoCaptionRunning,
+                        onClick = { showAudioToTextPanel = true }
+                    )
+                } else if (onGenerateAutoCaptions != null) {
                     VakEditPillButton(
                         text = if (isAutoCaptionRunning) "Transcribing..." else "Auto Caption (AI)",
                         leadingIcon = Lucide.Sparkles,
@@ -170,9 +234,18 @@ fun TextPanel(
                 when (activeSubTab) {
                     TextSubTab.TEXT -> TextFontTabContent(
                         layer = selectedLayer,
+                        selectedLayerIds = selectedLayerIds,
                         onEditText = { onEditTextContent(selectedLayer.id) },
                         onAddLayer = onAddTextLayer,
+                        onOpenAudioToText = if (onStartAudioToText != null && audioToTextDraft != null) {
+                            { showAudioToTextPanel = !showAudioToTextPanel }
+                        } else null,
                         onToggleLock = onToggleLock?.let { fn -> { fn(selectedLayer.id) } },
+                        onToggleVisibility = onToggleVisibility?.let { fn -> { fn(selectedLayer.id) } },
+                        onSplitLayer = onSplitLayer?.let { fn -> { fn(selectedLayer.id) } },
+                        onDuplicateLayer = onDuplicateLayer?.let { fn -> { fn(selectedLayer.id) } },
+                        onDeleteLayer = onDeleteLayer?.let { fn -> { fn(selectedLayer.id) } },
+                        onMergeSelectedLayers = onMergeSelectedLayers,
                         onSelectFont = { fontId -> onCommitLayer { it.copy(fontId = fontId) } }
                     )
                     TextSubTab.ALIGN -> TextAlignTabContent(
@@ -184,6 +257,7 @@ fun TextPanel(
                     TextSubTab.COLOR -> TextColorTabContent(
                         layer = selectedLayer,
                         onSelectColor = { argb -> onCommitLayer { it.copy(textColorArgb = argb) } },
+                        onSelectBackgroundColor = { bgArgb -> onCommitLayer { it.copy(backgroundColorArgb = bgArgb) } },
                         onToggleBorder = {
                             onCommitLayer { layer ->
                                 val nextBorder = if (layer.borderColorArgb == null) 0xFF000000L else null
@@ -258,9 +332,16 @@ fun TextPanel(
 @Composable
 private fun TextFontTabContent(
     layer: TextLayer,
+    selectedLayerIds: Set<String> = emptySet(),
     onEditText: () -> Unit,
     onAddLayer: () -> Unit,
+    onOpenAudioToText: (() -> Unit)? = null,
     onToggleLock: (() -> Unit)? = null,
+    onToggleVisibility: (() -> Unit)? = null,
+    onSplitLayer: (() -> Unit)? = null,
+    onDuplicateLayer: (() -> Unit)? = null,
+    onDeleteLayer: (() -> Unit)? = null,
+    onMergeSelectedLayers: (() -> Unit)? = null,
     onSelectFont: (String) -> Unit
 ) {
     val colors = VakEditTheme.colors
@@ -268,7 +349,7 @@ private fun TextFontTabContent(
     val shapes = VakEditTheme.shapes
     val typography = VakEditTheme.typography
 
-    Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -308,6 +389,52 @@ private fun TextFontTabContent(
                 size = VakEditPillSize.Compact,
                 onClick = onAddLayer
             )
+            if (onOpenAudioToText != null) {
+                VakEditPillButton(
+                    text = "STT",
+                    leadingIcon = Lucide.Sparkles,
+                    variant = VakEditPillVariant.Outline,
+                    size = VakEditPillSize.Compact,
+                    onClick = onOpenAudioToText
+                )
+            }
+        }
+
+        // Multilayer quick-actions row: Split, Duplicate, Visibility, Lock, Merge, Delete
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            if (onSplitLayer != null) {
+                VakEditPillButton(
+                    text = "Split",
+                    leadingIcon = Lucide.Scissors,
+                    variant = VakEditPillVariant.Outline,
+                    size = VakEditPillSize.Compact,
+                    enabled = !layer.isLocked,
+                    onClick = onSplitLayer
+                )
+            }
+            if (onDuplicateLayer != null) {
+                VakEditPillButton(
+                    text = "Duplicate",
+                    leadingIcon = Lucide.Copy,
+                    variant = VakEditPillVariant.Outline,
+                    size = VakEditPillSize.Compact,
+                    onClick = onDuplicateLayer
+                )
+            }
+            if (onToggleVisibility != null) {
+                VakEditPillButton(
+                    text = if (layer.isHidden) "Show" else "Hide",
+                    leadingIcon = if (layer.isHidden) Lucide.EyeOff else Lucide.Eye,
+                    variant = if (layer.isHidden) VakEditPillVariant.Primary else VakEditPillVariant.Outline,
+                    size = VakEditPillSize.Compact,
+                    onClick = onToggleVisibility
+                )
+            }
             if (onToggleLock != null) {
                 VakEditPillButton(
                     text = if (layer.isLocked) "Unlock" else "Lock",
@@ -315,6 +442,25 @@ private fun TextFontTabContent(
                     variant = if (layer.isLocked) VakEditPillVariant.Primary else VakEditPillVariant.Outline,
                     size = VakEditPillSize.Compact,
                     onClick = onToggleLock
+                )
+            }
+            if (onMergeSelectedLayers != null && selectedLayerIds.size >= 2) {
+                VakEditPillButton(
+                    text = "Merge (${selectedLayerIds.size})",
+                    leadingIcon = Lucide.Layers,
+                    variant = VakEditPillVariant.Primary,
+                    size = VakEditPillSize.Compact,
+                    onClick = onMergeSelectedLayers
+                )
+            }
+            if (onDeleteLayer != null) {
+                VakEditPillButton(
+                    text = "Delete",
+                    leadingIcon = Lucide.Trash2,
+                    variant = VakEditPillVariant.Outline,
+                    size = VakEditPillSize.Compact,
+                    enabled = !layer.isLocked,
+                    onClick = onDeleteLayer
                 )
             }
         }
@@ -435,6 +581,7 @@ private fun TextAlignTabContent(
 private fun TextColorTabContent(
     layer: TextLayer,
     onSelectColor: (Long) -> Unit,
+    onSelectBackgroundColor: (Long?) -> Unit,
     onToggleBorder: () -> Unit,
     onToggleShadow: () -> Unit,
     onPreviewOpacity: (Float) -> Unit,
@@ -530,6 +677,37 @@ private fun TextColorTabContent(
             leadingIcon = Lucide.Eye,
             valueFormatter = { "${(it * 100f).roundToInt()}%" }
         )
+
+        // Background color row
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            Text("Bg:", style = typography.labelMedium, color = colors.textSecondary)
+            val bgOptions: List<Pair<String, Long?>> = listOf(
+                "None" to null,
+                "Black" to 0xCC000000L,
+                "Purple" to 0xCC7A78FFL,
+                "Yellow" to 0xCCFFDF36L,
+                "White" to 0xCCFFFFFFL
+            )
+            bgOptions.forEach { (label, bgArgb) ->
+                val isSelected = layer.backgroundColorArgb == bgArgb
+                Box(
+                    modifier = Modifier
+                        .clip(shapes.pill)
+                        .background(if (isSelected) colors.surfaceSegmentedActive else colors.surfaceCard)
+                        .border(1.dp, if (isSelected) colors.accentPurple else colors.borderSubtle, shapes.pill)
+                        .clickable { onSelectBackgroundColor(bgArgb) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(label, style = typography.labelMedium, color = colors.textPrimary)
+                }
+            }
+        }
     }
 }
 

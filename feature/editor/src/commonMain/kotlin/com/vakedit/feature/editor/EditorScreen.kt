@@ -126,6 +126,7 @@ import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.AudioPanelTab
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.EditorTool
+import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeTargetType
 import com.vakedit.core.domain.model.LutFilter
@@ -794,6 +795,26 @@ fun EditorScreenContent(
                                                     viewModel?.updateCaptionWord(layerId, wordId, newText, startMs, endMs)
                                                 },
                                                 onExportSrt = { viewModel?.exportSrt() },
+                                                selectedLayerIds = state.selectedTextLayerIds,
+                                                onToggleVisibility = { id -> viewModel?.toggleTextVisibility(id) },
+                                                onSplitLayer = { id -> viewModel?.splitTextLayerAtPlayhead(id) },
+                                                onDuplicateLayer = { id -> viewModel?.duplicateTextLayer(id) },
+                                                onDeleteLayer = { id -> viewModel?.deleteTextLayer(id) },
+                                                onMergeSelectedLayers = { viewModel?.mergeSelectedTextLayers() },
+                                                audioToTextDraft = state.audioToTextDraft,
+                                                onSelectAudioToTextLanguage = { lang -> viewModel?.setAudioToTextLanguage(lang) },
+                                                onStartAudioToText = { viewModel?.startAudioToTextTranscription() },
+                                                onCancelAudioToText = { viewModel?.cancelAudioToTextTranscription() },
+                                                onRetryAudioToText = { viewModel?.retryAudioToTextTranscription() },
+                                                onEditTranscriptionSegment = { id, txt -> viewModel?.updateTranscriptionSegmentText(id, txt) },
+                                                onToggleTranscriptionSegment = { id -> viewModel?.toggleTranscriptionSegmentSelected(id) },
+                                                onSelectAllTranscriptionSegments = { all -> viewModel?.selectAllTranscriptionSegments(all) },
+                                                onSelectTextApplicationMode = { mode -> viewModel?.setAudioToTextApplicationMode(mode) },
+                                                onToggleApplySelectedOnly = { sel -> viewModel?.setAudioToTextApplySelectedOnly(sel) },
+                                                onSelectTargetTrackLane = { lane -> viewModel?.setAudioToTextTargetTrackLane(lane) },
+                                                onSelectAudioToTextPreset = { preset -> viewModel?.setAudioToTextStylePreset(preset) },
+                                                onSelectAudioToTextAnimation = { anim -> viewModel?.setAudioToTextCaptionAnimation(anim) },
+                                                onApplyAudioToText = { viewModel?.applyAudioToTextDraft() },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
@@ -834,7 +855,8 @@ fun EditorScreenContent(
                                             isAutoCaptionRunning = state.isAutoCaptionRunning,
                                             autoCaptionStatus = state.autoCaptionStatus,
                                             onTranscribeAudioToText = { audioId ->
-                                                viewModel?.transcribeAudioClipToText(audioId)
+                                                viewModel?.startAudioToTextTranscription(audioId)
+                                                viewModel?.openTool(EditorTool.Text(TextSubTab.TEXT))
                                             },
                                             modifier = Modifier.weight(1f)
                                         )

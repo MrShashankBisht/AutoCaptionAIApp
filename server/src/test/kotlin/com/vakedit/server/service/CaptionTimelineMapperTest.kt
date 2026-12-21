@@ -129,5 +129,7 @@ class CaptionTimelineMapperTest {
         assertEquals(1, payload.textLayers.size)
         assertEquals(0, payload.textLayers[0].trackLane)
         assertEquals("poppins", payload.textLayers[0].fontId)
+        assertEquals(1, payload.segments.size)
+        assertEquals(false, payload.segments[0].hasWordTimestamps)
     }
 }

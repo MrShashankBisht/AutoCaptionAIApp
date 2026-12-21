@@ -62,6 +62,7 @@ import com.vakedit.core.designsystem.component.VakEditSplitDivider
 import com.vakedit.core.designsystem.component.vakeditInteractiveHover
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.domain.model.EditorTool
+import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeTargetType
 import com.vakedit.core.domain.model.LutFilter
@@ -487,6 +488,29 @@ internal fun WidescreenEditorWorkspace(
                             onGenerateAutoCaptions = { mode, preset, styleId ->
                                 viewModel.generateAutoCaptions(mode, preset, styleId)
                             },
+                            onSetCaptionAnimation = viewModel::setCaptionAnimation,
+                            onUpdateCaptionWord = viewModel::updateCaptionWord,
+                            onExportSrt = viewModel::exportSrt,
+                            selectedLayerIds = state.selectedTextLayerIds,
+                            onToggleVisibility = viewModel::toggleTextVisibility,
+                            onSplitLayer = viewModel::splitTextLayerAtPlayhead,
+                            onDuplicateLayer = viewModel::duplicateTextLayer,
+                            onDeleteLayer = viewModel::deleteTextLayer,
+                            onMergeSelectedLayers = viewModel::mergeSelectedTextLayers,
+                            audioToTextDraft = state.audioToTextDraft,
+                            onSelectAudioToTextLanguage = viewModel::setAudioToTextLanguage,
+                            onStartAudioToText = { viewModel.startAudioToTextTranscription() },
+                            onCancelAudioToText = viewModel::cancelAudioToTextTranscription,
+                            onRetryAudioToText = viewModel::retryAudioToTextTranscription,
+                            onEditTranscriptionSegment = viewModel::updateTranscriptionSegmentText,
+                            onToggleTranscriptionSegment = viewModel::toggleTranscriptionSegmentSelected,
+                            onSelectAllTranscriptionSegments = viewModel::selectAllTranscriptionSegments,
+                            onSelectTextApplicationMode = viewModel::setAudioToTextApplicationMode,
+                            onToggleApplySelectedOnly = viewModel::setAudioToTextApplySelectedOnly,
+                            onSelectTargetTrackLane = viewModel::setAudioToTextTargetTrackLane,
+                            onSelectAudioToTextPreset = viewModel::setAudioToTextStylePreset,
+                            onSelectAudioToTextAnimation = viewModel::setAudioToTextCaptionAnimation,
+                            onApplyAudioToText = viewModel::applyAudioToTextDraft,
                             modifier = Modifier.height(460.dp)
                         )
 
@@ -520,7 +544,8 @@ internal fun WidescreenEditorWorkspace(
                             isAutoCaptionRunning = state.isAutoCaptionRunning,
                             autoCaptionStatus = state.autoCaptionStatus,
                             onTranscribeAudioToText = { audioId ->
-                                viewModel.transcribeAudioClipToText(audioId)
+                                viewModel.startAudioToTextTranscription(audioId)
+                                viewModel.openTool(EditorTool.Text(TextSubTab.TEXT))
                             },
                             enableVerticalScroll = false
                         )

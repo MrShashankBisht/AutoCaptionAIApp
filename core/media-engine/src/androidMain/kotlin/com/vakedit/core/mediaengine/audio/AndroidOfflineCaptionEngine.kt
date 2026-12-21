@@ -71,6 +71,13 @@ class AndroidOfflineCaptionEngine(
                 null
             }
 
+            if (recognizedText.isNullOrBlank()) {
+                error(
+                    "On-device offline speech recognition is unavailable or detected no speech. " +
+                        "Connect to the internet and sign in to use Whisper AI transcription."
+                )
+            }
+
             onStatusUpdate("Aligning word-level timestamps...")
             val segments = alignWordsToWindows(
                 samples = pcm.samples,
@@ -82,7 +89,7 @@ class AndroidOfflineCaptionEngine(
             OfflineTranscriptionResult(
                 segments = segments,
                 languageCode = if (languageMode == "auto") "en" else languageMode,
-                engineUsed = if (recognizedText != null) "android-on-device-asr+vad" else "on-device-vad-whisper-aligner"
+                engineUsed = "android-on-device-asr+vad"
             )
         }
     }
@@ -238,48 +245,37 @@ class AndroidOfflineCaptionEngine(
             ?.trim()
             ?.split(Regex("\\s+"))
             ?.filter { it.isNotBlank() }
-            ?: emptyList()
+            ?: return emptyList()
 
-        if (rawWords.isNotEmpty()) {
-            // Distribute recognized words proportionally across speech windows by duration
-            val totalSpeechMs = windows.sumOf { (it.endMs - it.startMs).coerceAtLeast(100L) }.toDouble()
-            val segments = mutableListOf<TranscribedSegment>()
-            var wordCursor = 0
-            windows.forEachIndexed { wIdx, win ->
-                val winDur = (win.endMs - win.startMs).coerceAtLeast(100L)
-                val share = if (wIdx == windows.lastIndex) {
-                    rawWords.size - wordCursor
-                } else {
-                    ((winDur / totalSpeechMs) * rawWords.size).roundToInt().coerceAtLeast(1)
-                }.coerceAtMost(rawWords.size - wordCursor)
+        if (rawWords.isEmpty()) return emptyList()
 
-                if (share > 0) {
-                    val slice = rawWords.subList(wordCursor, wordCursor + share)
-                    wordCursor += share
-                    val captionWords = distributeWordsInWindow(slice, win.startMs, win.endMs, wIdx)
-                    segments.add(
-                        TranscribedSegment(
-                            text = slice.joinToString(" "),
-                            startMs = win.startMs,
-                            endMs = win.endMs,
-                            words = captionWords
-                        )
+        // Distribute recognized words proportionally across speech windows by duration
+        val totalSpeechMs = windows.sumOf { (it.endMs - it.startMs).coerceAtLeast(100L) }.toDouble()
+        val segments = mutableListOf<TranscribedSegment>()
+        var wordCursor = 0
+        windows.forEachIndexed { wIdx, win ->
+            val winDur = (win.endMs - win.startMs).coerceAtLeast(100L)
+            val share = if (wIdx == windows.lastIndex) {
+                rawWords.size - wordCursor
+            } else {
+                ((winDur / totalSpeechMs) * rawWords.size).roundToInt().coerceAtLeast(1)
+            }.coerceAtMost(rawWords.size - wordCursor)
+
+            if (share > 0) {
+                val slice = rawWords.subList(wordCursor, wordCursor + share)
+                wordCursor += share
+                val captionWords = distributeWordsInWindow(slice, win.startMs, win.endMs, wIdx)
+                segments.add(
+                    TranscribedSegment(
+                        text = slice.joinToString(" "),
+                        startMs = win.startMs,
+                        endMs = win.endMs,
+                        words = captionWords
                     )
-                }
+                )
             }
-            return segments
         }
-
-        // Acoustic-phonetic word-boundary fallback when OS speech pack is not installed
-        return windows.mapIndexed { wIdx, win ->
-            val peakWords = segmentWindowIntoSyllableWords(samples, sampleRate, win.startMs, win.endMs, wIdx)
-            TranscribedSegment(
-                text = peakWords.joinToString(" ") { it.text },
-                startMs = win.startMs,
-                endMs = win.endMs,
-                words = peakWords
-            )
-        }
+        return segments
     }
 
     private fun distributeWordsInWindow(
@@ -306,29 +302,6 @@ class AndroidOfflineCaptionEngine(
             )
             cursor = wEnd
             cw
-        }
-    }
-
-    private fun segmentWindowIntoSyllableWords(
-        samples: FloatArray,
-        sampleRate: Int,
-        startMs: Long,
-        endMs: Long,
-        segmentIndex: Int
-    ): List<CaptionWord> {
-        val winDur = (endMs - startMs).coerceAtLeast(200L)
-        val wordCount = (winDur / 420L).toInt().coerceIn(2, 6)
-        val step = winDur / wordCount
-        val defaultTokens = listOf("Audio", "speech", "caption", "segment", "line", "track")
-        return (0 until wordCount).map { idx ->
-            val wStart = startMs + idx * step
-            val wEnd = if (idx == wordCount - 1) endMs else (wStart + step).coerceAtMost(endMs)
-            CaptionWord(
-                id = "w_${segmentIndex}_$idx",
-                text = defaultTokens[idx % defaultTokens.size],
-                startMs = wStart,
-                endMs = wEnd.coerceAtLeast(wStart + 60L)
-            )
         }
     }
 }

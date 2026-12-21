@@ -45,6 +45,22 @@ data class EngineTextLayerPayload(
     val isLocked: Boolean = false
 )
 
+data class EngineCaptionWordPayload(
+    val id: String,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
+data class EngineTranscriptionSegmentPayload(
+    val id: String,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val words: List<EngineCaptionWordPayload> = emptyList(),
+    val hasWordTimestamps: Boolean = words.isNotEmpty()
+)
+
 data class EngineTimelinePayload(
     val schemaVersion: Int = 1,
     val projectTitle: String? = null,
@@ -54,7 +70,8 @@ data class EngineTimelinePayload(
     val textLayers: List<EngineTextLayerPayload> = emptyList(),
     val videoOverlays: List<Any> = emptyList(),
     val audioClips: List<Any> = emptyList(),
-    val clipDirectives: List<Any> = emptyList()
+    val clipDirectives: List<Any> = emptyList(),
+    val segments: List<EngineTranscriptionSegmentPayload> = emptyList()
 )
 
 @Component
@@ -231,9 +248,35 @@ class CaptionTimelineMapper(
             )
         }
 
+        val segmentPayloads = sortedSegments.mapIndexed { idx, seg ->
+            val segStart = secToMs(seg.startSec)
+            val segEnd = maxOf(segStart + 200L, secToMs(seg.endSec))
+            val realWords = seg.words
+                .filter { it.word.isNotBlank() }
+                .mapIndexed { wIdx, w ->
+                    val wStart = secToMs(w.startSec)
+                    val wEnd = maxOf(wStart + 80L, secToMs(w.endSec))
+                    EngineCaptionWordPayload(
+                        id = "whisper_seg_${jobPrefix}_${idx + 1}_w_${wIdx + 1}",
+                        text = w.word.trim(),
+                        startMs = wStart,
+                        endMs = wEnd
+                    )
+                }
+            EngineTranscriptionSegmentPayload(
+                id = "whisper_seg_${jobPrefix}_${idx + 1}",
+                text = seg.text.trim().ifBlank { " " },
+                startMs = segStart,
+                endMs = segEnd,
+                words = realWords,
+                hasWordTimestamps = realWords.isNotEmpty()
+            )
+        }
+
         return EngineTimelinePayload(
             schemaVersion = 1,
-            textLayers = layers
+            textLayers = layers,
+            segments = segmentPayloads
         )
     }
 
