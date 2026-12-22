@@ -26,6 +26,7 @@ interface VideoDecoderSession {
 
     suspend fun prepare()
     suspend fun seekTo(positionUs: Long)
+    fun setPlaybackSpeed(speed: Float)
     fun start()
     fun stop()
     suspend fun release()
