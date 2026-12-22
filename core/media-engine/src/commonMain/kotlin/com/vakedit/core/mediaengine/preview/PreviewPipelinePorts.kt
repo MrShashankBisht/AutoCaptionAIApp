@@ -18,7 +18,9 @@ data class VideoDecoderConfiguration(
     val sourceUri: String,
     val trimStartUs: Long,
     val trimEndUs: Long,
-    val isOverlay: Boolean = false
+    val isOverlay: Boolean = false,
+    /** True when the source is a still image used as a timed freeze-frame clip. */
+    val isStillImage: Boolean = false
 )
 
 interface VideoDecoderSession {
