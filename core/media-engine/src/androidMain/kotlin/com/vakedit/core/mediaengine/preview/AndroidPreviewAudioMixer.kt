@@ -317,8 +317,11 @@ class AndroidPreviewAudioMixer(
         private var cachedSourceOffsetMs = 0L
         private var cachedSourceSpeed = 1f
         private var cachedGain = 0f
+        private var cachedSampleTimeUs = Long.MIN_VALUE
+        private var cachedProcessedSample = 0f
 
         fun sampleAt(timelineUs: Long): Float {
+            if (timelineUs == cachedSampleTimeUs) return cachedProcessedSample
             val timelineMs = timelineUs / 1_000L
             if (timelineMs < track.timelineStartMs || timelineMs >= track.timelineEndMs) return 0f
 
@@ -350,7 +353,10 @@ class AndroidPreviewAudioMixer(
             val fraction = (sourcePosition - sourceIndex).toFloat()
             val sourceSample = track.samples16kMono[sourceIndex] * (1f - fraction) +
                 track.samples16kMono[nextIndex] * fraction
-            return track.fxState.process(sourceSample) * cachedGain
+            val processed = track.fxState.process(sourceSample) * cachedGain
+            cachedSampleTimeUs = timelineUs
+            cachedProcessedSample = processed
+            return processed
         }
     }
 
