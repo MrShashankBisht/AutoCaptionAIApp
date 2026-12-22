@@ -12,6 +12,10 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
+import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.lut.CubeLutData
+import com.vakedit.core.mediaengine.lut.CubeLutParser
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -50,7 +54,9 @@ class AndroidPreviewOutputRegistry {
  * It currently presents a stable clear frame; decoded texture composition is a later milestone.
  */
 class AndroidEglPreviewRenderer(
-    private val outputRegistry: AndroidPreviewOutputRegistry
+    private val outputRegistry: AndroidPreviewOutputRegistry,
+    private val assetResolver: OfflineAssetResolver? = null,
+    private val cubeLutParser: CubeLutParser = CubeLutParser()
 ) : GpuPreviewRenderer {
 
     private val glDispatcher: ExecutorCoroutineDispatcher =
@@ -67,6 +73,8 @@ class AndroidEglPreviewRenderer(
     private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
     private val nextDecoderToken = AtomicLong(1L)
     private var textureProgram = 0
+    private val parsedLuts = mutableMapOf<LutFilter, CubeLutData>()
+    private val uploadedLuts = mutableMapOf<LutFilter, LutTexture>()
     private val vertexBuffer: FloatBuffer = ByteBuffer.allocateDirect(16 * Float.SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
@@ -247,7 +255,18 @@ class AndroidEglPreviewRenderer(
     override suspend fun render(
         plan: TimelineFramePlan,
         decodedFrames: Map<String, DecodedVideoFrame>
-    ) = withContext(glDispatcher) {
+    ) {
+        val activeLuts = mutableMapOf<LutFilter, CubeLutData>()
+        plan.primaryVideo?.clip?.let { clip ->
+            loadLut(clip.lutFilter)?.let { activeLuts[clip.lutFilter] = it }
+        }
+        plan.videoOverlays.forEach { active ->
+            loadLut(active.overlay.lutFilter)?.let {
+                activeLuts[active.overlay.lutFilter] = it
+            }
+        }
+
+        withContext(glDispatcher) {
         ensureInitialized()
         // Update SurfaceTexture instances only while the shared EGL context is current.
         makeCurrent(pbufferSurface)
@@ -276,7 +295,10 @@ class AndroidEglPreviewRenderer(
                             scale = active.clip.scale,
                             rotationDeg = active.clip.rotationDeg,
                             opacity = active.clip.opacity,
-                            colorGrade = active.clip.colorGrade
+                            colorGrade = active.clip.colorGrade,
+                            lutFilter = active.clip.lutFilter,
+                            lutData = activeLuts[active.clip.lutFilter],
+                            lutIntensity = active.clip.lutIntensity
                         )
                     }
                 }
@@ -292,7 +314,10 @@ class AndroidEglPreviewRenderer(
                             scale = active.overlay.scale,
                             rotationDeg = active.overlay.rotationDeg,
                             opacity = active.overlay.opacity,
-                            colorGrade = active.overlay.colorGrade
+                            colorGrade = active.overlay.colorGrade,
+                            lutFilter = active.overlay.lutFilter,
+                            lutData = activeLuts[active.overlay.lutFilter],
+                            lutIntensity = active.overlay.lutIntensity
                         )
                     }
                 }
@@ -324,6 +349,11 @@ class AndroidEglPreviewRenderer(
                 target.release()
             }
             decoderTargets.clear()
+            uploadedLuts.values.forEach { lut ->
+                GLES20.glDeleteTextures(1, intArrayOf(lut.textureId), 0)
+            }
+            uploadedLuts.clear()
+            parsedLuts.clear()
             if (textureProgram != 0) {
                 GLES20.glDeleteProgram(textureProgram)
                 textureProgram = 0
@@ -356,7 +386,10 @@ class AndroidEglPreviewRenderer(
         scale: Float,
         rotationDeg: Float,
         opacity: Float,
-        colorGrade: ProColorGrade
+        colorGrade: ProColorGrade,
+        lutFilter: LutFilter,
+        lutData: CubeLutData?,
+        lutIntensity: Float
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
