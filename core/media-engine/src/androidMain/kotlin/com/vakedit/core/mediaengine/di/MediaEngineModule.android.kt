@@ -27,6 +27,7 @@ import com.vakedit.core.mediaengine.frame.AndroidFrameExtractor
 import com.vakedit.core.mediaengine.lut.AndroidLutEffectFactory
 import com.vakedit.core.mediaengine.picker.AndroidMediaPicker
 import com.vakedit.core.mediaengine.player.AndroidVideoPlayer
+import com.vakedit.core.mediaengine.player.AndroidAdvancedVideoPlayer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
 import com.vakedit.core.mediaengine.preview.AndroidPreviewAudioMixer
 import com.vakedit.core.mediaengine.preview.PreviewAudioMixer
@@ -44,6 +45,10 @@ actual val platformMediaEngineModule: Module = module {
             outputRegistry = get(),
             audioMixer = get()
         )
+    }
+
+    factory<AndroidAdvancedVideoPlayer> {
+        AndroidAdvancedVideoPlayer(previewEngine = get())
     }
 
     single {
