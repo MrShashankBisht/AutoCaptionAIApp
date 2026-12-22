@@ -8,12 +8,20 @@ import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLES11Ext
 import android.graphics.SurfaceTexture
+import android.content.Context
+import android.graphics.Bitmap
+import android.opengl.GLUtils
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
+import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.CaptionAnimationStyle
+import com.vakedit.core.domain.model.EvaluatedTransform
+import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
+import com.vakedit.core.mediaengine.export.AndroidTextOverlayRenderer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.CubeLutData
 import com.vakedit.core.mediaengine.lut.CubeLutParser
@@ -56,6 +64,7 @@ class AndroidPreviewOutputRegistry {
  */
 class AndroidEglPreviewRenderer(
     private val outputRegistry: AndroidPreviewOutputRegistry,
+    private val context: Context? = null,
     private val assetResolver: OfflineAssetResolver? = null,
     private val cubeLutParser: CubeLutParser = CubeLutParser()
 ) : GpuPreviewRenderer {
@@ -74,6 +83,10 @@ class AndroidEglPreviewRenderer(
     private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
     private val nextDecoderToken = AtomicLong(1L)
     private var textureProgram = 0
+    private var textProgram = 0
+    private val textOverlayRenderer = context?.let(::AndroidTextOverlayRenderer)
+    private val textBitmaps = mutableMapOf<TextBitmapKey, Bitmap>()
+    private val textTextures = mutableMapOf<TextBitmapKey, BitmapTexture>()
     private val parsedLuts = mutableMapOf<LutFilter, CubeLutData>()
     private val uploadedLuts = mutableMapOf<LutFilter, LutTexture>()
     private val vertexBuffer: FloatBuffer = ByteBuffer.allocateDirect(16 * Float.SIZE_BYTES)
@@ -145,6 +158,7 @@ class AndroidEglPreviewRenderer(
         }
         makeCurrent(pbufferSurface)
         textureProgram = createExternalTextureProgram()
+        textProgram = createTextTextureProgram()
         initialized = true
     }
 
@@ -272,6 +286,35 @@ class AndroidEglPreviewRenderer(
             }
         }
 
+        val canvasWidth = outputSizes.values.firstOrNull()?.first ?: DEFAULT_TEXT_CANVAS_WIDTH
+        val activeText = plan.textLayers.mapNotNull { active ->
+            val renderer = textOverlayRenderer ?: return@mapNotNull null
+            val layer = active.layer
+            val activeWordIndex = if (layer.captionAnimation == CaptionAnimationStyle.NONE) {
+                -1
+            } else {
+                layer.words.indexOfFirst { plan.positionMs in it.startMs..it.endMs }
+            }
+            val key = TextBitmapKey(
+                layerId = layer.id,
+                contentHash = layer.hashCode(),
+                activeWordIndex = activeWordIndex,
+                canvasWidthPx = canvasWidth
+            )
+            val bitmap = textBitmaps.getOrPut(key) {
+                renderer.rasterizeTextLayer(layer, canvasWidth, activeWordIndex)
+            }
+            val transform = EvaluateKeyframesUseCase().evaluate(
+                layer.keyframes,
+                active.timeOffsetMs,
+                layer.baseTransform()
+            )
+            TextRenderRequest(key, bitmap, transform)
+        }
+        val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
+        val staleTextKeys = textBitmaps.keys.filterNot { it in activeTextKeys }
+        staleTextKeys.forEach { key -> textBitmaps.remove(key)?.recycle() }
+
         withContext(glDispatcher) {
         ensureInitialized()
         // Update SurfaceTexture instances only while the shared EGL context is current.
@@ -330,6 +373,12 @@ class AndroidEglPreviewRenderer(
                     }
                 }
             }
+            val outputSize = outputSizes[windowSurfaces.entries.firstOrNull { it.value == eglSurface }?.key]
+            val outputWidth = outputSize?.first ?: canvasWidth
+            val outputHeight = outputSize?.second ?: (outputWidth * 16 / 9)
+            activeText.forEach { request ->
+                drawTextBitmap(request, outputWidth, outputHeight)
+            }
             GLES20.glDisable(GLES20.GL_BLEND)
             check(EGL14.eglSwapBuffers(display, eglSurface)) {
                 "Unable to present an EGL frame: ${eglError()}"
@@ -362,6 +411,16 @@ class AndroidEglPreviewRenderer(
             }
             uploadedLuts.clear()
             parsedLuts.clear()
+            textTextures.values.forEach { texture ->
+                GLES20.glDeleteTextures(1, intArrayOf(texture.textureId), 0)
+            }
+            textTextures.clear()
+            textBitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+            textBitmaps.clear()
+            if (textProgram != 0) {
+                GLES20.glDeleteProgram(textProgram)
+                textProgram = 0
+            }
             if (textureProgram != 0) {
                 GLES20.glDeleteProgram(textureProgram)
                 textureProgram = 0
