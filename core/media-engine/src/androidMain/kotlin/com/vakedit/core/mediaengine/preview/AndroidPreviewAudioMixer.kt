@@ -64,7 +64,8 @@ class AndroidPreviewAudioMixer(
             ).getOrThrow()
             prepared += PreparedAudioClip(
                 clip = clip,
-                samples48kMono = resampleTo48k(decoded.samples)
+                samples48kMono = resampleTo48k(decoded.samples),
+                volumeKeyframes = clip.volumeKeyframes.sortedBy { it.timeOffsetMs }
             )
         }
         preparedClips = prepared
@@ -193,7 +194,7 @@ class AndroidPreviewAudioMixer(
                     .toInt()
                 if (sourceIndex !in samples.indices) continue
 
-                var gain = volumeAt(clip, clipOffsetMs)
+                var gain = volumeAt(prepared, clipOffsetMs)
                 if (clip.fadeInMs > 0L && clipOffsetMs < clip.fadeInMs) {
                     gain *= (clipOffsetMs.toFloat() / clip.fadeInMs.toFloat()).coerceIn(0f, 1f)
                 }
@@ -214,8 +215,9 @@ class AndroidPreviewAudioMixer(
         }
     }
 
-    private fun volumeAt(clip: AudioClip, offsetMs: Long): Float {
-        val keyframes = clip.volumeKeyframes.sortedBy { it.timeOffsetMs }
+    private fun volumeAt(prepared: PreparedAudioClip, offsetMs: Long): Float {
+        val clip = prepared.clip
+        val keyframes = prepared.volumeKeyframes
         if (keyframes.isEmpty()) return clip.volume
 
         val first = keyframes.first()
@@ -290,7 +292,8 @@ class AndroidPreviewAudioMixer(
 
     private data class PreparedAudioClip(
         val clip: AudioClip,
-        val samples48kMono: FloatArray
+        val samples48kMono: FloatArray,
+        val volumeKeyframes: List<com.vakedit.core.domain.model.AudioVolumeKeyframe>
     )
 
     private companion object {
