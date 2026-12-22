@@ -54,6 +54,7 @@ class AndroidEglPreviewRenderer(
     private var config: EGLConfig? = null
     private val windowSurfaces = mutableMapOf<String, EGLSurface>()
     private var initialized = false
+    @Volatile
     private var released = false
 
     override suspend fun initialize() = withContext(glDispatcher) {
@@ -153,27 +154,30 @@ class AndroidEglPreviewRenderer(
         }
     }
 
-    override suspend fun release() = withContext(glDispatcher) {
-        if (released) return@withContext
-        windowSurfaces.values.forEach { surface ->
-            EGL14.eglMakeCurrent(
-                display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, context
-            )
-            EGL14.eglDestroySurface(display, surface)
-        }
-        windowSurfaces.clear()
-
-        if (display != EGL14.EGL_NO_DISPLAY) {
-            if (context != EGL14.EGL_NO_CONTEXT) {
-                EGL14.eglDestroyContext(display, context)
+    override suspend fun release() {
+        if (released) return
+        withContext(glDispatcher) {
+            if (released) return@withContext
+            windowSurfaces.values.forEach { surface ->
+                EGL14.eglMakeCurrent(
+                    display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, context
+                )
+                EGL14.eglDestroySurface(display, surface)
             }
-            EGL14.eglTerminate(display)
+            windowSurfaces.clear()
+
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                if (context != EGL14.EGL_NO_CONTEXT) {
+                    EGL14.eglDestroyContext(display, context)
+                }
+                EGL14.eglTerminate(display)
+            }
+            display = EGL14.EGL_NO_DISPLAY
+            context = EGL14.EGL_NO_CONTEXT
+            config = null
+            initialized = false
+            released = true
         }
-        display = EGL14.EGL_NO_DISPLAY
-        context = EGL14.EGL_NO_CONTEXT
-        config = null
-        initialized = false
-        released = true
         glDispatcher.close()
     }
 
