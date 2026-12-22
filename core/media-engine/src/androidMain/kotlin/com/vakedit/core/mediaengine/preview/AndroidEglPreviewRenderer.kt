@@ -28,6 +28,7 @@ import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.CubeLutData
 import com.vakedit.core.mediaengine.lut.CubeLutParser
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -289,34 +290,38 @@ class AndroidEglPreviewRenderer(
             }
         }
 
-        val canvasWidth = outputSizes.values.firstOrNull()?.first ?: DEFAULT_TEXT_CANVAS_WIDTH
-        val activeText = plan.textLayers.mapNotNull { active ->
-            val renderer = textOverlayRenderer ?: return@mapNotNull null
-            val layer = active.layer
-            val activeWordIndex = if (layer.captionAnimation == CaptionAnimationStyle.NONE) {
-                -1
-            } else {
-                layer.words.indexOfFirst { plan.positionMs in it.startMs..it.endMs }
+        val (canvasWidth, activeText, activeTextKeys) = withContext(Dispatchers.Default) {
+            val canvasWidth = outputSizes.values.firstOrNull()?.first ?: DEFAULT_TEXT_CANVAS_WIDTH
+            val activeText = plan.textLayers.mapNotNull { active ->
+                val renderer = textOverlayRenderer ?: return@mapNotNull null
+                val layer = active.layer
+                val activeWordIndex = if (layer.captionAnimation == CaptionAnimationStyle.NONE) {
+                    -1
+                } else {
+                    layer.words.indexOfFirst { plan.positionMs in it.startMs..it.endMs }
+                }
+                val key = TextBitmapKey(
+                    layerId = layer.id,
+                    contentHash = layer.hashCode(),
+                    activeWordIndex = activeWordIndex,
+                    canvasWidthPx = canvasWidth
+                )
+                val bitmap = textBitmaps.getOrPut(key) {
+                    renderer.rasterizeTextLayer(layer, canvasWidth, activeWordIndex)
+                }
+                val transform = evaluateKeyframes.evaluate(
+                    layer.keyframes,
+                    active.timeOffsetMs,
+                    layer.baseTransform()
+                )
+                TextRenderRequest(key, bitmap, transform)
             }
-            val key = TextBitmapKey(
-                layerId = layer.id,
-                contentHash = layer.hashCode(),
-                activeWordIndex = activeWordIndex,
-                canvasWidthPx = canvasWidth
-            )
-            val bitmap = textBitmaps.getOrPut(key) {
-                renderer.rasterizeTextLayer(layer, canvasWidth, activeWordIndex)
-            }
-            val transform = evaluateKeyframes.evaluate(
-                layer.keyframes,
-                active.timeOffsetMs,
-                layer.baseTransform()
-            )
-            TextRenderRequest(key, bitmap, transform)
+            val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
+            val staleTextKeys = textBitmaps.keys.filterNot { it in activeTextKeys }
+            staleTextKeys.forEach { key -> textBitmaps.remove(key)?.recycle() }
+    
+    
         }
-        val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
-        val staleTextKeys = textBitmaps.keys.filterNot { it in activeTextKeys }
-        staleTextKeys.forEach { key -> textBitmaps.remove(key)?.recycle() }
 
         withContext(glDispatcher) {
         ensureInitialized()
