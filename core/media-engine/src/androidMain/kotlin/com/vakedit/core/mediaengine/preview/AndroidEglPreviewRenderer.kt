@@ -17,6 +17,7 @@ import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.BlendMode
+import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
@@ -336,6 +337,9 @@ class AndroidEglPreviewRenderer(
         windowSurfaces.forEach { (outputId, eglSurface) ->
             makeCurrent(eglSurface)
             outputSizes[outputId]?.let { (width, height) -> GLES20.glViewport(0, 0, width, height) }
+            val outputSize = outputSizes[outputId]
+            val outputWidth = outputSize?.first ?: canvasWidth
+            val outputHeight = outputSize?.second ?: (outputWidth * 16 / 9)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glEnable(GLES20.GL_BLEND)
             setBlendMode(BlendMode.NORMAL)
@@ -359,7 +363,10 @@ class AndroidEglPreviewRenderer(
                             lutFilter = active.clip.lutFilter,
                             lutData = activeLuts[active.clip.lutFilter],
                             lutIntensity = active.clip.lutIntensity,
-                            mask = active.clip.mask
+                            mask = active.clip.mask,
+                            outputWidth = outputWidth,
+                            outputHeight = outputHeight,
+                            cropMode = plan.cropMode
                         )
                     }
                 }
@@ -380,15 +387,14 @@ class AndroidEglPreviewRenderer(
                             lutFilter = active.overlay.lutFilter,
                             lutData = activeLuts[active.overlay.lutFilter],
                             lutIntensity = active.overlay.lutIntensity,
-                            mask = active.overlay.mask
+                            mask = active.overlay.mask,
+                            outputWidth = outputWidth,
+                            outputHeight = outputHeight,
+                            cropMode = plan.cropMode
                         )
                     }
                 }
             }
-            val outputId = windowSurfaces.entries.firstOrNull { it.value == eglSurface }?.key
-            val outputSize = outputId?.let(outputSizes::get)
-            val outputWidth = outputSize?.first ?: canvasWidth
-            val outputHeight = outputSize?.second ?: (outputWidth * 16 / 9)
             val staleTextureKeys = textTextures.keys.filterNot { it in activeTextKeys }
             staleTextureKeys.forEach { key ->
                 textTextures.remove(key)?.let { texture ->
@@ -504,7 +510,10 @@ class AndroidEglPreviewRenderer(
         lutFilter: LutFilter,
         lutData: CubeLutData?,
         lutIntensity: Float,
-        mask: LayerMask
+        mask: LayerMask,
+        outputWidth: Int,
+        outputHeight: Int,
+        cropMode: CropMode
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -541,8 +550,46 @@ class AndroidEglPreviewRenderer(
 
         val textureMatrix = FloatArray(16)
         target.surfaceTexture.getTransformMatrix(textureMatrix)
-        GLES20.glUniformMatrix4fv(matrixLocation, 1, false, textureMatrix, 0)
-        val transform = createTransformMatrix(offsetXNorm, offsetYNorm, scale, rotationDeg)
+        val sourceAspect = target.width.toFloat() / target.height.coerceAtLeast(1).toFloat()
+        val outputAspect = outputWidth.toFloat() / outputHeight.coerceAtLeast(1).toFloat()
+        var textureScaleX = 1f
+        var textureScaleY = 1f
+        var textureOffsetX = 0f
+        var textureOffsetY = 0f
+        var geometryScaleX = 1f
+        var geometryScaleY = 1f
+        if (sourceAspect > outputAspect) {
+            val ratio = outputAspect / sourceAspect
+            if (cropMode == CropMode.CROP) {
+                textureScaleX = ratio
+                textureOffsetX = (1f - ratio) * 0.5f
+            } else {
+                geometryScaleX = ratio
+            }
+        } else if (sourceAspect < outputAspect) {
+            val ratio = sourceAspect / outputAspect
+            if (cropMode == CropMode.CROP) {
+                textureScaleY = ratio
+                textureOffsetY = (1f - ratio) * 0.5f
+            } else {
+                geometryScaleY = ratio
+            }
+        }
+        val cropMatrix = floatArrayOf(
+            textureScaleX, 0f, 0f, 0f,
+            0f, textureScaleY, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            textureOffsetX, textureOffsetY, 0f, 1f
+        )
+        val combinedTextureMatrix = multiplyMatrices(textureMatrix, cropMatrix)
+        GLES20.glUniformMatrix4fv(matrixLocation, 1, false, combinedTextureMatrix, 0)
+        val transform = createTransformMatrix(
+            offsetXNorm,
+            offsetYNorm,
+            scale * geometryScaleX,
+            scale * geometryScaleY,
+            rotationDeg
+        )
         GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0)
         GLES20.glUniform1f(opacityLocation, opacity.coerceIn(0f, 1f))
         GLES20.glUniform1f(exposureLocation, colorGrade.exposure.coerceIn(-1f, 1f))
@@ -835,18 +882,46 @@ class AndroidEglPreviewRenderer(
         offsetYNorm: Float,
         scale: Float,
         rotationDeg: Float
+    ): FloatArray = createTransformMatrix(
+        offsetXNorm,
+        offsetYNorm,
+        scale,
+        scale,
+        rotationDeg
+    )
+
+    private fun createTransformMatrix(
+        offsetXNorm: Float,
+        offsetYNorm: Float,
+        scaleX: Float,
+        scaleY: Float,
+        rotationDeg: Float
     ): FloatArray {
         val radians = Math.toRadians(rotationDeg.toDouble())
-        val cosine = kotlin.math.cos(radians).toFloat() * scale
-        val sine = kotlin.math.sin(radians).toFloat() * scale
+        val cosine = kotlin.math.cos(radians).toFloat()
+        val sine = kotlin.math.sin(radians).toFloat()
         val translateX = (offsetXNorm - 0.5f) * 2f
         val translateY = (0.5f - offsetYNorm) * 2f
         return floatArrayOf(
-            cosine, sine, 0f, 0f,
-            -sine, cosine, 0f, 0f,
+            cosine * scaleX, sine * scaleX, 0f, 0f,
+            -sine * scaleY, cosine * scaleY, 0f, 0f,
             0f, 0f, 1f, 0f,
             translateX, translateY, 0f, 1f
         )
+    }
+
+    private fun multiplyMatrices(left: FloatArray, right: FloatArray): FloatArray {
+        val result = FloatArray(16)
+        for (column in 0..3) {
+            for (row in 0..3) {
+                var value = 0f
+                for (index in 0..3) {
+                    value += left[index * 4 + row] * right[column * 4 + index]
+                }
+                result[column * 4 + row] = value
+            }
+        }
+        return result
     }
 
     private fun createExternalTextureProgram(): Int {
