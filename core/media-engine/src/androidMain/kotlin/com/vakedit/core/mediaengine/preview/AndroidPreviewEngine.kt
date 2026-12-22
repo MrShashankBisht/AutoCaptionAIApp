@@ -177,7 +177,7 @@ class AndroidPreviewEngine(
                         false
                     } else {
                         val elapsedUs =
-                            ((SystemClock.elapsedRealtimeNanos() - clockAnchorNanos) / 1_000L)
+                            ((System.nanoTime() - clockAnchorNanos) / 1_000L)
                                 .coerceAtLeast(0L)
                         val durationUs = project?.let(::projectDurationUs) ?: 0L
                         positionUs = (clockAnchorPositionUs + elapsedUs).coerceAtMost(durationUs)
