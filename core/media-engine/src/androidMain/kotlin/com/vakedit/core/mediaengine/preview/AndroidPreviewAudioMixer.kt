@@ -10,6 +10,7 @@ import com.vakedit.core.domain.model.AudioFxConfig
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.ReverseAudioMode
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
@@ -130,7 +131,11 @@ class AndroidPreviewAudioMixer(
                 },
                 volumeAtTimelineMs = { clip.volume },
                 fadeInMs = 0L,
-                fadeOutMs = 0L,
+                fadeOutMs = if (clip.transitionOut.type == TransitionType.FADE) {
+                    clip.transitionOut.durationMs
+                } else {
+                    0L
+                },
                 isVoiceover = false,
                 duckingTarget = true,
                 fxConfig = AudioFxConfig()
