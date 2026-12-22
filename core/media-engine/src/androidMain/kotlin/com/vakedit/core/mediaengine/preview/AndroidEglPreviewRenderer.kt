@@ -397,9 +397,11 @@ class AndroidEglPreviewRenderer(
                 }
             }
             setBlendMode(BlendMode.NORMAL)
+            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             activeText.forEach { request ->
                 drawTextBitmap(request, outputWidth, outputHeight)
             }
+            setBlendMode(BlendMode.NORMAL)
             GLES20.glDisable(GLES20.GL_BLEND)
             check(EGL14.eglSwapBuffers(display, eglSurface)) {
                 "Unable to present an EGL frame: ${eglError()}"
