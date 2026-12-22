@@ -38,6 +38,7 @@ class AndroidPreviewEngine(
     context: Context,
     private val assetResolver: OfflineAssetResolver,
     outputRegistry: AndroidPreviewOutputRegistry,
+    private val audioMixer: PreviewAudioMixer,
     private val timelineScheduler: TimelineScheduler = TimelineScheduler(),
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
 ) : PreviewEngine {
@@ -70,6 +71,8 @@ class AndroidPreviewEngine(
         this.project = project
         positionUs = 0L
         isPlaying = false
+        audioMixer.configure(project.audioClips)
+        audioMixer.seekTo(positionUs)
         renderAt(positionUs, forceSeek = true)
     }
 
@@ -78,7 +81,12 @@ class AndroidPreviewEngine(
         if (this.project == null) {
             renderer.initialize()
         }
+        val previousAudioClips = this.project?.audioClips
         this.project = project
+        if (previousAudioClips != project.audioClips) {
+            audioMixer.configure(project.audioClips)
+            audioMixer.seekTo(positionUs)
+        }
         val durationUs = projectDurationUs(project)
         positionUs = positionUs.coerceAtMost(durationUs)
         renderAt(positionUs, forceSeek = true)
@@ -116,6 +124,7 @@ class AndroidPreviewEngine(
         }
 
         this.positionUs = positionUs.coerceAtMost(projectDurationUs(currentProject))
+        audioMixer.seekTo(this.positionUs)
         renderAt(this.positionUs, forceSeek = true)
         if (isPlaying) resetClockAnchor()
     }
@@ -130,6 +139,8 @@ class AndroidPreviewEngine(
                     positionUs = 0L
                     renderAt(positionUs, forceSeek = true)
                 }
+                audioMixer.seekTo(positionUs)
+                audioMixer.play()
                 isPlaying = true
                 decoders.values.forEach { it.session.start() }
                 resetClockAnchor()
@@ -145,6 +156,7 @@ class AndroidPreviewEngine(
                 if (!isPlaying) return@withLock
                 isPlaying = false
                 stopClock()
+                audioMixer.pause()
                 decoders.values.forEach { it.session.stop() }
                 publishState()
             }
@@ -158,6 +170,7 @@ class AndroidPreviewEngine(
             isPlaying = false
             stopClock()
             releaseDecoders()
+            audioMixer.release()
             renderer.release()
             project = null
             closed = true
@@ -183,6 +196,7 @@ class AndroidPreviewEngine(
                         renderAt(positionUs, forceSeek = false)
                         if (positionUs >= durationUs) {
                             isPlaying = false
+                            audioMixer.pause()
                             decoders.values.forEach { it.session.stop() }
                             publishState()
                             false
