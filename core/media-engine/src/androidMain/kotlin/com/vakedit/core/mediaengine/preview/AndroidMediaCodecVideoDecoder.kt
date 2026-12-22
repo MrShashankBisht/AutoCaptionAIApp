@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,7 +81,8 @@ class AndroidMediaCodecVideoDecoderFactory(
                 trimStartUs = configuration.trimStartUs,
                 trimEndUs = configuration.trimEndUs,
                 width = width,
-                height = height
+                height = height,
+                renderer = renderer
             )
         } catch (error: Throwable) {
             extractor.release()
@@ -111,7 +113,8 @@ private class AndroidMediaCodecVideoDecoderSession(
     private val trimStartUs: Long,
     private val trimEndUs: Long,
     private val width: Int,
-    private val height: Int
+    private val height: Int,
+    private val renderer: AndroidEglPreviewRenderer
 ) : VideoDecoderSession {
 
     private val codecDispatcher: ExecutorCoroutineDispatcher =
@@ -180,7 +183,7 @@ private class AndroidMediaCodecVideoDecoderSession(
         var inputEnded = false
         var outputEnded = false
 
-        while (scope.isActive && !outputEnded) {
+        while (currentCoroutineContext().isActive && !outputEnded) {
             if (!inputEnded) {
                 val inputIndex = decoder.dequeueInputBuffer(INPUT_TIMEOUT_US)
                 if (inputIndex >= 0) {
@@ -253,14 +256,8 @@ private class AndroidMediaCodecVideoDecoderSession(
             prepared = false
             released = true
         }
-        rendererTargetRelease()
+        renderer.destroyDecoderTarget(target.token)
         codecDispatcher.close()
-    }
-
-    private suspend fun rendererTargetRelease() {
-        // The target belongs to the shared EGL renderer and must be destroyed on its GL thread.
-        target.surface.release()
-        target.surfaceTexture.release()
     }
 
     private companion object {
