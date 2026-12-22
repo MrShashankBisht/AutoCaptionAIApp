@@ -174,7 +174,17 @@ private class AndroidMediaCodecVideoDecoderSession(
 
     override fun setPlaybackSpeed(speed: Float) {
         require(speed > 0f && speed.isFinite()) { "Playback speed must be a positive finite value" }
-        playbackSpeed = speed.coerceIn(0.125f, 8f)
+        val nextSpeed = speed.coerceIn(0.125f, 8f)
+        if (kotlin.math.abs(playbackSpeed - nextSpeed) < 0.001f) return
+
+        val wasRunning = decodeJob?.isActive == true
+        if (wasRunning) decodeJob?.cancel()
+        playbackSpeed = nextSpeed
+        if (wasRunning && !released) {
+            // Re-anchor scheduled output timestamps at the new speed instead of stretching
+            // timestamps from the previous playback-speed anchor.
+            decodeJob = scope.launch { decodeLoop() }
+        }
     }
 
     override fun start() {
