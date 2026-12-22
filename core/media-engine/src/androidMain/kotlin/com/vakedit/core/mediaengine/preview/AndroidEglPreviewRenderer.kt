@@ -18,6 +18,9 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
  * Registry that connects a platform-neutral output id to its Android Surface.
@@ -61,6 +64,7 @@ class AndroidEglPreviewRenderer(
     private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
     private val nextDecoderToken = AtomicLong(1L)
+    private var textureProgram = 0
     private var initialized = false
     @Volatile
     private var released = false
@@ -117,6 +121,7 @@ class AndroidEglPreviewRenderer(
             "Unable to create EGL pbuffer surface: ${eglError()}"
         }
         makeCurrent(pbufferSurface)
+        textureProgram = createExternalTextureProgram()
         initialized = true
     }
 
@@ -225,18 +230,27 @@ class AndroidEglPreviewRenderer(
         decodedFrames: Map<String, DecodedVideoFrame>
     ) = withContext(glDispatcher) {
         ensureInitialized()
-        // Consume newly decoded frames on the GL thread. Drawing is added in the compositor stage.
+        // Update SurfaceTexture instances only while the shared EGL context is current.
+        makeCurrent(pbufferSurface)
         decodedFrames.values.forEach { frame ->
             decoderTargets[frame.token]?.let { target ->
                 if (target.frameAvailable.compareAndSet(true, false)) {
-                    makeCurrent(pbufferSurface)
                     target.surfaceTexture.updateTexImage()
                 }
+            }
+        }
+
+        val primaryFrame = plan.primaryVideo?.let { active ->
+            decodedFrames[active.clip.id]?.let { frame ->
+                decoderTargets[frame.token]
             }
         }
         windowSurfaces.values.forEach { eglSurface ->
             makeCurrent(eglSurface)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            if (primaryFrame != null) {
+                drawExternalTexture(primaryFrame)
+            }
             check(EGL14.eglSwapBuffers(display, eglSurface)) {
                 "Unable to present an EGL frame: ${eglError()}"
             }
@@ -259,6 +273,10 @@ class AndroidEglPreviewRenderer(
                 target.release()
             }
             decoderTargets.clear()
+            if (textureProgram != 0) {
+                GLES20.glDeleteProgram(textureProgram)
+                textureProgram = 0
+            }
             if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
                 EGL14.eglDestroySurface(display, pbufferSurface)
                 pbufferSurface = EGL14.EGL_NO_SURFACE
@@ -277,6 +295,109 @@ class AndroidEglPreviewRenderer(
             released = true
         }
         glDispatcher.close()
+    }
+
+
+    private fun drawExternalTexture(target: AndroidDecodedFrameTarget) {
+        GLES20.glUseProgram(textureProgram)
+        val vertices = floatBuffer(
+            floatArrayOf(
+                -1f, -1f, 0f, 1f,
+                 1f, -1f, 1f, 1f,
+                -1f,  1f, 0f, 0f,
+                 1f,  1f, 1f, 0f
+            )
+        )
+        val positionLocation = GLES20.glGetAttribLocation(textureProgram, "aPosition")
+        val texCoordLocation = GLES20.glGetAttribLocation(textureProgram, "aTexCoord")
+        val matrixLocation = GLES20.glGetUniformLocation(textureProgram, "uTexMatrix")
+        val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
+
+        vertices.position(0)
+        GLES20.glEnableVertexAttribArray(positionLocation)
+        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        vertices.position(2)
+        GLES20.glEnableVertexAttribArray(texCoordLocation)
+        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertices)
+
+        val textureMatrix = FloatArray(16)
+        target.surfaceTexture.getTransformMatrix(textureMatrix)
+        GLES20.glUniformMatrix4fv(matrixLocation, 1, false, textureMatrix, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, target.textureId)
+        GLES20.glUniform1i(samplerLocation, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glDisableVertexAttribArray(positionLocation)
+        GLES20.glDisableVertexAttribArray(texCoordLocation)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+    }
+
+    private fun floatBuffer(values: FloatArray): FloatBuffer =
+        ByteBuffer.allocateDirect(values.size * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(values)
+                position(0)
+            }
+
+    private fun createExternalTextureProgram(): Int {
+        val vertexShader = compileShader(
+            GLES20.GL_VERTEX_SHADER,
+            """
+            attribute vec4 aPosition;
+            attribute vec2 aTexCoord;
+            uniform mat4 uTexMatrix;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = aPosition;
+                vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
+            }
+            """.trimIndent()
+        )
+        val fragmentShader = compileShader(
+            GLES20.GL_FRAGMENT_SHADER,
+            """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            uniform samplerExternalOES uTexture;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_FragColor = texture2D(uTexture, vTexCoord);
+            }
+            """.trimIndent()
+        )
+        val program = GLES20.glCreateProgram()
+        check(program != 0) { "Unable to create the external texture shader program" }
+        GLES20.glAttachShader(program, vertexShader)
+        GLES20.glAttachShader(program, fragmentShader)
+        GLES20.glLinkProgram(program)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        GLES20.glDeleteShader(vertexShader)
+        GLES20.glDeleteShader(fragmentShader)
+        check(linkStatus[0] == GLES20.GL_TRUE) {
+            val message = GLES20.glGetProgramInfoLog(program)
+            GLES20.glDeleteProgram(program)
+            "Unable to link the external texture shader: $message"
+        }
+        return program
+    }
+
+    private fun compileShader(type: Int, source: String): Int {
+        val shader = GLES20.glCreateShader(type)
+        check(shader != 0) { "Unable to allocate OpenGL shader" }
+        GLES20.glShaderSource(shader, source)
+        GLES20.glCompileShader(shader)
+        val compileStatus = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compileStatus, 0)
+        if (compileStatus[0] != GLES20.GL_TRUE) {
+            val message = GLES20.glGetShaderInfoLog(shader)
+            GLES20.glDeleteShader(shader)
+            error("Unable to compile OpenGL shader: $message")
+        }
+        return shader
     }
 
     private fun ensureInitialized() {
