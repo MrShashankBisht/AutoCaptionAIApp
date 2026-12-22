@@ -8,7 +8,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
+import com.vakedit.core.mediaengine.preview.AndroidPreviewAudioMixer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
 import com.vakedit.core.mediaengine.preview.PreviewOutputHandle
 import kotlinx.coroutines.delay
@@ -40,7 +42,8 @@ class AndroidPreviewEngineTest {
         val engine = AndroidPreviewEngine(
             context = context,
             assetResolver = OfflineAssetResolver(context, null),
-            outputRegistry = outputRegistry
+            outputRegistry = outputRegistry,
+            audioMixer = AndroidPreviewAudioMixer(AndroidPcmDecoder(context, OfflineAssetResolver(context, null)))
         )
         val project = VideoProject(
             id = "android-preview-engine-test",
