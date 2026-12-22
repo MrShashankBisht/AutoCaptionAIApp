@@ -13,7 +13,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +49,8 @@ class AndroidPreviewAudioMixer(
         val wasPlaying = isPlaying
         isPlaying = false
         stopPlaybackLoop()
+        audioTrack?.pause()
+        audioTrack?.flush()
         val prepared = clips.asSequence()
             .filterNot { it.isHidden || it.isMuted }
             .map { clip ->
