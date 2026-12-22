@@ -6,6 +6,7 @@ import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.TransitionType
+import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 
 /**
@@ -19,7 +20,8 @@ data class TimelineFramePlan(
     val primaryVideo: ActiveVideoClip?,
     val videoOverlays: List<ActiveVideoOverlay>,
     val audioClips: List<ActiveAudioClip>,
-    val textLayers: List<ActiveTextLayer> = emptyList()
+    val textLayers: List<ActiveTextLayer> = emptyList(),
+    val cropMode: CropMode = CropMode.CROP
 )
 
 data class ActiveVideoClip(
@@ -131,7 +133,8 @@ class TimelineScheduler(
             primaryVideo = primary,
             videoOverlays = overlays,
             audioClips = audio,
-            textLayers = textLayers
+            textLayers = textLayers,
+            cropMode = project.cropMode
         )
     }
 }
