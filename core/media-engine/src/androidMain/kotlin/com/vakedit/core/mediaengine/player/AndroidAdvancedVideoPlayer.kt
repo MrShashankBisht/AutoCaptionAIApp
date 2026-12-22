@@ -67,8 +67,11 @@ class AndroidAdvancedVideoPlayer(
 
     override fun release() {
         scope.launch {
-            previewEngine.close()
-            scope.cancel()
+            try {
+                previewEngine.close()
+            } finally {
+                scope.cancel()
+            }
         }
     }
 }
