@@ -1,6 +1,7 @@
 package com.vakedit.core.mediaengine.preview
 
 import android.content.Context
+import android.view.Surface
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
@@ -36,7 +37,7 @@ import kotlin.math.abs
 class AndroidPreviewEngine(
     context: Context,
     private val assetResolver: OfflineAssetResolver,
-    outputRegistry: AndroidPreviewOutputRegistry,
+    private val outputRegistry: AndroidPreviewOutputRegistry,
     private val audioMixer: PreviewAudioMixer,
     private val timelineScheduler: TimelineScheduler = TimelineScheduler(),
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
@@ -147,6 +148,18 @@ class AndroidPreviewEngine(
                 publishState()
             }
         }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        audioMixer.setMuted(muted)
+    }
+
+    fun registerOutputSurface(outputId: String, surface: Surface) {
+        outputRegistry.register(outputId, surface)
+    }
+
+    fun unregisterOutputSurface(outputId: String) {
+        outputRegistry.unregister(outputId)
     }
 
     override fun pause() {
