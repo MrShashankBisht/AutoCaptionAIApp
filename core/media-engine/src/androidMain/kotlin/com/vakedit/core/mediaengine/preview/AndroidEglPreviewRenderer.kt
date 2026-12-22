@@ -529,6 +529,13 @@ class AndroidEglPreviewRenderer(
         val tintLocation = GLES20.glGetUniformLocation(textureProgram, "uTint")
         val highlightsLocation = GLES20.glGetUniformLocation(textureProgram, "uHighlights")
         val shadowsLocation = GLES20.glGetUniformLocation(textureProgram, "uShadows")
+        val vibranceLocation = GLES20.glGetUniformLocation(textureProgram, "uVibrance")
+        val vignetteLocation = GLES20.glGetUniformLocation(textureProgram, "uVignette")
+        val sharpenLocation = GLES20.glGetUniformLocation(textureProgram, "uSharpen")
+        val textureSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uTextureSize")
+        val liftLocation = GLES20.glGetUniformLocation(textureProgram, "uLift")
+        val gammaLocation = GLES20.glGetUniformLocation(textureProgram, "uGamma")
+        val gainLocation = GLES20.glGetUniformLocation(textureProgram, "uGain")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
         val lutSamplerLocation = GLES20.glGetUniformLocation(textureProgram, "uLut")
         val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
@@ -599,6 +606,28 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(tintLocation, colorGrade.tint.coerceIn(-1f, 1f))
         GLES20.glUniform1f(highlightsLocation, colorGrade.highlights.coerceIn(-1f, 1f))
         GLES20.glUniform1f(shadowsLocation, colorGrade.shadows.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(vibranceLocation, colorGrade.vibrance.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(vignetteLocation, colorGrade.vignette.coerceIn(0f, 1f))
+        GLES20.glUniform1f(sharpenLocation, colorGrade.sharpen.coerceIn(0f, 1f))
+        GLES20.glUniform2f(textureSizeLocation, target.width.toFloat(), target.height.toFloat())
+        GLES20.glUniform3f(
+            liftLocation,
+            colorGrade.colorWheels.liftR,
+            colorGrade.colorWheels.liftG,
+            colorGrade.colorWheels.liftB
+        )
+        GLES20.glUniform3f(
+            gammaLocation,
+            colorGrade.colorWheels.gammaR,
+            colorGrade.colorWheels.gammaG,
+            colorGrade.colorWheels.gammaB
+        )
+        GLES20.glUniform3f(
+            gainLocation,
+            colorGrade.colorWheels.gainR,
+            colorGrade.colorWheels.gainG,
+            colorGrade.colorWheels.gainB
+        )
         GLES20.glUniform1f(maskShapeLocation, mask.shape.ordinal.toFloat())
         GLES20.glUniform1f(maskFeatherLocation, mask.feather.coerceIn(0f, 0.5f))
         GLES20.glUniform1f(maskScaleLocation, mask.scale.coerceIn(0.01f, 2f))
@@ -953,6 +982,13 @@ class AndroidEglPreviewRenderer(
             uniform float uTint;
             uniform float uHighlights;
             uniform float uShadows;
+            uniform float uVibrance;
+            uniform float uVignette;
+            uniform float uSharpen;
+            uniform vec2 uTextureSize;
+            uniform vec3 uLift;
+            uniform vec3 uGamma;
+            uniform vec3 uGain;
             uniform sampler2D uLut;
             uniform float uLutSize;
             uniform float uLutIntensity;
@@ -1016,9 +1052,24 @@ class AndroidEglPreviewRenderer(
             void main() {
                 vec4 source = texture2D(uTexture, vTexCoord);
                 vec3 color = source.rgb * exp2(uExposure);
+                if (uSharpen > 0.001) {
+                    vec2 pixel = 1.0 / max(uTextureSize, vec2(1.0));
+                    vec3 blur = (
+                        texture2D(uTexture, vTexCoord + vec2(pixel.x, 0.0)).rgb +
+                        texture2D(uTexture, vTexCoord - vec2(pixel.x, 0.0)).rgb +
+                        texture2D(uTexture, vTexCoord + vec2(0.0, pixel.y)).rgb +
+                        texture2D(uTexture, vTexCoord - vec2(0.0, pixel.y)).rgb
+                    ) * 0.25;
+                    color += (color - blur) * uSharpen;
+                }
                 color = (color - 0.5) * uContrast + 0.5;
                 float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-                color = mix(vec3(luma), color, uSaturation);
+                float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
+                float vibranceScale = 1.0 + uVibrance * (1.0 - chroma);
+                color = mix(vec3(luma), color, uSaturation * vibranceScale);
+                color = max(color + uLift, 0.0);
+                color = pow(color, 1.0 / max(vec3(0.1), vec3(1.0) + uGamma));
+                color *= max(vec3(0.0), vec3(1.0) + uGain);
                 color.r += uTemperature * 0.05;
                 color.b -= uTemperature * 0.05;
                 color.g += uTint * 0.04;
@@ -1026,6 +1077,9 @@ class AndroidEglPreviewRenderer(
                 float highlightWeight = pow(clamp(luma, 0.0, 1.0), 2.0);
                 color += vec3(uShadows * shadowWeight * 0.2);
                 color += vec3(uHighlights * highlightWeight * 0.2);
+                float vignetteDistance = distance(vTexCoord, vec2(0.5));
+                float vignetteFactor = 1.0 - uVignette * smoothstep(0.25, 0.75, vignetteDistance);
+                color *= vignetteFactor;
                 if (uUseLut > 0.5) {
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
