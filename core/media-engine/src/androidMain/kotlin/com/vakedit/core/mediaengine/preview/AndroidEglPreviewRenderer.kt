@@ -91,7 +91,7 @@ class AndroidEglPreviewRenderer(
     private val nextDecoderToken = AtomicLong(1L)
     private var textureProgram = 0
     private var textProgram = 0
-    private val textOverlayRenderer = context?.let(::AndroidTextOverlayRenderer)
+    private val textOverlayRenderer = context?.let { AndroidTextOverlayRenderer(it) }
     private val evaluateKeyframes = EvaluateKeyframesUseCase()
     private val overlayBitmaps = mutableMapOf<BitmapOverlayKey, Bitmap>()
     private val overlayTextures = mutableMapOf<BitmapOverlayKey, BitmapTexture>()
