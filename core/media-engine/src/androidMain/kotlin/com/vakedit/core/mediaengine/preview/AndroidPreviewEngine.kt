@@ -216,7 +216,7 @@ class AndroidPreviewEngine(
                 entry.session.latestFrame.value?.let { id to it }
             }.toMap()
             renderer.render(plan, frames)
-            publishState(plan, frames)
+            publishState(plan, frames, frameRendered = true)
         } catch (error: Throwable) {
             isPlaying = false
             stopClock()
@@ -343,7 +343,8 @@ class AndroidPreviewEngine(
 
     private fun publishState(
         plan: TimelineFramePlan? = null,
-        frames: Map<String, DecodedVideoFrame> = emptyMap()
+        frames: Map<String, DecodedVideoFrame> = emptyMap(),
+        frameRendered: Boolean = false
     ) {
         val currentProject = project
         _state.value = PreviewEngineState(
@@ -351,7 +352,7 @@ class AndroidPreviewEngine(
             durationUs = currentProject?.let(::projectDurationUs) ?: 0L,
             isPlaying = isPlaying,
             isBuffering = decoders.isNotEmpty() && frames.size < decoders.size,
-            renderedFrames = _state.value.renderedFrames + 1L,
+            renderedFrames = _state.value.renderedFrames + if (frameRendered) 1L else 0L,
             droppedFrames = _state.value.droppedFrames,
             activeClipIds = plan?.let { active ->
                 buildList {
