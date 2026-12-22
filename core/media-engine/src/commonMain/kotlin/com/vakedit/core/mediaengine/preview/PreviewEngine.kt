@@ -19,6 +19,12 @@ interface PreviewEngine {
     /** Applies a new immutable project snapshot without requiring a new session. */
     suspend fun updateProject(project: VideoProject)
 
+    /** Attaches an opaque platform output surface to this preview session. */
+    suspend fun attachOutput(output: PreviewOutputHandle)
+
+    /** Detaches an output without closing the preview session. */
+    suspend fun detachOutput(outputId: String)
+
     /** Moves the preview clock to a timeline position in microseconds. */
     suspend fun seekTo(positionUs: Long)
 
