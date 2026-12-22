@@ -295,7 +295,7 @@ class AndroidEglPreviewRenderer(
             }
         }
 
-        val (canvasWidth, activeText, activeTextKeys) = withContext(Dispatchers.Default) {
+        val (canvasWidth, activeBitmaps, activeBitmapKeys) = withContext(Dispatchers.Default) {
             val canvasWidth = outputSizes.values.firstOrNull()?.first ?: DEFAULT_TEXT_CANVAS_WIDTH
             val activeText = plan.textLayers.mapNotNull { active ->
                 val renderer = textOverlayRenderer ?: return@mapNotNull null
@@ -307,7 +307,7 @@ class AndroidEglPreviewRenderer(
                 }
                 val key = BitmapOverlayKey(
                     kind = "text",
-                layerId = layer.id,
+                    layerId = layer.id,
                     contentHash = layer.hashCode(),
                     activeWordIndex = activeWordIndex,
                     canvasWidthPx = canvasWidth
@@ -322,10 +322,43 @@ class AndroidEglPreviewRenderer(
                 )
                 BitmapRenderRequest(key, bitmap, transform)
             }
-            val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
-            val staleTextKeys = overlayBitmaps.keys.filterNot { it in activeTextKeys }
-            staleTextKeys.forEach { key -> overlayBitmaps.remove(key)?.recycle() }
-            Triple(canvasWidth, activeText, activeTextKeys)
+
+            val activeStickers = plan.stickerLayers.mapNotNull { active ->
+                val layer = active.layer
+                val bytes = assetResolver?.readAssetBytes(layer.assetId) ?: return@mapNotNull null
+                val key = BitmapOverlayKey(
+                    kind = "sticker",
+                    layerId = layer.id,
+                    contentHash = layer.hashCode(),
+                    activeWordIndex = -1,
+                    canvasWidthPx = canvasWidth
+                )
+                val bitmap = overlayBitmaps[key] ?: BitmapFactory.decodeByteArray(
+                    bytes,
+                    0,
+                    bytes.size
+                ) ?: return@mapNotNull null
+                overlayBitmaps[key] = bitmap
+                val baseTransform = EvaluatedTransform(
+                    offsetXNorm = layer.offsetXNorm,
+                    offsetYNorm = layer.offsetYNorm,
+                    scale = layer.scale,
+                    rotationDeg = layer.rotationDeg,
+                    opacity = layer.opacity
+                )
+                val transform = evaluateKeyframes.evaluate(
+                    layer.keyframes,
+                    active.timeOffsetMs,
+                    baseTransform
+                )
+                BitmapRenderRequest(key, bitmap, transform)
+            }
+
+            val activeBitmaps = activeText + activeStickers
+            val activeBitmapKeys = activeBitmaps.mapTo(mutableSetOf()) { it.key }
+            val staleBitmapKeys = overlayBitmaps.keys.filterNot { it in activeBitmapKeys }
+            staleBitmapKeys.forEach { key -> overlayBitmaps.remove(key)?.recycle() }
+            Triple(canvasWidth, activeBitmaps, activeBitmapKeys)
         }
 
         withContext(glDispatcher) {
@@ -417,7 +450,7 @@ class AndroidEglPreviewRenderer(
                     }
                 }
             }
-            val staleTextureKeys = overlayTextures.keys.filterNot { it in activeTextKeys }
+            val staleTextureKeys = overlayTextures.keys.filterNot { it in activeBitmapKeys }
             staleTextureKeys.forEach { key ->
                 overlayTextures.remove(key)?.let { texture ->
                     GLES20.glDeleteTextures(1, intArrayOf(texture.textureId), 0)
@@ -425,7 +458,7 @@ class AndroidEglPreviewRenderer(
             }
             setBlendMode(BlendMode.NORMAL)
             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            activeText.forEach { request ->
+            activeBitmaps.forEach { request ->
                 drawBitmapOverlay(request, outputWidth, outputHeight)
             }
             setBlendMode(BlendMode.NORMAL)
