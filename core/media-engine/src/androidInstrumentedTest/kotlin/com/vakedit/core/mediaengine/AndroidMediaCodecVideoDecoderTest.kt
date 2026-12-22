@@ -95,8 +95,9 @@ class AndroidMediaCodecVideoDecoderTest {
             decoder = session
             session.prepare()
 
-            val frame = session.latestFrame.value
-            assertTrue(frame != null)
+            val frame = requireNotNull(session.latestFrame.value) {
+                "The still-image decoder did not publish its frame"
+            }
             assertTrue(frame.width > 0)
             assertTrue(frame.height > 0)
             assertTrue(frame.presentationTimeUs == 0L)
