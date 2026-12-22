@@ -460,6 +460,8 @@ class AndroidPreviewEngine(
                     active.videoOverlays.forEach { add(it.overlay.id) }
                 }
             } ?: decoders.keys.toList(),
+            aspectRatio = currentProject?.aspectRatio ?: com.vakedit.core.domain.model.AspectRatio.RATIO_9_16,
+            cropMode = currentProject?.cropMode ?: com.vakedit.core.domain.model.CropMode.CROP,
             error = null
         )
     }
