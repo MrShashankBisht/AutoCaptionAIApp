@@ -1,0 +1,412 @@
+package com.vakedit.core.mediaengine.preview
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoOverlay
+import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
+import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
+import com.vakedit.core.mediaengine.timeline.TimelineScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
+
+/**
+ * Android-first preview coordinator. It owns the timeline clock and a bounded set of active
+ * MediaCodec sessions while delegating all graphics work to the EGL renderer.
+ *
+ * The existing VideoPlayerPort remains the editor-facing compatibility API until the new preview
+ * surface and adapter are migrated in a separate step.
+ */
+class AndroidPreviewEngine(
+    context: Context,
+    private val assetResolver: OfflineAssetResolver,
+    outputRegistry: AndroidPreviewOutputRegistry,
+    private val timelineScheduler: TimelineScheduler = TimelineScheduler(),
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+) : PreviewEngine {
+
+    private val renderer = AndroidEglPreviewRenderer(outputRegistry)
+    private val decoderFactory = AndroidMediaCodecVideoDecoderFactory(
+        context = context,
+        assetResolver = assetResolver,
+        renderer = renderer
+    )
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(PreviewEngineState())
+    override val state: StateFlow<PreviewEngineState> = _state.asStateFlow()
+
+    private var project: VideoProject? = null
+    private var positionUs = 0L
+    private var isPlaying = false
+    private var clockAnchorPositionUs = 0L
+    private var clockAnchorNanos = 0L
+    private var clockJob: Job? = null
+    private val decoders = mutableMapOf<String, DecoderEntry>()
+    private var closed = false
+
+    override suspend fun open(project: VideoProject) = mutex.withLock {
+        check(!closed) { "Preview engine is closed" }
+        stopClock()
+        releaseDecoders()
+        renderer.initialize()
+        this.project = project
+        positionUs = 0L
+        isPlaying = false
+        renderAt(positionUs, forceSeek = true)
+    }
+
+    override suspend fun updateProject(project: VideoProject) = mutex.withLock {
+        check(!closed) { "Preview engine is closed" }
+        if (this.project == null) {
+            renderer.initialize()
+        }
+        this.project = project
+        val durationUs = projectDurationUs(project)
+        positionUs = positionUs.coerceAtMost(durationUs)
+        renderAt(positionUs, forceSeek = true)
+        if (isPlaying) resetClockAnchor()
+    }
+
+    override suspend fun attachOutput(output: PreviewOutputHandle) = mutex.withLock {
+        check(!closed) { "Preview engine is closed" }
+        renderer.initialize()
+        renderer.attachOutput(output)
+        project?.let { renderAt(positionUs, forceSeek = false) }
+    }
+
+    override suspend fun detachOutput(outputId: String) = mutex.withLock {
+        if (!closed) renderer.detachOutput(outputId)
+    }
+
+    override suspend fun seekTo(positionUs: Long) = mutex.withLock {
+        check(!closed) { "Preview engine is closed" }
+        val currentProject = project ?: run {
+            publishError(
+                PreviewEngineErrorCode.PROJECT_NOT_OPEN,
+                "Open a project before seeking.",
+                isRecoverable = true
+            )
+            return@withLock
+        }
+        if (positionUs < 0L) {
+            publishError(
+                PreviewEngineErrorCode.INVALID_TIMELINE_POSITION,
+                "Timeline position cannot be negative.",
+                isRecoverable = true
+            )
+            return@withLock
+        }
+
+        this.positionUs = positionUs.coerceAtMost(projectDurationUs(currentProject))
+        renderAt(this.positionUs, forceSeek = true)
+        if (isPlaying) resetClockAnchor()
+    }
+
+    override fun play() {
+        scope.launch {
+            mutex.withLock {
+                if (closed || project == null || isPlaying) return@withLock
+                val durationUs = projectDurationUs(checkNotNull(project))
+                if (durationUs == 0L) return@withLock
+                if (positionUs >= durationUs) {
+                    positionUs = 0L
+                    renderAt(positionUs, forceSeek = true)
+                }
+                isPlaying = true
+                decoders.values.forEach { it.session.start() }
+                resetClockAnchor()
+                startClock()
+                publishState()
+            }
+        }
+    }
+
+    override fun pause() {
+        scope.launch {
+            mutex.withLock {
+                if (!isPlaying) return@withLock
+                isPlaying = false
+                stopClock()
+                decoders.values.forEach { it.session.stop() }
+                publishState()
+            }
+        }
+    }
+
+    override suspend fun close() {
+        if (closed) return
+        mutex.withLock {
+            if (closed) return@withLock
+            isPlaying = false
+            stopClock()
+            releaseDecoders()
+            renderer.release()
+            project = null
+            closed = true
+            _state.value = PreviewEngineState()
+        }
+        scope.cancel()
+    }
+
+    private fun startClock() {
+        if (clockJob?.isActive == true) return
+        clockJob = scope.launch {
+            while (true) {
+                delay(FRAME_INTERVAL_MS)
+                val shouldContinue = mutex.withLock {
+                    if (!isPlaying || closed) {
+                        false
+                    } else {
+                        val elapsedUs =
+                            ((SystemClock.elapsedRealtimeNanos() - clockAnchorNanos) / 1_000L)
+                                .coerceAtLeast(0L)
+                        val durationUs = project?.let(::projectDurationUs) ?: 0L
+                        positionUs = (clockAnchorPositionUs + elapsedUs).coerceAtMost(durationUs)
+                        renderAt(positionUs, forceSeek = false)
+                        if (positionUs >= durationUs) {
+                            isPlaying = false
+                            decoders.values.forEach { it.session.stop() }
+                            publishState()
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                }
+                if (!shouldContinue) break
+            }
+        }
+    }
+
+    private fun stopClock() {
+        clockJob?.cancel()
+        clockJob = null
+    }
+
+    private fun resetClockAnchor() {
+        clockAnchorPositionUs = positionUs
+        clockAnchorNanos = SystemClock.elapsedRealtimeNanos()
+    }
+
+    private suspend fun renderAt(positionUs: Long, forceSeek: Boolean) {
+        val currentProject = project ?: return
+        val plan = timelineScheduler.evaluate(currentProject, positionUs / 1_000L)
+        try {
+            syncDecoders(plan, forceSeek)
+            val frames = decoders.mapNotNull { (id, entry) ->
+                entry.session.latestFrame.value?.let { id to it }
+            }.toMap()
+            renderer.render(plan, frames)
+            publishState(plan, frames)
+        } catch (error: Throwable) {
+            isPlaying = false
+            stopClock()
+            decoders.values.forEach { it.session.stop() }
+            publishError(
+                code = PreviewEngineErrorCode.DECODER_RUNTIME_FAILED,
+                message = error.message ?: "The preview engine failed to render this frame.",
+                isRecoverable = true
+            )
+            throw error
+        }
+    }
+
+    private suspend fun syncDecoders(plan: TimelineFramePlan, forceSeek: Boolean) {
+        val requests = buildList {
+            plan.primaryVideo?.let { active ->
+                val clip = active.clip
+                add(
+                    DecoderRequest(
+                        id = clip.id,
+                        sourceUri = clip.sourceUri,
+                        trimStartMs = clip.trimStartMs,
+                        trimEndMs = clip.trimEndMs,
+                        sourcePositionMs = active.sourcePositionMs,
+                        speed = speedFor(clip, active.sourcePositionMs)
+                    )
+                )
+            }
+            plan.videoOverlays.forEach { active ->
+                val overlay = active.overlay
+                add(
+                    DecoderRequest(
+                        id = overlay.id,
+                        sourceUri = overlay.sourceUri,
+                        trimStartMs = overlay.trimStartMs,
+                        trimEndMs = overlay.trimEndMs,
+                        sourcePositionMs = active.sourcePositionMs,
+                        speed = speedFor(overlay, active.sourcePositionMs)
+                    )
+                )
+            }
+        }
+        val desiredIds = requests.mapTo(mutableSetOf()) { it.id }
+        val removedIds = decoders.keys.filterNot { it in desiredIds }
+        removedIds.forEach { id ->
+            decoders.remove(id)?.session?.release()
+        }
+
+        requests.forEach { request ->
+            val existing = decoders[request.id]
+            if (existing == null || !existing.matches(request)) {
+                existing?.session?.release()
+                val session = decoderFactory.create(
+                    VideoDecoderConfiguration(
+                        sourceUri = request.sourceUri,
+                        trimStartUs = request.trimStartMs * 1_000L,
+                        trimEndUs = request.trimEndMs * 1_000L,
+                        isOverlay = request.id != plan.primaryVideo?.clip?.id
+                    )
+                )
+                session.prepare()
+                session.seekTo(
+                    (request.sourcePositionMs - request.trimStartMs).coerceAtLeast(0L) * 1_000L
+                )
+                session.setPlaybackSpeed(request.speed)
+                decoders[request.id] = DecoderEntry(
+                    sourceUri = request.sourceUri,
+                    trimStartMs = request.trimStartMs,
+                    trimEndMs = request.trimEndMs,
+                    speed = request.speed,
+                    session = session
+                )
+                if (isPlaying) {
+                    session.start()
+                } else {
+                    primePausedFrame(session)
+                }
+            } else {
+                if (abs(existing.speed - request.speed) > SPEED_CHANGE_EPSILON) {
+                    existing.session.setPlaybackSpeed(request.speed)
+                    existing.speed = request.speed
+                }
+                if (forceSeek) {
+                    existing.session.seekTo(
+                        (request.sourcePositionMs - request.trimStartMs).coerceAtLeast(0L) * 1_000L
+                    )
+                    if (isPlaying) {
+                        existing.session.start()
+                    } else {
+                        primePausedFrame(existing.session)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun primePausedFrame(session: VideoDecoderSession) {
+        session.start()
+        withTimeoutOrNull(FIRST_FRAME_TIMEOUT_MS) {
+            session.latestFrame.filterNotNull().first()
+        }
+        session.stop()
+        delay(FRAME_INTERVAL_MS)
+    }
+
+    private fun speedFor(clip: VideoClip, sourcePositionMs: Long): Float {
+        val normalized = (
+            (sourcePositionMs - clip.trimStartMs).toFloat() /
+                clip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()
+            ).coerceIn(0f, 1f)
+        return evaluateSpeedCurve.interpolateSpeed(clip.speedCurve, normalized)
+    }
+
+    private fun speedFor(overlay: VideoOverlay, sourcePositionMs: Long): Float {
+        val normalized = (
+            (sourcePositionMs - overlay.trimStartMs).toFloat() /
+                overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat()
+            ).coerceIn(0f, 1f)
+        return evaluateSpeedCurve.interpolateSpeed(overlay.speedCurve, normalized)
+    }
+
+    private fun projectDurationUs(project: VideoProject): Long =
+        evaluateSpeedCurve.totalProjectDurationMs(project) * 1_000L
+
+    private fun publishState(
+        plan: TimelineFramePlan? = null,
+        frames: Map<String, DecodedVideoFrame> = emptyMap()
+    ) {
+        val currentProject = project
+        _state.value = PreviewEngineState(
+            positionUs = positionUs,
+            durationUs = currentProject?.let(::projectDurationUs) ?: 0L,
+            isPlaying = isPlaying,
+            isBuffering = decoders.isNotEmpty() && frames.size < decoders.size,
+            renderedFrames = _state.value.renderedFrames + 1L,
+            droppedFrames = _state.value.droppedFrames,
+            activeClipIds = plan?.let { active ->
+                buildList {
+                    active.primaryVideo?.clip?.id?.let(::add)
+                    active.videoOverlays.forEach { add(it.overlay.id) }
+                }
+            } ?: decoders.keys.toList(),
+            error = null
+        )
+    }
+
+    private fun publishError(
+        code: PreviewEngineErrorCode,
+        message: String,
+        isRecoverable: Boolean
+    ) {
+        _state.value = _state.value.copy(
+            isPlaying = false,
+            isBuffering = false,
+            error = PreviewEngineError(code, message, isRecoverable)
+        )
+    }
+
+    private suspend fun releaseDecoders() {
+        decoders.values.forEach { entry ->
+            runCatching { entry.session.release() }
+        }
+        decoders.clear()
+    }
+
+    private data class DecoderRequest(
+        val id: String,
+        val sourceUri: String,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        val sourcePositionMs: Long,
+        val speed: Float
+    )
+
+    private class DecoderEntry(
+        val sourceUri: String,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        var speed: Float,
+        val session: VideoDecoderSession
+    ) {
+        fun matches(request: DecoderRequest): Boolean =
+            sourceUri == request.sourceUri &&
+                trimStartMs == request.trimStartMs &&
+                trimEndMs == request.trimEndMs
+    }
+
+    private companion object {
+        const val FRAME_INTERVAL_MS = 16L
+        const val FIRST_FRAME_TIMEOUT_MS = 1_500L
+        const val SPEED_CHANGE_EPSILON = 0.02f
+    }
+}
