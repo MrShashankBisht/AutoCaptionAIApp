@@ -160,6 +160,11 @@ class AndroidEglPreviewRenderer(
         require(widthPx > 0 && heightPx > 0) { "Decoder dimensions must be positive" }
         makeCurrent(pbufferSurface)
 
+        val maxTextureSize = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
+        val maxLutSize = kotlin.math.sqrt(maxTextureSize[0].toDouble()).toInt().coerceAtLeast(2)
+        val uploadData = if (data.size > maxLutSize) downsampleLut(data, maxLutSize) else data
+
         val textureIds = IntArray(1)
         GLES20.glGenTextures(1, textureIds, 0)
         val textureId = textureIds[0]
@@ -477,7 +482,7 @@ class AndroidEglPreviewRenderer(
     }
 
     private fun getOrCreateLutTexture(filter: LutFilter, data: CubeLutData): LutTexture {
-        uploadedLuts[filter]?.takeIf { it.size == data.size }?.let { return it }
+        uploadedLuts[filter]?.takeIf { it.sourceSize == data.size }?.let { return it }
         uploadedLuts.remove(filter)?.let { old ->
             GLES20.glDeleteTextures(1, intArrayOf(old.textureId), 0)
         }
@@ -486,14 +491,14 @@ class AndroidEglPreviewRenderer(
         GLES20.glGenTextures(1, textureIds, 0)
         val textureId = textureIds[0]
         check(textureId != 0) { "Unable to allocate a GPU LUT texture for ${filter.name}" }
-        val width = data.size * data.size
-        val pixels = ByteBuffer.allocateDirect(width * data.size * 4)
+        val width = uploadData.size * uploadData.size
+        val pixels = ByteBuffer.allocateDirect(width * uploadData.size * 4)
             .order(ByteOrder.nativeOrder())
         var sourceOffset = 0
-        repeat(data.size * data.size * data.size) {
-            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
-            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
-            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+        repeat(uploadData.size * uploadData.size * uploadData.size) {
+            pixels.put((uploadData.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            pixels.put((uploadData.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            pixels.put((uploadData.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
             pixels.put(0xFF.toByte())
         }
         pixels.position(0)
@@ -508,7 +513,7 @@ class AndroidEglPreviewRenderer(
             0,
             GLES20.GL_RGBA,
             width,
-            data.size,
+            uploadData.size,
             0,
             GLES20.GL_RGBA,
             GLES20.GL_UNSIGNED_BYTE,
@@ -517,7 +522,7 @@ class AndroidEglPreviewRenderer(
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) {
             "Unable to upload GPU LUT texture for ${filter.name}"
         }
-        return LutTexture(data.size, textureId).also { uploadedLuts[filter] = it }
+        return LutTexture(uploadData.size, data.size, textureId).also { uploadedLuts[filter] = it }
     }
 
     private suspend fun loadLut(filter: LutFilter): CubeLutData? {
@@ -531,7 +536,60 @@ class AndroidEglPreviewRenderer(
         return parsed
     }
 
-    private data class LutTexture(val size: Int, val textureId: Int)
+    private data class LutTexture(val size: Int, val sourceSize: Int, val textureId: Int)
+
+    private fun downsampleLut(source: CubeLutData, targetSize: Int): CubeLutData {
+        val output = FloatArray(targetSize * targetSize * targetSize * 3)
+        var offset = 0
+        val denominator = (targetSize - 1).toFloat().coerceAtLeast(1f)
+        for (blue in 0 until targetSize) {
+            val b = blue / denominator * (source.size - 1)
+            for (green in 0 until targetSize) {
+                val g = green / denominator * (source.size - 1)
+                for (red in 0 until targetSize) {
+                    val r = red / denominator * (source.size - 1)
+                    val lowR = r.toInt()
+                    val lowG = g.toInt()
+                    val lowB = b.toInt()
+                    val highR = (lowR + 1).coerceAtMost(source.size - 1)
+                    val highG = (lowG + 1).coerceAtMost(source.size - 1)
+                    val highB = (lowB + 1).coerceAtMost(source.size - 1)
+                    val rf = r - lowR
+                    val gf = g - lowG
+                    val bf = b - lowB
+                    val c000 = source.sampleLattice(lowR, lowG, lowB)
+                    val c100 = source.sampleLattice(highR, lowG, lowB)
+                    val c010 = source.sampleLattice(lowR, highG, lowB)
+                    val c110 = source.sampleLattice(highR, highG, lowB)
+                    val c001 = source.sampleLattice(lowR, lowG, highB)
+                    val c101 = source.sampleLattice(highR, lowG, highB)
+                    val c011 = source.sampleLattice(lowR, highG, highB)
+                    val c111 = source.sampleLattice(highR, highG, highB)
+                    for (channel in 0..2) {
+                        val lower0 = interpolateChannel(c000, c100, channel, rf)
+                        val lower1 = interpolateChannel(c010, c110, channel, rf)
+                        val upper0 = interpolateChannel(c001, c101, channel, rf)
+                        val upper1 = interpolateChannel(c011, c111, channel, rf)
+                        val lower = lower0 + (lower1 - lower0) * gf
+                        val upper = upper0 + (upper1 - upper0) * gf
+                        output[offset++] = lower + (upper - lower) * bf
+                    }
+                }
+            }
+        }
+        return CubeLutData(source.title, targetSize, output)
+    }
+
+    private fun interpolateChannel(
+        left: Triple<Float, Float, Float>,
+        right: Triple<Float, Float, Float>,
+        channel: Int,
+        fraction: Float
+    ): Float {
+        val a = when (channel) { 0 -> left.first; 1 -> left.second; else -> left.third }
+        val b = when (channel) { 0 -> right.first; 1 -> right.second; else -> right.third }
+        return a + (b - a) * fraction
+    }
 
     private fun createTransformMatrix(
         offsetXNorm: Float,
