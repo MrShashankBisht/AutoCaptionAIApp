@@ -319,8 +319,7 @@ class AndroidEglPreviewRenderer(
             val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
             val staleTextKeys = textBitmaps.keys.filterNot { it in activeTextKeys }
             staleTextKeys.forEach { key -> textBitmaps.remove(key)?.recycle() }
-    
-    
+            Triple(canvasWidth, activeText, activeTextKeys)
         }
 
         withContext(glDispatcher) {
