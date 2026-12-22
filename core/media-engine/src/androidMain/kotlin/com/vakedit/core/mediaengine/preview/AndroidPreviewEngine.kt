@@ -303,9 +303,11 @@ class AndroidPreviewEngine(
             val existing = decoders[request.id]
             if (existing == null || !existing.matches(request)) {
                 existing?.session?.release()
+                val resolvedSourceUri = assetResolver.resolveLocalFileUri(request.sourceUri)
+                    ?: request.sourceUri
                 val session = decoderFactory.create(
                     VideoDecoderConfiguration(
-                        sourceUri = request.sourceUri,
+                        sourceUri = resolvedSourceUri,
                         trimStartUs = request.trimStartMs * 1_000L,
                         trimEndUs = request.trimEndMs * 1_000L,
                         isOverlay = request.id != plan.primaryVideo?.clip?.id
