@@ -43,7 +43,10 @@ class AndroidPreviewEngine(
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
 ) : PreviewEngine {
 
-    private val renderer = AndroidEglPreviewRenderer(outputRegistry)
+    private val renderer = AndroidEglPreviewRenderer(
+        outputRegistry = outputRegistry,
+        assetResolver = assetResolver
+    )
     private val decoderFactory = AndroidMediaCodecVideoDecoderFactory(
         context = context,
         assetResolver = assetResolver,
