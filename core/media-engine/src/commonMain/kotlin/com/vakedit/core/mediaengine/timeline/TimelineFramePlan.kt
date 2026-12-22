@@ -63,11 +63,25 @@ class TimelineScheduler(
             val duration = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
             val offset = position - clip.timelineStartMs
             if (!clip.isHidden && offset >= 0L && offset < duration) {
+                val transitionDurationMs = if (clip.transitionOut.type == TransitionType.NONE) {
+                    0L
+                } else {
+                    clip.transitionOut.durationMs.coerceIn(0L, duration)
+                }
+                val transitionProgress = if (
+                    transitionDurationMs > 0L && offset >= duration - transitionDurationMs
+                ) {
+                    ((offset - (duration - transitionDurationMs)).toFloat() /
+                        transitionDurationMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 ActiveVideoClip(
                     clip = clip,
                     sourcePositionMs = clip.trimStartMs +
                         evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(clip, offset),
-                    timelineOffsetMs = offset
+                    timelineOffsetMs = offset,
+                    transitionProgress = transitionProgress
                 )
             } else {
                 null
