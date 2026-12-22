@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.TextLayer
@@ -344,7 +345,11 @@ class AndroidEglPreviewRenderer(
                             offsetYNorm = active.clip.offsetYNorm,
                             scale = active.clip.scale,
                             rotationDeg = active.clip.rotationDeg,
-                            opacity = active.clip.opacity,
+                            opacity = active.clip.opacity * if (active.clip.transitionOut.type == TransitionType.FADE) {
+                                1f - active.transitionProgress
+                            } else {
+                                1f
+                            },
                             colorGrade = active.clip.colorGrade,
                             lutFilter = active.clip.lutFilter,
                             lutData = activeLuts[active.clip.lutFilter],
