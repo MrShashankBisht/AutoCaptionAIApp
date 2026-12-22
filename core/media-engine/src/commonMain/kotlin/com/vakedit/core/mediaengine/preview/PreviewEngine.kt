@@ -30,6 +30,7 @@ interface PreviewEngine {
 
     fun play()
     fun pause()
+    fun setMuted(muted: Boolean)
 
     /** Releases session resources. The owning platform output may have a separate lifecycle. */
     suspend fun close()
