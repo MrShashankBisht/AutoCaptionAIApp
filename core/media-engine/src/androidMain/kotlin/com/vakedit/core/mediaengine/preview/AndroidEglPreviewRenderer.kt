@@ -406,6 +406,10 @@ class AndroidEglPreviewRenderer(
         val highlightsLocation = GLES20.glGetUniformLocation(textureProgram, "uHighlights")
         val shadowsLocation = GLES20.glGetUniformLocation(textureProgram, "uShadows")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
+        val lutSamplerLocation = GLES20.glGetUniformLocation(textureProgram, "uLut")
+        val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
+        val lutIntensityLocation = GLES20.glGetUniformLocation(textureProgram, "uLutIntensity")
+        val useLutLocation = GLES20.glGetUniformLocation(textureProgram, "uUseLut")
 
         vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(positionLocation)
@@ -427,6 +431,18 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(tintLocation, colorGrade.tint.coerceIn(-1f, 1f))
         GLES20.glUniform1f(highlightsLocation, colorGrade.highlights.coerceIn(-1f, 1f))
         GLES20.glUniform1f(shadowsLocation, colorGrade.shadows.coerceIn(-1f, 1f))
+        val shouldApplyLut = lutFilter != LutFilter.NONE && lutData != null && lutIntensity > 0.001f
+        if (shouldApplyLut) {
+            val lutTexture = getOrCreateLutTexture(lutFilter, checkNotNull(lutData))
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexture.textureId)
+            GLES20.glUniform1i(lutSamplerLocation, 1)
+            GLES20.glUniform1f(lutSizeLocation, lutTexture.size.toFloat())
+            GLES20.glUniform1f(lutIntensityLocation, lutIntensity.coerceIn(0f, 1f))
+            GLES20.glUniform1f(useLutLocation, 1f)
+        } else {
+            GLES20.glUniform1f(useLutLocation, 0f)
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, target.textureId)
         GLES20.glUniform1i(samplerLocation, 0)
@@ -435,7 +451,67 @@ class AndroidEglPreviewRenderer(
         GLES20.glDisableVertexAttribArray(positionLocation)
         GLES20.glDisableVertexAttribArray(texCoordLocation)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
+
+    private fun getOrCreateLutTexture(filter: LutFilter, data: CubeLutData): LutTexture {
+        uploadedLuts[filter]?.takeIf { it.size == data.size }?.let { return it }
+        uploadedLuts.remove(filter)?.let { old ->
+            GLES20.glDeleteTextures(1, intArrayOf(old.textureId), 0)
+        }
+
+        val textureIds = IntArray(1)
+        GLES20.glGenTextures(1, textureIds, 0)
+        val textureId = textureIds[0]
+        check(textureId != 0) { "Unable to allocate a GPU LUT texture for ${filter.name}" }
+        val width = data.size * data.size
+        val pixels = ByteBuffer.allocateDirect(width * data.size * 4)
+            .order(ByteOrder.nativeOrder())
+        var sourceOffset = 0
+        repeat(data.size * data.size * data.size) {
+            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            pixels.put((data.rgbData[sourceOffset++].coerceIn(0f, 1f) * 255f).toInt().toByte())
+            pixels.put(0xFF.toByte())
+        }
+        pixels.position(0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D,
+            0,
+            GLES20.GL_RGBA,
+            width,
+            data.size,
+            0,
+            GLES20.GL_RGBA,
+            GLES20.GL_UNSIGNED_BYTE,
+            pixels
+        )
+        check(GLES20.glGetError() == GLES20.GL_NO_ERROR) {
+            "Unable to upload GPU LUT texture for ${filter.name}"
+        }
+        return LutTexture(data.size, textureId).also { uploadedLuts[filter] = it }
+    }
+
+    private suspend fun loadLut(filter: LutFilter): CubeLutData? {
+        if (filter == LutFilter.NONE) return null
+        parsedLuts[filter]?.let { return it }
+        val bytes = filter.cubeAssetPath?.let { path -> assetResolver?.readAssetBytes(path) }
+        val parsed = bytes?.decodeToString()
+            ?.let { cubeLutParser.parse(it, filter.displayName).getOrNull() }
+            ?: cubeLutParser.createFallbackPreset(filter)
+        parsedLuts[filter] = parsed
+        return parsed
+    }
+
+    private data class LutTexture(val size: Int, val textureId: Int)
 
     private fun createTransformMatrix(
         offsetXNorm: Float,
@@ -485,7 +561,35 @@ class AndroidEglPreviewRenderer(
             uniform float uTint;
             uniform float uHighlights;
             uniform float uShadows;
+            uniform sampler2D uLut;
+            uniform float uLutSize;
+            uniform float uLutIntensity;
+            uniform float uUseLut;
             varying vec2 vTexCoord;
+            vec3 sampleLutAt(float r, float g, float b) {
+                vec2 uv = vec2(
+                    (g * uLutSize + r + 0.5) / (uLutSize * uLutSize),
+                    (b + 0.5) / uLutSize
+                );
+                return texture2D(uLut, uv).rgb;
+            }
+            vec3 applyLut(vec3 color) {
+                vec3 position = clamp(color, 0.0, 1.0) * (uLutSize - 1.0);
+                vec3 low = floor(position);
+                vec3 high = min(low + 1.0, uLutSize - 1.0);
+                vec3 fraction = fract(position);
+                vec3 c000 = sampleLutAt(low.r, low.g, low.b);
+                vec3 c100 = sampleLutAt(high.r, low.g, low.b);
+                vec3 c010 = sampleLutAt(low.r, high.g, low.b);
+                vec3 c110 = sampleLutAt(high.r, high.g, low.b);
+                vec3 c001 = sampleLutAt(low.r, low.g, high.b);
+                vec3 c101 = sampleLutAt(high.r, low.g, high.b);
+                vec3 c011 = sampleLutAt(low.r, high.g, high.b);
+                vec3 c111 = sampleLutAt(high.r, high.g, high.b);
+                vec3 lower = mix(mix(c000, c100, fraction.r), mix(c010, c110, fraction.r), fraction.g);
+                vec3 upper = mix(mix(c001, c101, fraction.r), mix(c011, c111, fraction.r), fraction.g);
+                return mix(lower, upper, fraction.b);
+            }
             void main() {
                 vec4 source = texture2D(uTexture, vTexCoord);
                 vec3 color = source.rgb * exp2(uExposure);
@@ -499,6 +603,9 @@ class AndroidEglPreviewRenderer(
                 float highlightWeight = pow(clamp(luma, 0.0, 1.0), 2.0);
                 color += vec3(uShadows * shadowWeight * 0.2);
                 color += vec3(uHighlights * highlightWeight * 0.2);
+                if (uUseLut > 0.5) {
+                    color = mix(color, applyLut(color), uLutIntensity);
+                }
                 gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity);
             }
             """.trimIndent()
