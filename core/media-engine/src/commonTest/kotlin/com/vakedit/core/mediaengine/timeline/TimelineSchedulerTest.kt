@@ -5,6 +5,8 @@ import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.ClipTransition
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.SpeedPoint
 import kotlin.test.Test
@@ -103,6 +105,23 @@ class TimelineSchedulerTest {
         assertEquals(listOf("bottom", "top"), plan.videoOverlays.map { it.overlay.id })
         assertEquals(listOf("first-track", "later-track"), plan.audioClips.map { it.clip.id })
         assertEquals(600L, plan.audioClips[1].sourcePositionMs)
+    }
+
+    @Test
+    fun `calculates fade transition progress near the end of a clip`() {
+        val clip = VideoClip(
+            id = "fade-clip",
+            sourceUri = "fade.mp4",
+            sourceDurationMs = 1_000L,
+            transitionOut = ClipTransition(
+                type = TransitionType.FADE,
+                durationMs = 200L
+            )
+        )
+
+        val plan = scheduler.evaluate(project(clips = listOf(clip)), positionMs = 900L)
+
+        assertEquals(0.5f, plan.primaryVideo?.transitionProgress ?: 0f, 0.001f)
     }
 
     @Test
