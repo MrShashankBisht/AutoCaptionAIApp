@@ -324,7 +324,6 @@ class AndroidEglPreviewRenderer(
 
             val activeStickers = plan.stickerLayers.mapNotNull { active ->
                 val layer = active.layer
-                val bytes = assetResolver?.readAssetBytes(layer.assetId) ?: return@mapNotNull null
                 val key = BitmapOverlayKey(
                     kind = "sticker",
                     layerId = layer.id,
@@ -332,12 +331,14 @@ class AndroidEglPreviewRenderer(
                     activeWordIndex = -1,
                     canvasWidthPx = canvasWidth
                 )
-                val bitmap = overlayBitmaps[key] ?: BitmapFactory.decodeByteArray(
-                    bytes,
-                    0,
-                    bytes.size
-                ) ?: return@mapNotNull null
-                overlayBitmaps[key] = bitmap
+                var bitmap = overlayBitmaps[key]
+                if (bitmap == null) {
+                    val bytes = assetResolver?.readAssetBytes(layer.assetId)
+                        ?: return@mapNotNull null
+                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: return@mapNotNull null
+                    overlayBitmaps[key] = bitmap
+                }
                 val baseTransform = EvaluatedTransform(
                     offsetXNorm = layer.offsetXNorm,
                     offsetYNorm = layer.offsetYNorm,
