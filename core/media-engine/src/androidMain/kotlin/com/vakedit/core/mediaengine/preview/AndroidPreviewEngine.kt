@@ -269,7 +269,7 @@ class AndroidPreviewEngine(
                 add(
                     DecoderRequest(
                         id = clip.id,
-                        sourceUri = clip.sourceUri,
+                        sourceUri = resolveClipSourceUri(clip),
                         trimStartMs = clip.trimStartMs,
                         trimEndMs = clip.trimEndMs,
                         sourcePositionMs = active.sourcePositionMs,
@@ -354,6 +354,17 @@ class AndroidPreviewEngine(
         }
         session.stop()
         delay(FRAME_INTERVAL_MS)
+    }
+
+    private fun resolveClipSourceUri(clip: VideoClip): String {
+        val project = currentProject
+        return when {
+            clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
+            project?.proxyModeEnabled == true &&
+                clip.proxyState == com.vakedit.core.domain.model.ProxyState.READY &&
+                !clip.proxyUri.isNullOrBlank() -> clip.proxyUri!!
+            else -> clip.sourceUri
+        }
     }
 
     private fun speedFor(clip: VideoClip, sourcePositionMs: Long): Float {
