@@ -19,7 +19,6 @@ import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.BlendMode
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
-import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
@@ -767,7 +766,7 @@ class AndroidEglPreviewRenderer(
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) {
             "Unable to upload a text overlay bitmap"
         }
-        return BitmapTexture(textureId, bitmap.width, bitmap.height).also {
+        return BitmapTexture(textureId).also {
             textTextures[key] = it
         }
     }
@@ -829,11 +828,7 @@ class AndroidEglPreviewRenderer(
         val transform: EvaluatedTransform
     )
 
-    private data class BitmapTexture(
-        val textureId: Int,
-        val width: Int,
-        val height: Int
-    )
+    private data class BitmapTexture(val textureId: Int)
 
     private fun createTransformMatrix(
         offsetXNorm: Float,
