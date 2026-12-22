@@ -27,10 +27,16 @@ import com.vakedit.core.mediaengine.frame.AndroidFrameExtractor
 import com.vakedit.core.mediaengine.lut.AndroidLutEffectFactory
 import com.vakedit.core.mediaengine.picker.AndroidMediaPicker
 import com.vakedit.core.mediaengine.player.AndroidVideoPlayer
+import com.vakedit.core.mediaengine.preview.AndroidEglPreviewRenderer
+import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
+import com.vakedit.core.mediaengine.preview.GpuPreviewRenderer
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 actual val platformMediaEngineModule: Module = module {
+    single { AndroidPreviewOutputRegistry() }
+    factory<GpuPreviewRenderer> { AndroidEglPreviewRenderer(outputRegistry = get()) }
+
     single {
         OfflineAssetResolver(
             context = get(),
