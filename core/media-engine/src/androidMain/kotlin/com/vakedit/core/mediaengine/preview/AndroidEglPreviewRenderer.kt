@@ -13,6 +13,7 @@ import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.CubeLutData
 import com.vakedit.core.mediaengine.lut.CubeLutParser
@@ -298,7 +299,8 @@ class AndroidEglPreviewRenderer(
                             colorGrade = active.clip.colorGrade,
                             lutFilter = active.clip.lutFilter,
                             lutData = activeLuts[active.clip.lutFilter],
-                            lutIntensity = active.clip.lutIntensity
+                            lutIntensity = active.clip.lutIntensity,
+                            mask = active.clip.mask
                         )
                     }
                 }
@@ -317,7 +319,8 @@ class AndroidEglPreviewRenderer(
                             colorGrade = active.overlay.colorGrade,
                             lutFilter = active.overlay.lutFilter,
                             lutData = activeLuts[active.overlay.lutFilter],
-                            lutIntensity = active.overlay.lutIntensity
+                            lutIntensity = active.overlay.lutIntensity,
+                            mask = active.overlay.mask
                         )
                     }
                 }
@@ -389,7 +392,8 @@ class AndroidEglPreviewRenderer(
         colorGrade: ProColorGrade,
         lutFilter: LutFilter,
         lutData: CubeLutData?,
-        lutIntensity: Float
+        lutIntensity: Float,
+        mask: LayerMask
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -410,6 +414,12 @@ class AndroidEglPreviewRenderer(
         val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
         val lutIntensityLocation = GLES20.glGetUniformLocation(textureProgram, "uLutIntensity")
         val useLutLocation = GLES20.glGetUniformLocation(textureProgram, "uUseLut")
+        val maskShapeLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskShape")
+        val maskFeatherLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskFeather")
+        val maskScaleLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskScale")
+        val maskPositionLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskPosition")
+        val maskRotationLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskRotation")
+        val maskInvertLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskInvert")
 
         vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(positionLocation)
@@ -431,6 +441,16 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(tintLocation, colorGrade.tint.coerceIn(-1f, 1f))
         GLES20.glUniform1f(highlightsLocation, colorGrade.highlights.coerceIn(-1f, 1f))
         GLES20.glUniform1f(shadowsLocation, colorGrade.shadows.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(maskShapeLocation, mask.shape.ordinal.toFloat())
+        GLES20.glUniform1f(maskFeatherLocation, mask.feather.coerceIn(0f, 0.5f))
+        GLES20.glUniform1f(maskScaleLocation, mask.scale.coerceIn(0.01f, 2f))
+        GLES20.glUniform2f(
+            maskPositionLocation,
+            mask.positionXNorm.coerceIn(0f, 1f),
+            mask.positionYNorm.coerceIn(0f, 1f)
+        )
+        GLES20.glUniform1f(maskRotationLocation, mask.rotationDeg)
+        GLES20.glUniform1f(maskInvertLocation, if (mask.invert) 1f else 0f)
         val shouldApplyLut = lutFilter != LutFilter.NONE && lutData != null && lutIntensity > 0.001f
         if (shouldApplyLut) {
             val lutTexture = getOrCreateLutTexture(lutFilter, checkNotNull(lutData))
@@ -565,6 +585,12 @@ class AndroidEglPreviewRenderer(
             uniform float uLutSize;
             uniform float uLutIntensity;
             uniform float uUseLut;
+            uniform float uMaskShape;
+            uniform float uMaskFeather;
+            uniform float uMaskScale;
+            uniform vec2 uMaskPosition;
+            uniform float uMaskRotation;
+            uniform float uMaskInvert;
             varying vec2 vTexCoord;
             vec3 sampleLutAt(float r, float g, float b) {
                 vec2 uv = vec2(
@@ -590,6 +616,31 @@ class AndroidEglPreviewRenderer(
                 vec3 upper = mix(mix(c001, c101, fraction.r), mix(c011, c111, fraction.r), fraction.g);
                 return mix(lower, upper, fraction.b);
             }
+            float evaluateMask(vec2 uv) {
+                if (uMaskShape < 0.5) return 1.0;
+                vec2 point = uv - uMaskPosition;
+                float angle = radians(uMaskRotation);
+                float cosine = cos(angle);
+                float sine = sin(angle);
+                point = mat2(cosine, -sine, sine, cosine) * point;
+                float radius = 0.5 * uMaskScale;
+                float alpha = 1.0;
+                if (uMaskShape < 1.5) {
+                    alpha = 1.0 - smoothstep(radius - uMaskFeather, radius + uMaskFeather, length(point));
+                } else if (uMaskShape < 2.5) {
+                    float edge = max(abs(point.x), abs(point.y));
+                    alpha = 1.0 - smoothstep(radius - uMaskFeather, radius + uMaskFeather, edge);
+                } else if (uMaskShape < 3.5) {
+                    alpha = 1.0 - smoothstep(-uMaskFeather, uMaskFeather, point.x);
+                } else if (uMaskShape < 4.5) {
+                    alpha = 1.0 - smoothstep(0.5 - uMaskFeather, 0.5 + uMaskFeather, abs(point.x));
+                } else {
+                    float radial = length(point);
+                    float starRadius = radius * (0.68 + 0.32 * cos(5.0 * atan(point.y, point.x)));
+                    alpha = 1.0 - smoothstep(starRadius - uMaskFeather, starRadius + uMaskFeather, radial);
+                }
+                return uMaskInvert > 0.5 ? 1.0 - alpha : alpha;
+            }
             void main() {
                 vec4 source = texture2D(uTexture, vTexCoord);
                 vec3 color = source.rgb * exp2(uExposure);
@@ -606,7 +657,8 @@ class AndroidEglPreviewRenderer(
                 if (uUseLut > 0.5) {
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
-                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity);
+                float maskAlpha = evaluateMask(vTexCoord);
+                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity * maskAlpha);
             }
             """.trimIndent()
         )
