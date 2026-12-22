@@ -6,6 +6,10 @@ import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES20
+import android.opengl.GLES11Ext
+import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -13,6 +17,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Registry that connects a platform-neutral output id to its Android Surface.
@@ -53,6 +58,9 @@ class AndroidEglPreviewRenderer(
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var config: EGLConfig? = null
     private val windowSurfaces = mutableMapOf<String, EGLSurface>()
+    private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
+    private val nextDecoderToken = AtomicLong(1L)
     private var initialized = false
     @Volatile
     private var released = false
@@ -79,7 +87,7 @@ class AndroidEglPreviewRenderer(
             EGL14.EGL_BLUE_SIZE, 8,
             EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
             EGL14.EGL_NONE
         )
         check(
@@ -99,7 +107,80 @@ class AndroidEglPreviewRenderer(
         check(context != EGL14.EGL_NO_CONTEXT) {
             "Unable to create an OpenGL ES context: ${eglError()}"
         }
+        pbufferSurface = EGL14.eglCreatePbufferSurface(
+            display,
+            checkNotNull(config),
+            intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE),
+            0
+        )
+        check(pbufferSurface != EGL14.EGL_NO_SURFACE) {
+            "Unable to create EGL pbuffer surface: ${eglError()}"
+        }
+        makeCurrent(pbufferSurface)
         initialized = true
+    }
+
+    /**
+     * Creates a decoder-facing SurfaceTexture backed by an external OES texture.
+     * The returned Surface can be passed to MediaCodec.configure().
+     */
+    suspend fun createDecoderTarget(
+        widthPx: Int,
+        heightPx: Int
+    ): AndroidDecodedFrameTarget = withContext(glDispatcher) {
+        ensureInitialized()
+        require(widthPx > 0 && heightPx > 0) { "Decoder dimensions must be positive" }
+        makeCurrent(pbufferSurface)
+
+        val textureIds = IntArray(1)
+        GLES20.glGenTextures(1, textureIds, 0)
+        val textureId = textureIds[0]
+        check(textureId != 0) { "Unable to allocate an external OES texture" }
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            GLES20.GL_TEXTURE_MIN_FILTER,
+            GLES20.GL_LINEAR
+        )
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            GLES20.GL_TEXTURE_MAG_FILTER,
+            GLES20.GL_LINEAR
+        )
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            GLES20.GL_TEXTURE_WRAP_S,
+            GLES20.GL_CLAMP_TO_EDGE
+        )
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            GLES20.GL_TEXTURE_WRAP_T,
+            GLES20.GL_CLAMP_TO_EDGE
+        )
+
+        val surfaceTexture = SurfaceTexture(textureId).apply {
+            setDefaultBufferSize(widthPx, heightPx)
+        }
+        val target = AndroidDecodedFrameTarget(
+            token = nextDecoderToken.getAndIncrement(),
+            widthPx = widthPx,
+            heightPx = heightPx,
+            textureId = textureId,
+            surfaceTexture = surfaceTexture
+        )
+        surfaceTexture.setOnFrameAvailableListener(
+            { target.frameAvailable.set(true) },
+            Handler(Looper.getMainLooper())
+        )
+        decoderTargets[target.token] = target
+        target
+    }
+
+    suspend fun destroyDecoderTarget(token: Long) = withContext(glDispatcher) {
+        val target = decoderTargets.remove(token) ?: return@withContext
+        makeCurrent(pbufferSurface)
+        GLES20.glDeleteTextures(1, intArrayOf(target.textureId), 0)
+        target.release()
     }
 
     override suspend fun attachOutput(output: PreviewOutputHandle) = withContext(glDispatcher) {
@@ -144,7 +225,15 @@ class AndroidEglPreviewRenderer(
         decodedFrames: Map<String, DecodedVideoFrame>
     ) = withContext(glDispatcher) {
         ensureInitialized()
-        // Keep rendering serialized on the GL thread while decoder and shader stages are added.
+        // Consume newly decoded frames on the GL thread. Drawing is added in the compositor stage.
+        decodedFrames.values.forEach { frame ->
+            decoderTargets[frame.token]?.let { target ->
+                if (target.frameAvailable.compareAndSet(true, false)) {
+                    makeCurrent(pbufferSurface)
+                    target.surfaceTexture.updateTexImage()
+                }
+            }
+        }
         windowSurfaces.values.forEach { eglSurface ->
             makeCurrent(eglSurface)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -165,6 +254,15 @@ class AndroidEglPreviewRenderer(
                 EGL14.eglDestroySurface(display, surface)
             }
             windowSurfaces.clear()
+            decoderTargets.values.forEach { target ->
+                GLES20.glDeleteTextures(1, intArrayOf(target.textureId), 0)
+                target.release()
+            }
+            decoderTargets.clear()
+            if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglDestroySurface(display, pbufferSurface)
+                pbufferSurface = EGL14.EGL_NO_SURFACE
+            }
 
             if (display != EGL14.EGL_NO_DISPLAY) {
                 if (context != EGL14.EGL_NO_CONTEXT) {
