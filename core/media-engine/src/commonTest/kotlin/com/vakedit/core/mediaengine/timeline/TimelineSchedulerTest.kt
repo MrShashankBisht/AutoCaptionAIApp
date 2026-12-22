@@ -5,6 +5,7 @@ import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.SpeedPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +103,40 @@ class TimelineSchedulerTest {
         assertEquals(listOf("bottom", "top"), plan.videoOverlays.map { it.overlay.id })
         assertEquals(listOf("first-track", "later-track"), plan.audioClips.map { it.clip.id })
         assertEquals(600L, plan.audioClips[1].sourcePositionMs)
+    }
+
+    @Test
+    fun `selects visible text layers and orders them by track lane`() {
+        val project = project().copy(
+            textLayers = listOf(
+                TextLayer(
+                    id = "top",
+                    text = "Top",
+                    startMs = 100L,
+                    endMs = 900L,
+                    trackLane = 2
+                ),
+                TextLayer(
+                    id = "bottom",
+                    text = "Bottom",
+                    startMs = 100L,
+                    endMs = 900L,
+                    trackLane = 0
+                ),
+                TextLayer(
+                    id = "hidden",
+                    text = "Hidden",
+                    startMs = 100L,
+                    endMs = 900L,
+                    isHidden = true
+                )
+            )
+        )
+
+        val plan = scheduler.evaluate(project, positionMs = 300L)
+
+        assertEquals(listOf("bottom", "top"), plan.textLayers.map { it.layer.id })
+        assertEquals(200L, plan.textLayers.first().timeOffsetMs)
     }
 
     @Test
