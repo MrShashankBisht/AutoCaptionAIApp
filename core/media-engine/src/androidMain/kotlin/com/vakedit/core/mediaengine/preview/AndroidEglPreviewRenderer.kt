@@ -469,6 +469,7 @@ class AndroidEglPreviewRenderer(
                 "Unable to present an EGL frame: ${eglError()}"
             }
         }
+        }
     }
 
     override suspend fun release() {
@@ -635,14 +636,6 @@ class AndroidEglPreviewRenderer(
             BlendMode.SCREEN -> {
                 GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_COLOR)
-            }
-            BlendMode.DARKEN -> {
-                GLES20.glBlendEquation(GLES20.GL_MIN)
-                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
-            }
-            BlendMode.LIGHTEN -> {
-                GLES20.glBlendEquation(GLES20.GL_MAX)
-                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
             }
             else -> {
                 GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
@@ -871,6 +864,7 @@ class AndroidEglPreviewRenderer(
     }
 
     private fun getOrCreateLutTexture(filter: LutFilter, data: CubeLutData): LutTexture {
+        val uploadData = if (data.size > MAX_LUT_SIZE) downsampleLut(data, MAX_LUT_SIZE) else data
         uploadedLuts[filter]?.takeIf { it.sourceSize == data.size }?.let { return it }
         uploadedLuts.remove(filter)?.let { old ->
             GLES20.glDeleteTextures(1, intArrayOf(old.textureId), 0)
@@ -1403,6 +1397,7 @@ class AndroidEglPreviewRenderer(
 
     private companion object {
         const val DEFAULT_TEXT_CANVAS_WIDTH = 1080
+        const val MAX_LUT_SIZE = 32
     }
 
     private fun ensureInitialized() {
