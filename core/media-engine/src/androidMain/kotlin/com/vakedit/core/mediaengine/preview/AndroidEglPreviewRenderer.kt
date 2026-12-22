@@ -351,13 +351,18 @@ class AndroidEglPreviewRenderer(
                 setBlendMode(active.clip.blendMode)
                 decodedFrames[active.clip.id]?.let { frame ->
                     decoderTargets[frame.token]?.let { target ->
+                        val transform = evaluateKeyframes.evaluate(
+                            active.clip.keyframes,
+                            active.timelineOffsetMs,
+                            active.clip.baseTransform()
+                        )
                         drawExternalTexture(
                             target = target,
-                            offsetXNorm = active.clip.offsetXNorm,
-                            offsetYNorm = active.clip.offsetYNorm,
-                            scale = active.clip.scale,
-                            rotationDeg = active.clip.rotationDeg,
-                            opacity = active.clip.opacity * if (active.clip.transitionOut.type == TransitionType.FADE) {
+                            offsetXNorm = transform.offsetXNorm,
+                            offsetYNorm = transform.offsetYNorm,
+                            scale = transform.scale,
+                            rotationDeg = transform.rotationDeg,
+                            opacity = transform.opacity * if (active.clip.transitionOut.type == TransitionType.FADE) {
                                 1f - active.transitionProgress
                             } else {
                                 1f
@@ -382,13 +387,18 @@ class AndroidEglPreviewRenderer(
                 setBlendMode(active.overlay.blendMode)
                 decodedFrames[active.overlay.id]?.let { frame ->
                     decoderTargets[frame.token]?.let { target ->
+                        val transform = evaluateKeyframes.evaluate(
+                            active.overlay.keyframes,
+                            active.timelineOffsetMs,
+                            active.overlay.baseTransform()
+                        )
                         drawExternalTexture(
                             target = target,
-                            offsetXNorm = active.overlay.offsetXNorm,
-                            offsetYNorm = active.overlay.offsetYNorm,
-                            scale = active.overlay.scale,
-                            rotationDeg = active.overlay.rotationDeg,
-                            opacity = active.overlay.opacity * overlayFadeAlpha(active),
+                            offsetXNorm = transform.offsetXNorm,
+                            offsetYNorm = transform.offsetYNorm,
+                            scale = transform.scale,
+                            rotationDeg = transform.rotationDeg,
+                            opacity = transform.opacity * overlayFadeAlpha(active),
                             colorGrade = active.overlay.colorGrade,
                             lutFilter = active.overlay.lutFilter,
                             lutData = activeLuts[active.overlay.lutFilter],
