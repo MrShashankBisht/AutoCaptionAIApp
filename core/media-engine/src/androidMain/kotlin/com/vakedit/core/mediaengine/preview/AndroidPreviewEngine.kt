@@ -2,7 +2,6 @@ package com.vakedit.core.mediaengine.preview
 
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
