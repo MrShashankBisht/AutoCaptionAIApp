@@ -1026,7 +1026,7 @@ class AndroidEglPreviewRenderer(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
-    private fun getOrCreateTextTexture(
+    private fun getOrCreateBitmapTexture(
         key: BitmapOverlayKey,
         bitmap: Bitmap
     ): BitmapTexture {
@@ -1093,14 +1093,15 @@ class AndroidEglPreviewRenderer(
         return program
     }
 
-    private data class TextBitmapKey(
+    private data class BitmapOverlayKey(
+        val kind: String,
         val layerId: String,
         val contentHash: Int,
         val activeWordIndex: Int,
         val canvasWidthPx: Int
     )
 
-    private data class TextRenderRequest(
+    private data class BitmapRenderRequest(
         val key: TextBitmapKey,
         val bitmap: Bitmap,
         val transform: EvaluatedTransform
