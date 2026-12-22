@@ -193,7 +193,7 @@ class AndroidPreviewAudioMixer(
                     .toInt()
                 if (sourceIndex !in samples.indices) continue
 
-                var gain = clip.volume
+                var gain = volumeAt(clip, clipOffsetMs)
                 if (clip.fadeInMs > 0L && clipOffsetMs < clip.fadeInMs) {
                     gain *= (clipOffsetMs.toFloat() / clip.fadeInMs.toFloat()).coerceIn(0f, 1f)
                 }
@@ -212,6 +212,28 @@ class AndroidPreviewAudioMixer(
         for (index in output.indices) {
             output[index] = output[index].coerceIn(-1f, 1f)
         }
+    }
+
+    private fun volumeAt(clip: AudioClip, offsetMs: Long): Float {
+        val keyframes = clip.volumeKeyframes.sortedBy { it.timeOffsetMs }
+        if (keyframes.isEmpty()) return clip.volume
+
+        val first = keyframes.first()
+        if (offsetMs <= first.timeOffsetMs) return first.volume.coerceIn(0f, 1f)
+        val last = keyframes.last()
+        if (offsetMs >= last.timeOffsetMs) return last.volume.coerceIn(0f, 1f)
+
+        for (index in 0 until keyframes.lastIndex) {
+            val left = keyframes[index]
+            val right = keyframes[index + 1]
+            if (offsetMs <= right.timeOffsetMs) {
+                val span = (right.timeOffsetMs - left.timeOffsetMs).coerceAtLeast(1L)
+                val fraction = (offsetMs - left.timeOffsetMs).toFloat() / span.toFloat()
+                return (left.volume + (right.volume - left.volume) * fraction)
+                    .coerceIn(0f, 1f)
+            }
+        }
+        return clip.volume
     }
 
     private fun ensureAudioTrack(): AudioTrack {
