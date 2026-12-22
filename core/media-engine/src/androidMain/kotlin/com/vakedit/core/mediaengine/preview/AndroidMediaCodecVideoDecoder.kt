@@ -133,6 +133,8 @@ private class AndroidMediaCodecVideoDecoderSession(
     @Volatile
     private var released = false
     private var generation = 0L
+    @Volatile
+    private var playbackSpeed = 1f
 
     override suspend fun prepare() = withContext(codecDispatcher) {
         check(!released) { "Decoder session has been released" }
@@ -170,6 +172,11 @@ private class AndroidMediaCodecVideoDecoderSession(
         }
     }
 
+    override fun setPlaybackSpeed(speed: Float) {
+        require(speed > 0f && speed.isFinite()) { "Playback speed must be a positive finite value" }
+        playbackSpeed = speed.coerceIn(0.125f, 8f)
+    }
+
     override fun start() {
         if (released || !prepared || decodeJob?.isActive == true) return
         decodeJob = scope.launch { decodeLoop() }
@@ -185,6 +192,8 @@ private class AndroidMediaCodecVideoDecoderSession(
         val bufferInfo = MediaCodec.BufferInfo()
         var inputEnded = false
         var outputEnded = false
+        var firstPresentationTimeUs: Long? = null
+        var playbackStartNs = 0L
 
         while (currentCoroutineContext().isActive && !outputEnded) {
             if (!inputEnded) {
@@ -228,8 +237,17 @@ private class AndroidMediaCodecVideoDecoderSession(
                         bufferInfo.presentationTimeUs >= trimStartUs &&
                         bufferInfo.presentationTimeUs < trimEndUs
 
-                    decoder.releaseOutputBuffer(outputIndex, shouldRender)
                     if (shouldRender) {
+                        val firstPts = firstPresentationTimeUs
+                        if (firstPts == null) {
+                            firstPresentationTimeUs = bufferInfo.presentationTimeUs
+                            playbackStartNs = System.nanoTime()
+                        }
+                        val anchorPts = firstPresentationTimeUs ?: bufferInfo.presentationTimeUs
+                        val relativeUs = (bufferInfo.presentationTimeUs - anchorPts).coerceAtLeast(0L)
+                        val presentationTimeNs = playbackStartNs +
+                            (relativeUs * 1_000.0 / playbackSpeed).toLong()
+                        decoder.releaseOutputBuffer(outputIndex, presentationTimeNs)
                         _latestFrame.value = DecodedVideoFrame(
                             token = target.token,
                             presentationTimeUs = bufferInfo.presentationTimeUs,
@@ -237,6 +255,8 @@ private class AndroidMediaCodecVideoDecoderSession(
                             height = height,
                             generation = generation
                         )
+                    } else {
+                        decoder.releaseOutputBuffer(outputIndex, false)
                     }
                     outputEnded = isEndOfStream
                 }
