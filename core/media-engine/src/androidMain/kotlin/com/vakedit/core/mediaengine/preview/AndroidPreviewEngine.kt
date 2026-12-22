@@ -88,8 +88,10 @@ class AndroidPreviewEngine(
         val previousProject = this.project
         this.project = project
         if (previousProject == null || audioConfigurationChanged(previousProject, project)) {
+            val resumeAudio = isPlaying
             audioMixer.configure(project)
             audioMixer.seekTo(positionUs)
+            if (resumeAudio) audioMixer.play()
         }
         val durationUs = projectDurationUs(project)
         positionUs = positionUs.coerceAtMost(durationUs)
