@@ -417,7 +417,9 @@ class AndroidPreviewEngine(
                     speedCurve = overlay.speedCurve,
                     volume = overlay.volume,
                     isMuted = overlay.isMuted,
-                    isHidden = overlay.isHidden
+                    isHidden = overlay.isHidden,
+                    fadeInMs = overlay.fadeInMs,
+                    fadeOutMs = overlay.fadeOutMs
                 )
             } != updated.videoOverlays.map { overlay ->
                 OverlayAudioSignature(
@@ -429,7 +431,9 @@ class AndroidPreviewEngine(
                     speedCurve = overlay.speedCurve,
                     volume = overlay.volume,
                     isMuted = overlay.isMuted,
-                    isHidden = overlay.isHidden
+                    isHidden = overlay.isHidden,
+                    fadeInMs = overlay.fadeInMs,
+                    fadeOutMs = overlay.fadeOutMs
                 )
             }
 
@@ -503,7 +507,9 @@ class AndroidPreviewEngine(
         val speedCurve: List<com.vakedit.core.domain.model.SpeedPoint>,
         val volume: Float,
         val isMuted: Boolean,
-        val isHidden: Boolean
+        val isHidden: Boolean,
+        val fadeInMs: Long,
+        val fadeOutMs: Long
     )
 
     private data class DecoderRequest(
