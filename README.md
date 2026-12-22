@@ -18,6 +18,7 @@ VakEdit is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`
 | :--- | :--- |
 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | Module boundaries, KMP ports, design tokens, and `:server` architecture (Section 9) |
 | [PROJECT_STATE.md](PROJECT_STATE.md) | Phase orchestration ledger and verification gates |
+| [docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md](docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md) | Android-first MediaCodec, EGL/GLES, timeline, GPU effects, audio mixer, rollout gates, and known limitations |
 | [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) | Server-only Docker/Nginx deployment & 3-environment GitFlow CI/CD (`development` → `staging` → `main`) |
 | [docs/SERVER_API_GUIDE.md](docs/SERVER_API_GUIDE.md) | `:server` REST API endpoints, Swagger UI links, `curl` examples, and RFC 7807 errors |
 | [doc/vakedit_app_workflow.md](doc/vakedit_app_workflow.md) | End-to-end client code workflow & sequence diagrams |
