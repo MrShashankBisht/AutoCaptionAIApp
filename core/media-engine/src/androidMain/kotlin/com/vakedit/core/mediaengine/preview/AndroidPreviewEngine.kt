@@ -133,6 +133,7 @@ class AndroidPreviewEngine(
         audioMixer.seekTo(this.positionUs)
         renderAt(this.positionUs, forceSeek = true)
         if (isPlaying) resetClockAnchor()
+        Unit
     }
 
     override fun play() {
@@ -359,10 +360,10 @@ class AndroidPreviewEngine(
     }
 
     private fun resolveClipSourceUri(clip: VideoClip): String {
-        val project = currentProject
+        val activeProject = project
         return when {
             clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
-            project?.proxyModeEnabled == true &&
+            activeProject?.proxyModeEnabled == true &&
                 clip.proxyState == com.vakedit.core.domain.model.ProxyState.READY &&
                 !clip.proxyUri.isNullOrBlank() -> clip.proxyUri!!
             else -> clip.sourceUri
