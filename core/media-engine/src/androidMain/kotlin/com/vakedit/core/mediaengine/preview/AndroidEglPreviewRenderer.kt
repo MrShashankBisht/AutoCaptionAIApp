@@ -26,7 +26,6 @@ import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
-import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.mediaengine.export.AndroidTextOverlayRenderer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
@@ -1102,7 +1101,7 @@ class AndroidEglPreviewRenderer(
     )
 
     private data class BitmapRenderRequest(
-        val key: TextBitmapKey,
+        val key: BitmapOverlayKey,
         val bitmap: Bitmap,
         val transform: EvaluatedTransform
     )
