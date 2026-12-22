@@ -338,6 +338,7 @@ class AndroidEglPreviewRenderer(
             setBlendMode(BlendMode.NORMAL)
 
             plan.primaryVideo?.let { active ->
+                setBlendMode(active.clip.blendMode)
                 decodedFrames[active.clip.id]?.let { frame ->
                     decoderTargets[frame.token]?.let { target ->
                         drawExternalTexture(
