@@ -20,6 +20,7 @@ import com.vakedit.core.domain.model.BlendMode
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.VideoEffectInstance
 import com.vakedit.core.domain.model.VideoEffectType
+import com.vakedit.core.domain.model.ChromaKeyConfig
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
@@ -370,6 +371,7 @@ class AndroidEglPreviewRenderer(
                             outputHeight = outputHeight,
                             cropMode = plan.cropMode,
                             effects = active.clip.effects,
+                            chromaKey = active.clip.chromaKey,
                             effectTimeMs = active.timelineOffsetMs
                         )
                     }
@@ -396,6 +398,7 @@ class AndroidEglPreviewRenderer(
                             outputHeight = outputHeight,
                             cropMode = plan.cropMode,
                             effects = active.overlay.effects,
+                            chromaKey = active.overlay.chromaKey,
                             effectTimeMs = active.timelineOffsetMs
                         )
                     }
@@ -558,7 +561,8 @@ class AndroidEglPreviewRenderer(
         outputHeight: Int,
         cropMode: CropMode,
         effects: List<VideoEffectInstance>,
-        effectTimeMs: Long
+        effectTimeMs: Long,
+        chromaKey: ChromaKeyConfig
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -592,6 +596,11 @@ class AndroidEglPreviewRenderer(
         val bokehLocation = GLES20.glGetUniformLocation(textureProgram, "uBokeh")
         val effectTimeLocation = GLES20.glGetUniformLocation(textureProgram, "uEffectTime")
         val effectSpeedLocation = GLES20.glGetUniformLocation(textureProgram, "uEffectSpeed")
+        val chromaEnabledLocation = GLES20.glGetUniformLocation(textureProgram, "uChromaEnabled")
+        val keyColorLocation = GLES20.glGetUniformLocation(textureProgram, "uKeyColor")
+        val chromaSimilarityLocation = GLES20.glGetUniformLocation(textureProgram, "uChromaSimilarity")
+        val edgeRefinementLocation = GLES20.glGetUniformLocation(textureProgram, "uEdgeRefinement")
+        val spillSuppressionLocation = GLES20.glGetUniformLocation(textureProgram, "uSpillSuppression")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
         val lutSamplerLocation = GLES20.glGetUniformLocation(textureProgram, "uLut")
         val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
@@ -705,6 +714,17 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(bokehLocation, effectSettings.bokeh)
         GLES20.glUniform1f(effectTimeLocation, effectTimeSeconds)
         GLES20.glUniform1f(effectSpeedLocation, effectSettings.speed)
+        val keyColor = chromaKey.keyColorArgb.toInt()
+        GLES20.glUniform1f(chromaEnabledLocation, if (chromaKey.enabled) 1f else 0f)
+        GLES20.glUniform3f(
+            keyColorLocation,
+            ((keyColor shr 16) and 0xFF) / 255f,
+            ((keyColor shr 8) and 0xFF) / 255f,
+            (keyColor and 0xFF) / 255f
+        )
+        GLES20.glUniform1f(chromaSimilarityLocation, chromaKey.similarity.coerceIn(0f, 1f))
+        GLES20.glUniform1f(edgeRefinementLocation, chromaKey.edgeRefinement.coerceIn(0.001f, 1f))
+        GLES20.glUniform1f(spillSuppressionLocation, chromaKey.spillSuppression.coerceIn(0f, 1f))
         GLES20.glUniform1f(maskShapeLocation, mask.shape.ordinal.toFloat())
         GLES20.glUniform1f(maskFeatherLocation, mask.feather.coerceIn(0f, 0.5f))
         GLES20.glUniform1f(maskScaleLocation, mask.scale.coerceIn(0.01f, 2f))
@@ -1077,6 +1097,11 @@ class AndroidEglPreviewRenderer(
             uniform float uBokeh;
             uniform float uEffectTime;
             uniform float uEffectSpeed;
+            uniform float uChromaEnabled;
+            uniform vec3 uKeyColor;
+            uniform float uChromaSimilarity;
+            uniform float uEdgeRefinement;
+            uniform float uSpillSuppression;
             uniform sampler2D uLut;
             uniform float uLutSize;
             uniform float uLutIntensity;
@@ -1214,11 +1239,23 @@ class AndroidEglPreviewRenderer(
                     float circle = 1.0 - smoothstep(0.12, 0.2, length(cell));
                     color += vec3(circle * uBokeh * 0.12);
                 }
+                float chromaAlpha = 1.0;
+                if (uChromaEnabled > 0.5) {
+                    float keyDistance = distance(color, uKeyColor);
+                    chromaAlpha = smoothstep(
+                        uChromaSimilarity,
+                        uChromaSimilarity + uEdgeRefinement,
+                        keyDistance
+                    );
+                    float spill = (1.0 - chromaAlpha) * uSpillSuppression;
+                    float neutralGreen = max(color.r, color.b);
+                    color.g = mix(color.g, min(color.g, neutralGreen), spill);
+                }
                 if (uUseLut > 0.5) {
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
                 float maskAlpha = evaluateMask(vTexCoord);
-                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity * maskAlpha);
+                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity * maskAlpha * chromaAlpha);
             }
             """.trimIndent()
         )
