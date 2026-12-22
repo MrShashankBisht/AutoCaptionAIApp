@@ -275,7 +275,8 @@ class AndroidPreviewEngine(
                         trimStartMs = clip.trimStartMs,
                         trimEndMs = clip.trimEndMs,
                         sourcePositionMs = active.sourcePositionMs,
-                        speed = speedFor(clip, active.sourcePositionMs)
+                        speed = speedFor(clip, active.sourcePositionMs),
+                        isStillImage = clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank()
                     )
                 )
             }
@@ -312,7 +313,8 @@ class AndroidPreviewEngine(
                         sourceUri = resolvedSourceUri,
                         trimStartUs = request.trimStartMs * 1_000L,
                         trimEndUs = request.trimEndMs * 1_000L,
-                        isOverlay = request.id != plan.primaryVideo?.clip?.id
+                        isOverlay = request.id != plan.primaryVideo?.clip?.id,
+                        isStillImage = request.isStillImage
                     )
                 )
                 session.prepare()
@@ -325,7 +327,8 @@ class AndroidPreviewEngine(
                     trimStartMs = request.trimStartMs,
                     trimEndMs = request.trimEndMs,
                     speed = request.speed,
-                    session = session
+                    session = session,
+                    isStillImage = request.isStillImage
                 )
                 if (isPlaying) {
                     session.start()
@@ -363,6 +366,7 @@ class AndroidPreviewEngine(
     private fun resolveClipSourceUri(clip: VideoClip): String {
         val activeProject = project
         return when {
+            clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
             clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
             activeProject?.proxyModeEnabled == true &&
                 clip.proxyState == com.vakedit.core.domain.model.ProxyState.READY &&
@@ -553,7 +557,8 @@ class AndroidPreviewEngine(
         val trimStartMs: Long,
         val trimEndMs: Long,
         val sourcePositionMs: Long,
-        val speed: Float
+        val speed: Float,
+        val isStillImage: Boolean = false
     )
 
     private class DecoderEntry(
@@ -561,12 +566,14 @@ class AndroidPreviewEngine(
         val trimStartMs: Long,
         val trimEndMs: Long,
         var speed: Float,
-        val session: VideoDecoderSession
+        val session: VideoDecoderSession,
+        val isStillImage: Boolean = false
     ) {
         fun matches(request: DecoderRequest): Boolean =
             sourceUri == request.sourceUri &&
                 trimStartMs == request.trimStartMs &&
-                trimEndMs == request.trimEndMs
+                trimEndMs == request.trimEndMs &&
+                isStillImage == request.isStillImage
     }
 
     private companion object {
