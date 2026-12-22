@@ -12,6 +12,9 @@ import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.VideoOverlay
+import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.CaptionWord
+import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
@@ -66,6 +69,19 @@ class AndroidPreviewEngineTest {
                     lutIntensity = 0.7f,
                     colorGrade = ProColorGrade(exposure = 0.1f, contrast = 1.1f, saturation = 1.15f),
                     mask = LayerMask(shape = MaskShape.CIRCLE, feather = 0.08f)
+                )
+            ),
+            textLayers = listOf(
+                TextLayer(
+                    id = "caption-layer",
+                    text = "VakEdit preview",
+                    startMs = 0L,
+                    endMs = 2_500L,
+                    fontId = "oswald",
+                    captionAnimation = CaptionAnimationStyle.KARAOKE_POP,
+                    words = listOf(
+                        CaptionWord(id = "caption-word", text = "VakEdit", startMs = 0L, endMs = 1_000L)
+                    )
                 )
             ),
             videoOverlays = listOf(
