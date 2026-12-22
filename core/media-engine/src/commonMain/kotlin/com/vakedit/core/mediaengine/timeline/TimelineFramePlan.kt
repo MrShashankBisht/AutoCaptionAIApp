@@ -34,7 +34,8 @@ data class ActiveVideoClip(
 data class ActiveVideoOverlay(
     val overlay: VideoOverlay,
     val sourcePositionMs: Long,
-    val timelineOffsetMs: Long
+    val timelineOffsetMs: Long,
+    val effectiveDurationMs: Long
 )
 
 data class ActiveAudioClip(
@@ -98,7 +99,8 @@ class TimelineScheduler(
                     overlay = overlay,
                     sourcePositionMs = overlay.trimStartMs +
                         evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, offset),
-                    timelineOffsetMs = offset
+                    timelineOffsetMs = offset,
+                    effectiveDurationMs = duration
                 )
             } else {
                 null
