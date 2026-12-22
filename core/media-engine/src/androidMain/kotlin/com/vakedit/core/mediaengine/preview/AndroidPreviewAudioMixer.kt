@@ -188,6 +188,8 @@ class AndroidPreviewAudioMixer(
             this.positionUs = positionUs.coerceAtLeast(0L)
             positionRevision += 1L
         }
+        preparedTracks.forEach { it.fxState.reset() }
+        duckingEnvelope = 1f
         audioTrack?.pause()
         audioTrack?.flush()
         if (resumeAfterSeek && preparedTracks.isNotEmpty()) {
@@ -422,6 +424,13 @@ class AndroidPreviewAudioMixer(
         private val reverbBuffer = FloatArray((echoBuffer.size * 2).coerceAtLeast(2))
         private var echoIndex = 0
         private var reverbIndex = 0
+
+        fun reset() {
+            echoBuffer.fill(0f)
+            reverbBuffer.fill(0f)
+            echoIndex = 0
+            reverbIndex = 0
+        }
 
         fun process(input: Float): Float {
             if (echoMix <= 0.001f && reverbMix <= 0.001f) return input
