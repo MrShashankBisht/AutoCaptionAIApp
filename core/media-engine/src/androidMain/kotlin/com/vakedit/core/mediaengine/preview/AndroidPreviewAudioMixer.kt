@@ -285,11 +285,11 @@ class AndroidPreviewAudioMixer(
             }
             val targetDuckingGain = if (voiceoverActive) duckGain else 1f
             if (duckingConfig.enabled) {
-                val timeConstantMs = if (targetDuckingGain < duckingEnvelope) {
+                val timeConstantMs = (if (targetDuckingGain < duckingEnvelope) {
                     duckingConfig.attackMs
                 } else {
                     duckingConfig.releaseMs
-                }.coerceAtLeast(1L)
+                }).coerceAtLeast(1L)
                 val frameDurationMs = 1_000f / OUTPUT_SAMPLE_RATE.toFloat()
                 val smoothing = (1.0 - kotlin.math.exp(-frameDurationMs / timeConstantMs.toFloat()))
                     .toFloat()
