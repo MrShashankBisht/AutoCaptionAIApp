@@ -1077,7 +1077,7 @@ class AndroidEglPreviewRenderer(
             varying vec2 vTexCoord;
             void main() {
                 vec4 color = texture2D(uTexture, vTexCoord);
-                gl_FragColor = vec4(color.rgb, color.a * uOpacity);
+                gl_FragColor = vec4(color.rgb * uOpacity, color.a * uOpacity);
             }
             """.trimIndent()
         )
