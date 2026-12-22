@@ -10,6 +10,8 @@ import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.ProColorGrade
+import com.vakedit.core.domain.model.VideoEffectInstance
+import com.vakedit.core.domain.model.VideoEffectType
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.TextLayer
@@ -68,7 +70,12 @@ class AndroidPreviewEngineTest {
                     lutFilter = LutFilter.CINEMATIC,
                     lutIntensity = 0.7f,
                     colorGrade = ProColorGrade(exposure = 0.1f, contrast = 1.1f, saturation = 1.15f),
-                    mask = LayerMask(shape = MaskShape.CIRCLE, feather = 0.08f)
+                    mask = LayerMask(shape = MaskShape.CIRCLE, feather = 0.08f),
+                    effects = listOf(
+                        VideoEffectInstance(id = "grain", type = VideoEffectType.FILM_GRAIN, intensity = 0.25f),
+                        VideoEffectInstance(id = "chroma", type = VideoEffectType.CHROMATIC_ABERRATION, intensity = 0.2f),
+                        VideoEffectInstance(id = "glitch", type = VideoEffectType.GLITCH, intensity = 0.1f)
+                    )
                 )
             ),
             textLayers = listOf(
