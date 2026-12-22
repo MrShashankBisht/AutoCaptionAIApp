@@ -375,6 +375,7 @@ class AndroidPreviewEngine(
         updated: VideoProject
     ): Boolean =
         previous.audioClips != updated.audioClips ||
+            previous.audioDucking != updated.audioDucking ||
             previous.clips.map { clip ->
                 ClipAudioSignature(
                     id = clip.id,
