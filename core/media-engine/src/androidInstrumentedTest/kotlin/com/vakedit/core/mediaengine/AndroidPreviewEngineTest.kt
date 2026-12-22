@@ -1,0 +1,80 @@
+package com.vakedit.core.mediaengine
+
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.view.Surface
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
+import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
+import com.vakedit.core.mediaengine.preview.PreviewOutputHandle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import kotlin.test.assertTrue
+
+@RunWith(AndroidJUnit4::class)
+class AndroidPreviewEngineTest {
+
+    @Test
+    fun opensPlaysAndPausesAProjectOnTheEglPreviewPipeline() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceFile = File("/data/local/tmp/speech_720p.mp4")
+        check(sourceFile.isFile) {
+            "Missing test media at ${sourceFile.absolutePath}; stage the emulator test assets first"
+        }
+
+        val outputTexture = SurfaceTexture(false).apply {
+            setDefaultBufferSize(640, 360)
+        }
+        val outputSurface = Surface(outputTexture)
+        val outputRegistry = AndroidPreviewOutputRegistry()
+        val output = PreviewOutputHandle("engine-preview", 640, 360)
+        outputRegistry.register(output.id, outputSurface)
+
+        val engine = AndroidPreviewEngine(
+            context = context,
+            assetResolver = OfflineAssetResolver(context, null),
+            outputRegistry = outputRegistry
+        )
+        val project = VideoProject(
+            id = "android-preview-engine-test",
+            title = "Android Preview Engine Test",
+            createdAtEpochMs = 0L,
+            updatedAtEpochMs = 0L,
+            clips = listOf(
+                VideoClip(
+                    id = "main-video",
+                    sourceUri = Uri.fromFile(sourceFile).toString(),
+                    sourceDurationMs = 2_500L,
+                    trimStartMs = 0L,
+                    trimEndMs = 2_500L
+                )
+            )
+        )
+
+        try {
+            engine.open(project)
+            engine.attachOutput(output)
+            assertTrue(engine.state.value.renderedFrames > 0L)
+
+            engine.play()
+            delay(750L)
+            engine.pause()
+            delay(100L)
+
+            assertTrue(engine.state.value.positionUs > 0L)
+            assertTrue(engine.state.value.positionUs < 2_500_000L)
+        } finally {
+            engine.close()
+            outputRegistry.unregister(output.id)
+            outputSurface.release()
+            outputTexture.release()
+        }
+    }
+}
