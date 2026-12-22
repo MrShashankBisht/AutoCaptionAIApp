@@ -6,6 +6,10 @@ import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.LayerMask
+import com.vakedit.core.domain.model.MaskShape
+import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
@@ -56,7 +60,11 @@ class AndroidPreviewEngineTest {
                     sourceUri = Uri.fromFile(sourceFile).toString(),
                     sourceDurationMs = 2_500L,
                     trimStartMs = 0L,
-                    trimEndMs = 2_500L
+                    trimEndMs = 2_500L,
+                    lutFilter = LutFilter.CINEMATIC,
+                    lutIntensity = 0.7f,
+                    colorGrade = ProColorGrade(exposure = 0.1f, contrast = 1.1f, saturation = 1.15f),
+                    mask = LayerMask(shape = MaskShape.CIRCLE, feather = 0.08f)
                 )
             )
         )
