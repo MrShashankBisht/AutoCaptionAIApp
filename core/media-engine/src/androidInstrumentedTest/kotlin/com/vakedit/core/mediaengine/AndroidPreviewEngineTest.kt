@@ -17,6 +17,7 @@ import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.CaptionWord
 import com.vakedit.core.domain.model.CaptionAnimationStyle
+import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
@@ -91,6 +92,18 @@ class AndroidPreviewEngineTest {
                     )
                 )
             ),
+            stickerLayers = listOf(
+                StickerLayer(
+                    id = "sticker-layer",
+                    assetId = stickerFile.absolutePath,
+                    label = "Test sticker",
+                    startMs = 0L,
+                    endMs = 2_500L,
+                    offsetXNorm = 0.5f,
+                    offsetYNorm = 0.8f,
+                    scale = 0.35f
+                )
+            ),
             videoOverlays = listOf(
                 VideoOverlay(
                     id = "picture-in-picture",
@@ -125,6 +138,7 @@ class AndroidPreviewEngineTest {
             outputRegistry.unregister(output.id)
             outputSurface.release()
             outputTexture.release()
+            stickerFile.delete()
         }
     }
 }
