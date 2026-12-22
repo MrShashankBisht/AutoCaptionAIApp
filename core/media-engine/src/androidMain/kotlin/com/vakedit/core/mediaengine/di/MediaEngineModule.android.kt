@@ -27,10 +27,32 @@ import com.vakedit.core.mediaengine.frame.AndroidFrameExtractor
 import com.vakedit.core.mediaengine.lut.AndroidLutEffectFactory
 import com.vakedit.core.mediaengine.picker.AndroidMediaPicker
 import com.vakedit.core.mediaengine.player.AndroidVideoPlayer
+import com.vakedit.core.mediaengine.player.AndroidAdvancedVideoPlayer
+import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
+import com.vakedit.core.mediaengine.preview.AndroidPreviewAudioMixer
+import com.vakedit.core.mediaengine.preview.PreviewAudioMixer
+import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
+import com.vakedit.core.mediaengine.preview.AndroidPreviewFeatureFlags
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 actual val platformMediaEngineModule: Module = module {
+    single { AndroidPreviewOutputRegistry() }
+    single { AndroidPreviewFeatureFlags(useAdvancedPreview = false) }
+    factory<PreviewAudioMixer> { AndroidPreviewAudioMixer(pcmDecoder = get()) }
+    factory<com.vakedit.core.mediaengine.preview.PreviewEngine> {
+        AndroidPreviewEngine(
+            context = get(),
+            assetResolver = get(),
+            outputRegistry = get(),
+            audioMixer = get()
+        )
+    }
+
+    factory<AndroidAdvancedVideoPlayer> {
+        AndroidAdvancedVideoPlayer(previewEngine = get())
+    }
+
     single {
         OfflineAssetResolver(
             context = get(),
@@ -81,12 +103,16 @@ actual val platformMediaEngineModule: Module = module {
     single<FreezeFramePort> { get<AndroidProxyAndClipTools>() }
     single<ReverseVideoPort> { get<AndroidProxyAndClipTools>() }
     factory<VideoPlayerPort> {
-        AndroidVideoPlayer(
-            context = get(),
-            assetResolver = get(),
-            lutEffectFactory = get(),
-            evaluateSpeedCurve = getOrNull<EvaluateSpeedCurveUseCase>() ?: EvaluateSpeedCurveUseCase()
-        )
+        if (get<AndroidPreviewFeatureFlags>().useAdvancedPreview) {
+            get<AndroidAdvancedVideoPlayer>()
+        } else {
+            AndroidVideoPlayer(
+                context = get(),
+                assetResolver = get(),
+                lutEffectFactory = get(),
+                evaluateSpeedCurve = getOrNull<EvaluateSpeedCurveUseCase>() ?: EvaluateSpeedCurveUseCase()
+            )
+        }
     }
     factory<VideoExporterPort> {
         AndroidVideoExporter(

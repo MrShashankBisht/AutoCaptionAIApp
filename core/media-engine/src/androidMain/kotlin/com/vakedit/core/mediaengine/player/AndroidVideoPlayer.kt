@@ -433,19 +433,11 @@ class AndroidVideoPlayer(
                 return@launch
             }
 
-            // Media3 MediaCodecVideoRenderer only enables VideoSink when videoEffects != null before prepare(),
-            // and re-registering VideoEffects while paused leaves VideoFrameProcessor without a fresh frame.
-            // Cleanly re-preparing at the saved position guarantees both instant LUT switching and zero black frames.
-            val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
-            val savedItemIndex = exoPlayer.currentMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: 0
-            val savedSourcePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-
+            // Media3 supports updating video effects after the player is prepared.
+            // Avoid stopping and preparing the player for a filter change: that interrupts
+            // playback and can make the preview appear frozen while audio continues.
             mainPlayerHasVideoSink = true
-            exoPlayer.stop()
             exoPlayer.setVideoEffects(targetEffects)
-            exoPlayer.prepare()
-            exoPlayer.seekTo(savedItemIndex, savedSourcePos)
-            if (wasPlaying) exoPlayer.play()
         }
     }
 

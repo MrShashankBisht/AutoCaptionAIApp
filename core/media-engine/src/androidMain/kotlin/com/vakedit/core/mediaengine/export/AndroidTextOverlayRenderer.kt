@@ -87,7 +87,11 @@ internal class AndroidTextOverlayRenderer(
         }
     }
 
-    private fun rasterizeTextLayer(layer: TextLayer, canvasWidthPx: Int, activeWordIdx: Int): Bitmap {
+    internal fun rasterizeTextLayer(
+        layer: TextLayer,
+        canvasWidthPx: Int,
+        activeWordIdx: Int = -1
+    ): Bitmap {
         val densityScale = (canvasWidthPx / REFERENCE_VIEWPORT_WIDTH_DP).coerceAtLeast(1f)
         val textSizePx = layer.fontSizeSp * densityScale
         val maxTextWidth = (canvasWidthPx * 0.85f).roundToInt().coerceAtLeast(120)

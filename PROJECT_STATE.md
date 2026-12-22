@@ -1,7 +1,7 @@
 # VakEdit KMP — Project State & Orchestration Ledger
 
-> **Current Phase:** Phase 11 Complete — **Whisper Studio Integration, Cloud Sync, Custom Text Styles & 3-Flavor Android App (`development`, `staging`, `production`)**
-> **Last Updated:** 2026-12-13
+> **Current Phase:** Phase 12 In Progress — **Android-First Advanced Preview Engine**
+> **Last Updated:** 2026-12-22
 
 ---
 
@@ -21,6 +21,7 @@
 | **Phase 8 (Backend)** | `/phase-8-spring-backend` — Kotlin Spring Boot `:server` (Google/LinkedIn OAuth2, JWT, Flyway PostgreSQL schema, User Profile & JSON Project CRUD with optimistic locking, RFC 7807 `ProblemDetail`, Swagger UI, Actuator) | **DONE** | `./gradlew :server:test :server:bootJar` (17/17 tests passed: 14 unit + 3 MockMvc integration) | `0` |
 | **Phase 10 (Server Infra & CI/CD)** | Server-Only Docker Isolation, Reverse-Proxy Hardening (`X-Forwarded-Prefix`, CORS, JSONB validation, probes), Unified Nginx Config (`/vakedit-dev/`, `/vakedit-staging/`, `/vakedit/`), 3-Environment GitFlow CI/CD (`development` → `staging` → `main`), & Docs | **DONE** | `./gradlew -PserverOnly=true :server:test :server:bootJar` (`18/18` passed), live PostgreSQL 16 + Flyway integration (`3/3` passed), `nginx -t`, `docker compose config -q`, and 3-env live deployment smoke tests | `0` |
 | **Phase 11 (Whisper, Sync & 3-Flavor Android)** | `:server` Flyway `V2__whisper_captions_and_styles.sql`, `WhisperStudioClient`, `CaptionTimelineMapper` (`trackLane = 0, 1, 2`), `/api/v1/text-styles` & `/api/v1/transcriptions/audio`, KMP `:core:network` (Ktor 3 + `SessionTokenStore`), `:core:database` v2 (`MIGRATION_1_2`, `SavedTextStyleEntity`), OAuth2 + Sync + Auto Caption UI, 3-flavor Android (`development`, `staging`, `production`), & `android-ci.yml` | **DONE** | `:server:test` (`25/25`), PostgreSQL 16 Flyway V1+V2 (`4/4`), `nginx -t`, `docker compose config -q`, KMP/Android tests (`:core:domain` `25/25`, `:core:database` `5/5` desktop + `4/4` android, `:core:network` `1/1` desktop + `1/1` android, `:core:media-engine` `3/3` desktop + `2/2` android, `:feature:projects` `3/3` desktop + `3/3` android, `:feature:editor` `6/6` desktop + `6/6` android, `:composeApp` `1/1` desktop), 6 flavor APKs (`development`, `staging`, `production` debug & release), and 3-env live smoke tests | `0` |
+| **Phase 12 (Android Advanced Preview Engine)** | Common timeline scheduler, Android MediaCodec decoder sessions, EGL/OpenGL ES preview composition, GPU effects/LUT/chroma/masks, text/sticker overlays, PCM audio mixer, audio EQ/echo/reverb/ducking, `VideoPlayerPort` adapter and feature-flagged Koin integration | **IN PROGRESS — CI validation pending** | `development-pipeline` KMP/Android build and tests; Android instrumentation on emulator/device; surface lifecycle, playback, audio sync, and performance matrix | `PENDING` |
 
 ---
 
@@ -166,3 +167,20 @@
 - **Context:** Figma Frames 12 & 13 depict `1/8x` (`0.125x`) through `8x` labels, while Phase 2 & 4 specs mention `0.25x`–`4.0x` presets.
 - **Decision:** `EvaluateSpeedCurveUseCase` in `:core:domain` will support the full `0.125f..8.0f` (`1/8x`–`8x`) domain range with `0.25f..4.0f` standard quick presets and `Montage` / `Hero` / `Bullet` curve presets, rendering `1/8x`–`8x` bounds in `SpeedCurveCanvas` to match Figma Frame 12 & 13 cleanly while keeping audio pitch/export stable.
 - **Consequences:** Both the Figma visual ticks (`1/8x, 1/4x, 1/2x, 1x, 2x, 4x, 8x`) and Phase 2/4 math specs work seamlessly without schema changes.
+
+
+### Phase 12: Android-First Advanced Preview Engine (`ChatGpt-CodeChanges`)
+
+- [x] Create the `ChatGpt-CodeChanges` branch from `development`; keep changes as separate, readable commits.
+- [x] Add pure Kotlin `TimelineScheduler` and `TimelineFramePlan` for primary video, overlays, audio, text, and sticker timeline selection/source-time mapping.
+- [x] Add Android MediaCodec decoder sessions, SurfaceTexture/OES decoder targets, EGL lifecycle, and a dedicated GL dispatcher.
+- [x] Add GPU composition for transforms/keyframes, LUTs, color controls, selected video effects, chroma key, masks, rounded video overlays, text, and static sticker bitmaps.
+- [x] Add PCM audio decoding/mixing, speed mapping, fades, volume keyframes, five-band EQ, basic echo/reverb, and signal-threshold voiceover ducking.
+- [x] Add `AndroidAdvancedVideoPlayer` adapter and Koin feature flag. The advanced preview remains disabled by default while validation is pending.
+- [x] Keep export on the existing Media3 Transformer path during preview-engine development.
+- [x] Add common timeline tests and Android preview instrumentation coverage.
+- [x] Add `docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md` and link it from the README.
+- [ ] Complete the latest KMP/Android CI run and resolve every remaining failure.
+- [ ] Run Android instrumentation tests on a supported emulator and physical devices.
+- [ ] Measure dropped frames, memory, thermal behavior, decoder limits, and audio/video drift.
+- [ ] Implement remaining gaps documented in `docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md` before enabling the feature by default.
