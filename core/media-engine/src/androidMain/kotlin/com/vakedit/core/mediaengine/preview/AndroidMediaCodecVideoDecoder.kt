@@ -35,6 +35,13 @@ class AndroidMediaCodecVideoDecoderFactory(
         configuration: VideoDecoderConfiguration
     ): VideoDecoderSession {
         require(configuration.sourceUri.isNotBlank()) { "Video source URI must not be blank" }
+        if (configuration.isStillImage) {
+            return AndroidStillImagePreviewDecoderSession.create(
+                context = context,
+                sourceUri = configuration.sourceUri,
+                renderer = renderer
+            )
+        }
         require(configuration.trimStartUs >= 0L) { "Trim start must not be negative" }
         require(configuration.trimEndUs > configuration.trimStartUs) {
             "Trim end must be greater than trim start"
@@ -317,5 +324,131 @@ private class AndroidMediaCodecVideoDecoderSession(
 
     private companion object {
         const val INPUT_TIMEOUT_US = 10_000L
+    }
+}
+
+
+/**
+ * Presents a still image through the same EGL external-texture path used by video decoders.
+ * A freeze-frame remains a timed timeline clip, but it does not allocate a MediaCodec instance.
+ */
+private class AndroidStillImagePreviewDecoderSession private constructor(
+    private val target: AndroidDecodedFrameTarget,
+    private val bitmap: android.graphics.Bitmap,
+    private val renderer: AndroidEglPreviewRenderer
+) : VideoDecoderSession {
+
+    private val _latestFrame = MutableStateFlow<DecodedVideoFrame?>(null)
+    override val latestFrame: StateFlow<DecodedVideoFrame?> = _latestFrame.asStateFlow()
+    private var released = false
+    private var prepared = false
+
+    override suspend fun prepare() {
+        check(!released) { "Still-image decoder session has been released" }
+        if (prepared) return
+        val canvas = target.surface.lockCanvas(null)
+        try {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val destination = android.graphics.Rect(0, 0, target.widthPx, target.heightPx)
+            canvas.drawBitmap(bitmap, null, destination, android.graphics.Paint(
+                android.graphics.Paint.FILTER_BITMAP_FLAG
+            ))
+        } finally {
+            target.surface.unlockCanvasAndPost(canvas)
+        }
+        prepared = true
+        _latestFrame.value = DecodedVideoFrame(
+            token = target.token,
+            presentationTimeUs = 0L,
+            width = target.widthPx,
+            height = target.heightPx,
+            generation = 0L
+        )
+    }
+
+    override suspend fun seekTo(positionUs: Long) {
+        check(!released) { "Still-image decoder session has been released" }
+        check(prepared) { "Prepare the still-image decoder before seeking" }
+        // A still image has one visual frame for the full timeline duration.
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        require(speed > 0f && speed.isFinite()) { "Playback speed must be a positive finite value" }
+    }
+
+    override fun start() = Unit
+
+    override fun stop() = Unit
+
+    override suspend fun release() {
+        if (released) return
+        released = true
+        _latestFrame.value = null
+        if (!bitmap.isRecycled) bitmap.recycle()
+        renderer.destroyDecoderTarget(target.token)
+    }
+
+    companion object {
+        suspend fun create(
+            context: Context,
+            sourceUri: String,
+            renderer: AndroidEglPreviewRenderer
+        ): AndroidStillImagePreviewDecoderSession {
+            val bitmap = withContext(Dispatchers.IO) {
+                decodeStillImage(context, sourceUri)
+            }
+            try {
+                val target = renderer.createDecoderTarget(bitmap.width, bitmap.height)
+                return AndroidStillImagePreviewDecoderSession(target, bitmap, renderer)
+            } catch (error: Throwable) {
+                bitmap.recycle()
+                throw error
+            }
+        }
+
+        private fun decodeStillImage(context: Context, sourceUri: String): android.graphics.Bitmap {
+            val parsed = Uri.parse(sourceUri)
+            val localPath = when {
+                sourceUri.startsWith("file://") -> parsed.path
+                sourceUri.startsWith("/") -> sourceUri
+                else -> null
+            }
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            if (localPath != null) {
+                android.graphics.BitmapFactory.decodeFile(localPath, options)
+            } else {
+                context.contentResolver.openInputStream(parsed).use { stream ->
+                    requireNotNull(stream) { "Unable to open freeze-frame image '$sourceUri'" }
+                    android.graphics.BitmapFactory.decodeStream(stream, null, options)
+                }
+            }
+            require(options.outWidth > 0 && options.outHeight > 0) {
+                "Freeze-frame source is not a supported image: '$sourceUri'"
+            }
+            var sampleSize = 1
+            while (
+                options.outWidth / sampleSize > MAX_IMAGE_DIMENSION ||
+                options.outHeight / sampleSize > MAX_IMAGE_DIMENSION
+            ) {
+                sampleSize *= 2
+            }
+            val decodeOptions = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            }
+            val decoded = if (localPath != null) {
+                android.graphics.BitmapFactory.decodeFile(localPath, decodeOptions)
+            } else {
+                context.contentResolver.openInputStream(parsed).use { stream ->
+                    requireNotNull(stream) { "Unable to reopen freeze-frame image '$sourceUri'" }
+                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOptions)
+                }
+            }
+            return requireNotNull(decoded) { "Unable to decode freeze-frame image '$sourceUri'" }
+        }
+
+        private const val MAX_IMAGE_DIMENSION = 4096
     }
 }
