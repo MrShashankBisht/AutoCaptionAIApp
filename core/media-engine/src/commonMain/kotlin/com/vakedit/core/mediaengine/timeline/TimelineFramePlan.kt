@@ -5,6 +5,7 @@ import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
@@ -21,6 +22,7 @@ data class TimelineFramePlan(
     val videoOverlays: List<ActiveVideoOverlay>,
     val audioClips: List<ActiveAudioClip>,
     val textLayers: List<ActiveTextLayer> = emptyList(),
+    val stickerLayers: List<ActiveStickerLayer> = emptyList(),
     val cropMode: CropMode = CropMode.CROP
 )
 
@@ -46,6 +48,11 @@ data class ActiveAudioClip(
 
 data class ActiveTextLayer(
     val layer: TextLayer,
+    val timeOffsetMs: Long
+)
+
+data class ActiveStickerLayer(
+    val layer: StickerLayer,
     val timeOffsetMs: Long
 )
 
@@ -130,12 +137,22 @@ class TimelineScheduler(
             }
         }.sortedBy { it.layer.trackLane }
 
+        val stickerLayers = project.stickerLayers.mapNotNull { layer ->
+            val offset = position - layer.startMs
+            if (offset >= 0L && position < layer.endMs) {
+                ActiveStickerLayer(layer = layer, timeOffsetMs = offset)
+            } else {
+                null
+            }
+        }
+
         return TimelineFramePlan(
             positionMs = position,
             primaryVideo = primary,
             videoOverlays = overlays,
             audioClips = audio,
             textLayers = textLayers,
+            stickerLayers = stickerLayers,
             cropMode = project.cropMode
         )
     }
