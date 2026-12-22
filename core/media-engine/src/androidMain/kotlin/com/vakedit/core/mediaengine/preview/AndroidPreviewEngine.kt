@@ -104,6 +104,7 @@ class AndroidPreviewEngine(
         renderer.initialize()
         renderer.attachOutput(output)
         project?.let { renderAt(positionUs, forceSeek = false) }
+        Unit
     }
 
     override suspend fun detachOutput(outputId: String) = mutex.withLock {
