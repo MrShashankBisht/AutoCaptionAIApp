@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.util.Log
 import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.AudioDuckingConfig
+import com.vakedit.core.domain.model.AudioFxConfig
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.ReverseAudioMode
@@ -86,7 +87,8 @@ class AndroidPreviewAudioMixer(
                 fadeInMs = clip.fadeInMs,
                 fadeOutMs = clip.fadeOutMs,
                 isVoiceover = clip.isVoiceover,
-                duckingTarget = clip.duckingTarget
+                duckingTarget = clip.duckingTarget,
+                fxConfig = clip.fxConfig
             )
         }
 
@@ -130,7 +132,8 @@ class AndroidPreviewAudioMixer(
                 fadeInMs = 0L,
                 fadeOutMs = 0L,
                 isVoiceover = false,
-                duckingTarget = true
+                duckingTarget = true,
+                fxConfig = AudioFxConfig()
             )
         }
 
@@ -163,7 +166,8 @@ class AndroidPreviewAudioMixer(
                 fadeInMs = overlay.fadeInMs,
                 fadeOutMs = overlay.fadeOutMs,
                 isVoiceover = false,
-                duckingTarget = true
+                duckingTarget = true,
+                fxConfig = AudioFxConfig()
             )
         }
 
@@ -344,7 +348,7 @@ class AndroidPreviewAudioMixer(
             val fraction = (sourcePosition - sourceIndex).toFloat()
             val sourceSample = track.samples16kMono[sourceIndex] * (1f - fraction) +
                 track.samples16kMono[nextIndex] * fraction
-            return sourceSample * cachedGain
+            return track.fxState.process(sourceSample) * cachedGain
         }
     }
 
@@ -407,6 +411,36 @@ class AndroidPreviewAudioMixer(
         playbackJob = null
     }
 
+    private class AudioFxState(config: AudioFxConfig) {
+        private val echoMix = config.echoMix.coerceIn(0f, 1f)
+        private val reverbMix = config.reverbMix.coerceIn(0f, 1f)
+        private val echoBuffer = FloatArray(
+            (config.echoDelayMs.coerceIn(20L, 2_000L) * INPUT_SAMPLE_RATE / 1_000L)
+                .toInt()
+                .coerceAtLeast(1)
+        )
+        private val reverbBuffer = FloatArray((echoBuffer.size * 2).coerceAtLeast(2))
+        private var echoIndex = 0
+        private var reverbIndex = 0
+
+        fun process(input: Float): Float {
+            if (echoMix <= 0.001f && reverbMix <= 0.001f) return input
+            val delayedEcho = echoBuffer[echoIndex]
+            echoBuffer[echoIndex] = input + delayedEcho * 0.35f
+            echoIndex = (echoIndex + 1) % echoBuffer.size
+            val echoed = input * (1f - echoMix) + delayedEcho * echoMix
+
+            val delayedReverb = reverbBuffer[reverbIndex]
+            reverbBuffer[reverbIndex] = echoed + delayedReverb * 0.55f
+            reverbIndex = (reverbIndex + 1) % reverbBuffer.size
+            return echoed * (1f - reverbMix) + delayedReverb * reverbMix
+        }
+
+        private companion object {
+            const val INPUT_SAMPLE_RATE = AndroidPcmDecoder.TARGET_SAMPLE_RATE
+        }
+    }
+
     private data class PreparedAudioTrack(
         val id: String,
         val timelineStartMs: Long,
@@ -418,7 +452,9 @@ class AndroidPreviewAudioMixer(
         val fadeInMs: Long,
         val fadeOutMs: Long,
         val isVoiceover: Boolean,
-        val duckingTarget: Boolean
+        val duckingTarget: Boolean,
+        val fxConfig: AudioFxConfig,
+        val fxState: AudioFxState = AudioFxState(fxConfig)
     )
 
     private companion object {
