@@ -23,6 +23,7 @@ import com.vakedit.core.domain.model.VideoEffectType
 import com.vakedit.core.domain.model.ChromaKeyConfig
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
+import com.vakedit.core.domain.model.MaskKeyframe
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
@@ -483,6 +484,48 @@ class AndroidEglPreviewRenderer(
     }
 
 
+    private fun evaluateMask(mask: LayerMask, timeMs: Long): LayerMask {
+        val keyframes = mask.keyframes.sortedBy { it.timeOffsetMs }
+        if (keyframes.isEmpty()) return mask
+        val first = keyframes.first()
+        val last = keyframes.last()
+        if (timeMs <= first.timeOffsetMs) {
+            return mask.copy(
+                positionXNorm = first.positionXNorm,
+                positionYNorm = first.positionYNorm,
+                scale = first.scale,
+                rotationDeg = first.rotationDeg,
+                feather = first.feather
+            )
+        }
+        if (timeMs >= last.timeOffsetMs) {
+            return mask.copy(
+                positionXNorm = last.positionXNorm,
+                positionYNorm = last.positionYNorm,
+                scale = last.scale,
+                rotationDeg = last.rotationDeg,
+                feather = last.feather
+            )
+        }
+        for (index in 0 until keyframes.lastIndex) {
+            val left = keyframes[index]
+            val right = keyframes[index + 1]
+            if (timeMs <= right.timeOffsetMs) {
+                val span = (right.timeOffsetMs - left.timeOffsetMs).coerceAtLeast(1L)
+                val fraction = ((timeMs - left.timeOffsetMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                fun interpolate(a: Float, b: Float) = a + (b - a) * fraction
+                return mask.copy(
+                    positionXNorm = interpolate(left.positionXNorm, right.positionXNorm),
+                    positionYNorm = interpolate(left.positionYNorm, right.positionYNorm),
+                    scale = interpolate(left.scale, right.scale),
+                    rotationDeg = interpolate(left.rotationDeg, right.rotationDeg),
+                    feather = interpolate(left.feather, right.feather)
+                )
+            }
+        }
+        return mask
+    }
+
     private fun resolveEffectSettings(effects: List<VideoEffectInstance>): EffectSettings {
         fun intensity(type: VideoEffectType): Float =
             effects.filter { it.type == type }.maxOfOrNull { it.intensity }?.coerceIn(0f, 1f) ?: 0f
@@ -725,16 +768,17 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(chromaSimilarityLocation, chromaKey.similarity.coerceIn(0f, 1f))
         GLES20.glUniform1f(edgeRefinementLocation, chromaKey.edgeRefinement.coerceIn(0.001f, 1f))
         GLES20.glUniform1f(spillSuppressionLocation, chromaKey.spillSuppression.coerceIn(0f, 1f))
-        GLES20.glUniform1f(maskShapeLocation, mask.shape.ordinal.toFloat())
-        GLES20.glUniform1f(maskFeatherLocation, mask.feather.coerceIn(0f, 0.5f))
-        GLES20.glUniform1f(maskScaleLocation, mask.scale.coerceIn(0.01f, 2f))
+        val evaluatedMask = evaluateMask(mask, effectTimeMs)
+        GLES20.glUniform1f(maskShapeLocation, evaluatedMask.shape.ordinal.toFloat())
+        GLES20.glUniform1f(maskFeatherLocation, evaluatedMask.feather.coerceIn(0.0001f, 0.5f))
+        GLES20.glUniform1f(maskScaleLocation, evaluatedMask.scale.coerceIn(0.01f, 2f))
         GLES20.glUniform2f(
             maskPositionLocation,
-            mask.positionXNorm.coerceIn(0f, 1f),
-            mask.positionYNorm.coerceIn(0f, 1f)
+            evaluatedMask.positionXNorm.coerceIn(0f, 1f),
+            evaluatedMask.positionYNorm.coerceIn(0f, 1f)
         )
-        GLES20.glUniform1f(maskRotationLocation, mask.rotationDeg)
-        GLES20.glUniform1f(maskInvertLocation, if (mask.invert) 1f else 0f)
+        GLES20.glUniform1f(maskRotationLocation, evaluatedMask.rotationDeg)
+        GLES20.glUniform1f(maskInvertLocation, if (evaluatedMask.invert) 1f else 0f)
         val shouldApplyLut = lutFilter != LutFilter.NONE && lutData != null && lutIntensity > 0.001f
         if (shouldApplyLut) {
             val lutTexture = getOrCreateLutTexture(lutFilter, checkNotNull(lutData))
