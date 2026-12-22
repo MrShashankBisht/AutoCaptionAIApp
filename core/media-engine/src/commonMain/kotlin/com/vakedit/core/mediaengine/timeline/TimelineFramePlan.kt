@@ -101,11 +101,21 @@ class TimelineScheduler(
             }
         }.sortedBy { it.clip.trackLane }
 
+        val textLayers = project.textLayers.mapNotNull { layer ->
+            val offset = position - layer.startMs
+            if (!layer.isHidden && offset >= 0L && position < layer.endMs) {
+                ActiveTextLayer(layer = layer, timeOffsetMs = offset)
+            } else {
+                null
+            }
+        }.sortedBy { it.layer.trackLane }
+
         return TimelineFramePlan(
             positionMs = position,
             primaryVideo = primary,
             videoOverlays = overlays,
-            audioClips = audio
+            audioClips = audio,
+            textLayers = textLayers
         )
     }
 }
