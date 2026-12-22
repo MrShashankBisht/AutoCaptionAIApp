@@ -1,0 +1,104 @@
+package com.vakedit.core.mediaengine.timeline
+
+import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoOverlay
+import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
+
+/**
+ * Immutable description of the media that should be visible or audible at one timeline position.
+ *
+ * This class contains no Android, Media3, Compose, or codec types. Platform engines can translate
+ * the plan into decoder and renderer commands without making the editor depend on those details.
+ */
+data class TimelineFramePlan(
+    val positionMs: Long,
+    val primaryVideo: ActiveVideoClip?,
+    val videoOverlays: List<ActiveVideoOverlay>,
+    val audioClips: List<ActiveAudioClip>
+)
+
+data class ActiveVideoClip(
+    val clip: VideoClip,
+    val sourcePositionMs: Long,
+    val timelineOffsetMs: Long
+)
+
+data class ActiveVideoOverlay(
+    val overlay: VideoOverlay,
+    val sourcePositionMs: Long,
+    val timelineOffsetMs: Long
+)
+
+data class ActiveAudioClip(
+    val clip: AudioClip,
+    val sourcePositionMs: Long,
+    val timelineOffsetMs: Long
+)
+
+/**
+ * Resolves a project timeline position into active media layers and source timestamps.
+ *
+ * The scheduler is deliberately pure: it does not open files, create decoders, or control playback.
+ * Video speed curves are evaluated using the same domain use case as the existing player.
+ */
+class TimelineScheduler(
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+) {
+    fun evaluate(project: VideoProject, positionMs: Long): TimelineFramePlan {
+        val position = positionMs.coerceAtLeast(0L)
+        val clips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
+
+        val primary = clips.firstNotNullOfOrNull { clip ->
+            val duration = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+            val offset = position - clip.timelineStartMs
+            if (!clip.isHidden && offset >= 0L && offset < duration) {
+                ActiveVideoClip(
+                    clip = clip,
+                    sourcePositionMs = clip.trimStartMs +
+                        evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(clip, offset),
+                    timelineOffsetMs = offset
+                )
+            } else {
+                null
+            }
+        }
+
+        val overlays = project.videoOverlays.mapNotNull { overlay ->
+            val duration = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+            val offset = position - overlay.timelineStartMs
+            if (!overlay.isHidden && offset >= 0L && offset < duration) {
+                ActiveVideoOverlay(
+                    overlay = overlay,
+                    sourcePositionMs = overlay.trimStartMs +
+                        evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(overlay, offset),
+                    timelineOffsetMs = offset
+                )
+            } else {
+                null
+            }
+        }.sortedBy { it.overlay.zIndex }
+
+        val audio = project.audioClips.mapNotNull { clip ->
+            val offset = position - clip.startMs
+            if (!clip.isHidden && offset >= 0L && position < clip.endMs) {
+                ActiveAudioClip(
+                    clip = clip,
+                    sourcePositionMs = (clip.sourceStartMs + offset)
+                        .coerceAtMost(clip.sourceDurationMs),
+                    timelineOffsetMs = offset
+                )
+            } else {
+                null
+            }
+        }.sortedBy { it.clip.trackLane }
+
+        return TimelineFramePlan(
+            positionMs = position,
+            primaryVideo = primary,
+            videoOverlays = overlays,
+            audioClips = audio
+        )
+    }
+}
