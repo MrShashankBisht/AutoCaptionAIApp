@@ -82,7 +82,7 @@ class AndroidEglPreviewRenderer(
         }.asCoroutineDispatcher()
 
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
-    private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var config: EGLConfig? = null
     private val windowSurfaces = mutableMapOf<String, EGLSurface>()
     private val outputSizes = mutableMapOf<String, Pair<Int, Int>>()
@@ -145,14 +145,14 @@ class AndroidEglPreviewRenderer(
         ) { "No compatible EGL window configuration found: ${eglError()}" }
         config = checkNotNull(configs[0]) { "EGL returned an empty configuration" }
 
-        context = EGL14.eglCreateContext(
+        eglContext = EGL14.eglCreateContext(
             display,
             config,
             EGL14.EGL_NO_CONTEXT,
             intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
             0
         )
-        check(context != EGL14.EGL_NO_CONTEXT) {
+        check(eglContext != EGL14.EGL_NO_CONTEXT) {
             "Unable to create an OpenGL ES context: ${eglError()}"
         }
         pbufferSurface = EGL14.eglCreatePbufferSurface(
@@ -181,11 +181,6 @@ class AndroidEglPreviewRenderer(
         ensureInitialized()
         require(widthPx > 0 && heightPx > 0) { "Decoder dimensions must be positive" }
         makeCurrent(pbufferSurface)
-
-        val maxTextureSize = IntArray(1)
-        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
-        val maxLutSize = kotlin.math.sqrt(maxTextureSize[0].toDouble()).toInt().coerceAtLeast(2)
-        val uploadData = if (data.size > maxLutSize) downsampleLut(data, maxLutSize) else data
 
         val textureIds = IntArray(1)
         GLES20.glGenTextures(1, textureIds, 0)
@@ -274,7 +269,7 @@ class AndroidEglPreviewRenderer(
         outputSizes.remove(outputId)
         if (display != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(
-                display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, context
+                display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, eglContext
             )
             EGL14.eglDestroySurface(display, eglSurface)
         }
@@ -517,13 +512,13 @@ class AndroidEglPreviewRenderer(
             }
 
             if (display != EGL14.EGL_NO_DISPLAY) {
-                if (context != EGL14.EGL_NO_CONTEXT) {
-                    EGL14.eglDestroyContext(display, context)
+                if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                    EGL14.eglDestroyContext(display, eglContext)
                 }
                 EGL14.eglTerminate(display)
             }
             display = EGL14.EGL_NO_DISPLAY
-            context = EGL14.EGL_NO_CONTEXT
+            eglContext = EGL14.EGL_NO_CONTEXT
             config = null
             initialized = false
             released = true
@@ -723,7 +718,7 @@ class AndroidEglPreviewRenderer(
 
         val textureMatrix = FloatArray(16)
         target.surfaceTexture.getTransformMatrix(textureMatrix)
-        val sourceAspect = target.width.toFloat() / target.height.coerceAtLeast(1).toFloat()
+        val sourceAspect = target.widthPx.toFloat() / target.heightPx.coerceAtLeast(1).toFloat()
         val outputAspect = outputWidth.toFloat() / outputHeight.coerceAtLeast(1).toFloat()
         var textureScaleX = 1f
         var textureScaleY = 1f
@@ -785,7 +780,7 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(vibranceLocation, colorGrade.vibrance.coerceIn(-1f, 1f))
         GLES20.glUniform1f(vignetteLocation, colorGrade.vignette.coerceIn(0f, 1f))
         GLES20.glUniform1f(sharpenLocation, colorGrade.sharpen.coerceIn(0f, 1f))
-        GLES20.glUniform2f(textureSizeLocation, target.width.toFloat(), target.height.toFloat())
+        GLES20.glUniform2f(textureSizeLocation, target.widthPx.toFloat(), target.heightPx.toFloat())
         GLES20.glUniform3f(
             liftLocation,
             colorGrade.colorWheels.liftR,
@@ -1405,7 +1400,7 @@ class AndroidEglPreviewRenderer(
     }
 
     private fun makeCurrent(surface: EGLSurface) {
-        check(EGL14.eglMakeCurrent(display, surface, surface, context)) {
+        check(EGL14.eglMakeCurrent(display, surface, surface, eglContext)) {
             "Unable to make EGL surface current: ${eglError()}"
         }
     }
