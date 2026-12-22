@@ -4,6 +4,7 @@ import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 
 /**
@@ -16,7 +17,8 @@ data class TimelineFramePlan(
     val positionMs: Long,
     val primaryVideo: ActiveVideoClip?,
     val videoOverlays: List<ActiveVideoOverlay>,
-    val audioClips: List<ActiveAudioClip>
+    val audioClips: List<ActiveAudioClip>,
+    val textLayers: List<ActiveTextLayer> = emptyList()
 )
 
 data class ActiveVideoClip(
@@ -35,6 +37,11 @@ data class ActiveAudioClip(
     val clip: AudioClip,
     val sourcePositionMs: Long,
     val timelineOffsetMs: Long
+)
+
+data class ActiveTextLayer(
+    val layer: TextLayer,
+    val timeOffsetMs: Long
 )
 
 /**
