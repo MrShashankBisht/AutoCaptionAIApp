@@ -248,6 +248,7 @@ class AndroidPreviewEngine(
         } catch (error: Throwable) {
             isPlaying = false
             stopClock()
+            audioMixer.pause()
             decoders.values.forEach { it.session.stop() }
             publishError(
                 code = PreviewEngineErrorCode.DECODER_RUNTIME_FAILED,
