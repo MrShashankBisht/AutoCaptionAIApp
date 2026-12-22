@@ -255,17 +255,42 @@ class AndroidEglPreviewRenderer(
             }
         }
 
-        val primaryFrame = plan.primaryVideo?.let { active ->
-            decodedFrames[active.clip.id]?.let { frame ->
-                decoderTargets[frame.token]
-            }
-        }
         windowSurfaces.values.forEach { eglSurface ->
             makeCurrent(eglSurface)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            if (primaryFrame != null) {
-                drawExternalTexture(primaryFrame)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+            plan.primaryVideo?.let { active ->
+                decodedFrames[active.clip.id]?.let { frame ->
+                    decoderTargets[frame.token]?.let { target ->
+                        drawExternalTexture(
+                            target = target,
+                            offsetXNorm = active.clip.offsetXNorm,
+                            offsetYNorm = active.clip.offsetYNorm,
+                            scale = active.clip.scale,
+                            rotationDeg = active.clip.rotationDeg,
+                            opacity = active.clip.opacity
+                        )
+                    }
+                }
             }
+
+            plan.videoOverlays.forEach { active ->
+                decodedFrames[active.overlay.id]?.let { frame ->
+                    decoderTargets[frame.token]?.let { target ->
+                        drawExternalTexture(
+                            target = target,
+                            offsetXNorm = active.overlay.offsetXNorm,
+                            offsetYNorm = active.overlay.offsetYNorm,
+                            scale = active.overlay.scale,
+                            rotationDeg = active.overlay.rotationDeg,
+                            opacity = active.overlay.opacity
+                        )
+                    }
+                }
+            }
+            GLES20.glDisable(GLES20.GL_BLEND)
             check(EGL14.eglSwapBuffers(display, eglSurface)) {
                 "Unable to present an EGL frame: ${eglError()}"
             }
@@ -316,12 +341,21 @@ class AndroidEglPreviewRenderer(
     }
 
 
-    private fun drawExternalTexture(target: AndroidDecodedFrameTarget) {
+    private fun drawExternalTexture(
+        target: AndroidDecodedFrameTarget,
+        offsetXNorm: Float,
+        offsetYNorm: Float,
+        scale: Float,
+        rotationDeg: Float,
+        opacity: Float
+    ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
         val positionLocation = GLES20.glGetAttribLocation(textureProgram, "aPosition")
         val texCoordLocation = GLES20.glGetAttribLocation(textureProgram, "aTexCoord")
         val matrixLocation = GLES20.glGetUniformLocation(textureProgram, "uTexMatrix")
+        val transformLocation = GLES20.glGetUniformLocation(textureProgram, "uTransform")
+        val opacityLocation = GLES20.glGetUniformLocation(textureProgram, "uOpacity")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
 
         vertexBuffer.position(0)
@@ -334,6 +368,9 @@ class AndroidEglPreviewRenderer(
         val textureMatrix = FloatArray(16)
         target.surfaceTexture.getTransformMatrix(textureMatrix)
         GLES20.glUniformMatrix4fv(matrixLocation, 1, false, textureMatrix, 0)
+        val transform = createTransformMatrix(offsetXNorm, offsetYNorm, scale, rotationDeg)
+        GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0)
+        GLES20.glUniform1f(opacityLocation, opacity.coerceIn(0f, 1f))
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, target.textureId)
         GLES20.glUniform1i(samplerLocation, 0)
@@ -342,6 +379,25 @@ class AndroidEglPreviewRenderer(
         GLES20.glDisableVertexAttribArray(positionLocation)
         GLES20.glDisableVertexAttribArray(texCoordLocation)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+    }
+
+    private fun createTransformMatrix(
+        offsetXNorm: Float,
+        offsetYNorm: Float,
+        scale: Float,
+        rotationDeg: Float
+    ): FloatArray {
+        val radians = Math.toRadians(rotationDeg.toDouble())
+        val cosine = kotlin.math.cos(radians).toFloat() * scale
+        val sine = kotlin.math.sin(radians).toFloat() * scale
+        val translateX = (offsetXNorm - 0.5f) * 2f
+        val translateY = (0.5f - offsetYNorm) * 2f
+        return floatArrayOf(
+            cosine, sine, 0f, 0f,
+            -sine, cosine, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            translateX, translateY, 0f, 1f
+        )
     }
 
     private fun createExternalTextureProgram(): Int {
@@ -364,9 +420,11 @@ class AndroidEglPreviewRenderer(
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
             uniform samplerExternalOES uTexture;
+            uniform float uOpacity;
             varying vec2 vTexCoord;
             void main() {
-                gl_FragColor = texture2D(uTexture, vTexCoord);
+                vec4 color = texture2D(uTexture, vTexCoord);
+                gl_FragColor = vec4(color.rgb, color.a * uOpacity);
             }
             """.trimIndent()
         )
