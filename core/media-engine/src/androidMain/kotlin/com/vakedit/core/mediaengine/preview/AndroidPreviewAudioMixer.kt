@@ -13,10 +13,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.math.roundToInt
 
 /**
  * Dedicated PCM preview mixer for timeline audio clips.
@@ -69,7 +69,7 @@ class AndroidPreviewAudioMixer(
             }
             .toList()
         preparedClips = prepared
-        ensureAudioTrack()
+        if (preparedClips.isNotEmpty()) ensureAudioTrack()
         synchronized(clockLock) {
             positionUs = 0L
             positionRevision += 1L
