@@ -68,7 +68,7 @@ class AndroidMediaCodecVideoDecoderFactory(
                     "No video track found in '${configuration.sourceUri}'"
                 }
                 extractor.selectTrack(selectedTrack)
-                selectedTrack to selectedFormat
+                selectedTrack to checkNotNull(selectedFormat)
             }
             val format = selected.second
             val width = format.getInteger(MediaFormat.KEY_WIDTH).coerceAtLeast(1)
