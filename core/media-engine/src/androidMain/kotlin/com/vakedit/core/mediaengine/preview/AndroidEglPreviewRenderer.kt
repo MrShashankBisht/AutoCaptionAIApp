@@ -413,6 +413,7 @@ class AndroidEglPreviewRenderer(
                             cropMode = plan.cropMode,
                             effects = active.clip.effects,
                             chromaKey = active.clip.chromaKey,
+                            cornerRadiusNorm = 0f,
                             effectTimeMs = active.timelineOffsetMs
                         )
                     }
@@ -445,6 +446,7 @@ class AndroidEglPreviewRenderer(
                             cropMode = plan.cropMode,
                             effects = active.overlay.effects,
                             chromaKey = active.overlay.chromaKey,
+                            cornerRadiusNorm = active.overlay.cornerRadiusNorm,
                             effectTimeMs = active.timelineOffsetMs
                         )
                     }
@@ -666,7 +668,8 @@ class AndroidEglPreviewRenderer(
         cropMode: CropMode,
         effects: List<VideoEffectInstance>,
         effectTimeMs: Long,
-        chromaKey: ChromaKeyConfig
+        chromaKey: ChromaKeyConfig,
+        cornerRadiusNorm: Float
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -705,6 +708,7 @@ class AndroidEglPreviewRenderer(
         val chromaSimilarityLocation = GLES20.glGetUniformLocation(textureProgram, "uChromaSimilarity")
         val edgeRefinementLocation = GLES20.glGetUniformLocation(textureProgram, "uEdgeRefinement")
         val spillSuppressionLocation = GLES20.glGetUniformLocation(textureProgram, "uSpillSuppression")
+        val cornerRadiusLocation = GLES20.glGetUniformLocation(textureProgram, "uCornerRadius")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
         val lutSamplerLocation = GLES20.glGetUniformLocation(textureProgram, "uLut")
         val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
@@ -829,6 +833,7 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(chromaSimilarityLocation, chromaKey.similarity.coerceIn(0f, 1f))
         GLES20.glUniform1f(edgeRefinementLocation, chromaKey.edgeRefinement.coerceIn(0.001f, 1f))
         GLES20.glUniform1f(spillSuppressionLocation, chromaKey.spillSuppression.coerceIn(0f, 1f))
+        GLES20.glUniform1f(cornerRadiusLocation, cornerRadiusNorm.coerceIn(0f, 0.5f))
         val evaluatedMask = evaluateMask(mask, effectTimeMs)
         GLES20.glUniform1f(maskShapeLocation, evaluatedMask.shape.ordinal.toFloat())
         GLES20.glUniform1f(maskFeatherLocation, evaluatedMask.feather.coerceIn(0.0001f, 0.5f))
@@ -1208,6 +1213,7 @@ class AndroidEglPreviewRenderer(
             uniform float uChromaSimilarity;
             uniform float uEdgeRefinement;
             uniform float uSpillSuppression;
+            uniform float uCornerRadius;
             uniform sampler2D uLut;
             uniform float uLutSize;
             uniform float uLutIntensity;
@@ -1353,7 +1359,13 @@ class AndroidEglPreviewRenderer(
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
                 float maskAlpha = evaluateMask(vTexCoord);
-                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity * maskAlpha * chromaAlpha);
+                float cornerAlpha = 1.0;
+                if (uCornerRadius > 0.001) {
+                    vec2 roundedPoint = abs(vTexCoord - 0.5) - vec2(0.5 - uCornerRadius);
+                    float roundedDistance = length(max(roundedPoint, 0.0)) + min(max(roundedPoint.x, roundedPoint.y), 0.0) - uCornerRadius;
+                    cornerAlpha = 1.0 - smoothstep(-0.002, 0.002, roundedDistance);
+                }
+                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity * maskAlpha * chromaAlpha * cornerAlpha);
             }
             """.trimIndent()
         )
