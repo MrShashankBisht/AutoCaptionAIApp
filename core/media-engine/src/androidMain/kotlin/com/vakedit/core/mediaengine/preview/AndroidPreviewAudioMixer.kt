@@ -425,6 +425,13 @@ class AndroidPreviewAudioMixer(
     }
 
     private class AudioFxState(config: AudioFxConfig) {
+        private val eqFilters = config.eqBandsDb.take(EQ_CENTERS_HZ.size).mapIndexedNotNull { index, gainDb ->
+            if (kotlin.math.abs(gainDb) < 0.001f) null else BiquadPeakingFilter(
+                centerFrequencyHz = EQ_CENTERS_HZ[index],
+                gainDb = gainDb.coerceIn(-12f, 12f),
+                sampleRate = OUTPUT_SAMPLE_RATE.toFloat()
+            )
+        }
         private val echoMix = config.echoMix.coerceIn(0f, 1f)
         private val reverbMix = config.reverbMix.coerceIn(0f, 1f)
         private val echoBuffer = FloatArray(
@@ -441,14 +448,17 @@ class AndroidPreviewAudioMixer(
             reverbBuffer.fill(0f)
             echoIndex = 0
             reverbIndex = 0
+            eqFilters.forEach(BiquadPeakingFilter::reset)
         }
 
         fun process(input: Float): Float {
-            if (echoMix <= 0.001f && reverbMix <= 0.001f) return input
+            var equalized = input
+            eqFilters.forEach { equalized = it.process(equalized) }
+            if (echoMix <= 0.001f && reverbMix <= 0.001f) return equalized
             val delayedEcho = echoBuffer[echoIndex]
-            echoBuffer[echoIndex] = input + delayedEcho * 0.35f
+            echoBuffer[echoIndex] = equalized + delayedEcho * 0.35f
             echoIndex = (echoIndex + 1) % echoBuffer.size
-            val echoed = input * (1f - echoMix) + delayedEcho * echoMix
+            val echoed = equalized * (1f - echoMix) + delayedEcho * echoMix
 
             val delayedReverb = reverbBuffer[reverbIndex]
             reverbBuffer[reverbIndex] = echoed + delayedReverb * 0.55f
@@ -456,8 +466,55 @@ class AndroidPreviewAudioMixer(
             return echoed * (1f - reverbMix) + delayedReverb * reverbMix
         }
 
+        private class BiquadPeakingFilter(
+            centerFrequencyHz: Float,
+            gainDb: Float,
+            sampleRate: Float
+        ) {
+            private val b0: Float
+            private val b1: Float
+            private val b2: Float
+            private val a1: Float
+            private val a2: Float
+            private var x1 = 0f
+            private var x2 = 0f
+            private var y1 = 0f
+            private var y2 = 0f
+
+            init {
+                val a = Math.pow(10.0, gainDb.toDouble() / 40.0)
+                val omega = 2.0 * Math.PI * centerFrequencyHz / sampleRate
+                val alpha = kotlin.math.sin(omega) / (2.0 * EQ_Q)
+                val cosine = kotlin.math.cos(omega)
+                val a0 = 1.0 + alpha / a
+                b0 = ((1.0 + alpha * a) / a0).toFloat()
+                b1 = ((-2.0 * cosine) / a0).toFloat()
+                b2 = ((1.0 - alpha * a) / a0).toFloat()
+                a1 = ((-2.0 * cosine) / a0).toFloat()
+                a2 = ((1.0 - alpha / a) / a0).toFloat()
+            }
+
+            fun process(input: Float): Float {
+                val output = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2 = x1
+                x1 = input
+                y2 = y1
+                y1 = output
+                return output
+            }
+
+            fun reset() {
+                x1 = 0f
+                x2 = 0f
+                y1 = 0f
+                y2 = 0f
+            }
+        }
+
         private companion object {
             const val OUTPUT_SAMPLE_RATE = 48_000
+            const val EQ_Q = 1.0
+            val EQ_CENTERS_HZ = listOf(100f, 300f, 1_000f, 3_000f, 8_000f)
         }
     }
 
