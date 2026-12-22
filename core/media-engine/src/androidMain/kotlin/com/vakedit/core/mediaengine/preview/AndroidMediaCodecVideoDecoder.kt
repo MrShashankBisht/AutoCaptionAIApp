@@ -133,8 +133,12 @@ private class AndroidMediaCodecVideoDecoderSession(
     @Volatile
     private var released = false
     private var generation = 0L
-    @Volatile
+    private val speedLock = Any()
     private var playbackSpeed = 1f
+    private var speedAnchorPresentationTimeUs: Long? = null
+    private var speedAnchorTimeNs = 0L
+    private var lastScheduledPresentationTimeUs: Long? = null
+    private var lastScheduledTimeNs = 0L
 
     override suspend fun prepare() = withContext(codecDispatcher) {
         check(!released) { "Decoder session has been released" }
@@ -167,6 +171,12 @@ private class AndroidMediaCodecVideoDecoderSession(
                 .coerceIn(trimStartUs, trimEndUs)
             checkNotNull(codec).flush()
             extractor.seekTo(targetPositionUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            synchronized(speedLock) {
+                speedAnchorPresentationTimeUs = null
+                speedAnchorTimeNs = 0L
+                lastScheduledPresentationTimeUs = null
+                lastScheduledTimeNs = 0L
+            }
             generation += 1L
             _latestFrame.value = null
         }
@@ -175,20 +185,28 @@ private class AndroidMediaCodecVideoDecoderSession(
     override fun setPlaybackSpeed(speed: Float) {
         require(speed > 0f && speed.isFinite()) { "Playback speed must be a positive finite value" }
         val nextSpeed = speed.coerceIn(0.125f, 8f)
-        if (kotlin.math.abs(playbackSpeed - nextSpeed) < 0.001f) return
-
-        val wasRunning = decodeJob?.isActive == true
-        if (wasRunning) decodeJob?.cancel()
-        playbackSpeed = nextSpeed
-        if (wasRunning && !released) {
-            // Re-anchor scheduled output timestamps at the new speed instead of stretching
-            // timestamps from the previous playback-speed anchor.
-            decodeJob = scope.launch { decodeLoop() }
+        synchronized(speedLock) {
+            if (kotlin.math.abs(playbackSpeed - nextSpeed) < 0.001f) return
+            val lastPts = lastScheduledPresentationTimeUs
+            if (lastPts != null) {
+                speedAnchorPresentationTimeUs = lastPts
+                speedAnchorTimeNs = maxOf(lastScheduledTimeNs, System.nanoTime())
+            } else {
+                speedAnchorPresentationTimeUs = null
+                speedAnchorTimeNs = 0L
+            }
+            playbackSpeed = nextSpeed
         }
     }
 
     override fun start() {
         if (released || !prepared || decodeJob?.isActive == true) return
+        synchronized(speedLock) {
+            speedAnchorPresentationTimeUs = null
+            speedAnchorTimeNs = 0L
+            lastScheduledPresentationTimeUs = null
+            lastScheduledTimeNs = 0L
+        }
         decodeJob = scope.launch { decodeLoop() }
     }
 
@@ -202,8 +220,6 @@ private class AndroidMediaCodecVideoDecoderSession(
         val bufferInfo = MediaCodec.BufferInfo()
         var inputEnded = false
         var outputEnded = false
-        var firstPresentationTimeUs: Long? = null
-        var playbackStartNs = 0L
 
         while (currentCoroutineContext().isActive && !outputEnded) {
             if (!inputEnded) {
@@ -248,15 +264,20 @@ private class AndroidMediaCodecVideoDecoderSession(
                         bufferInfo.presentationTimeUs < trimEndUs
 
                     if (shouldRender) {
-                        val firstPts = firstPresentationTimeUs
-                        if (firstPts == null) {
-                            firstPresentationTimeUs = bufferInfo.presentationTimeUs
-                            playbackStartNs = System.nanoTime()
+                        val presentationTimeNs = synchronized(speedLock) {
+                            if (speedAnchorPresentationTimeUs == null) {
+                                speedAnchorPresentationTimeUs = bufferInfo.presentationTimeUs
+                                speedAnchorTimeNs = System.nanoTime()
+                            }
+                            val anchorPts = checkNotNull(speedAnchorPresentationTimeUs)
+                            val relativeUs =
+                                (bufferInfo.presentationTimeUs - anchorPts).coerceAtLeast(0L)
+                            val scheduledNs = speedAnchorTimeNs +
+                                (relativeUs * 1_000.0 / playbackSpeed).toLong()
+                            lastScheduledPresentationTimeUs = bufferInfo.presentationTimeUs
+                            lastScheduledTimeNs = scheduledNs
+                            scheduledNs
                         }
-                        val anchorPts = firstPresentationTimeUs ?: bufferInfo.presentationTimeUs
-                        val relativeUs = (bufferInfo.presentationTimeUs - anchorPts).coerceAtLeast(0L)
-                        val presentationTimeNs = playbackStartNs +
-                            (relativeUs * 1_000.0 / playbackSpeed).toLong()
                         decoder.releaseOutputBuffer(outputIndex, presentationTimeNs)
                         _latestFrame.value = DecodedVideoFrame(
                             token = target.token,
