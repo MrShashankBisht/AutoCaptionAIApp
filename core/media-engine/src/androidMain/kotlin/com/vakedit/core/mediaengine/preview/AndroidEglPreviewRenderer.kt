@@ -256,7 +256,7 @@ class AndroidEglPreviewRenderer(
         outputSizes[output.id] = output.widthPx to output.heightPx
         makeCurrent(eglSurface)
         GLES20.glViewport(0, 0, output.widthPx, output.heightPx)
-        GLES20.glClearColor(0.035f, 0.035f, 0.045f, 1f)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         check(EGL14.eglSwapBuffers(display, eglSurface)) {
             "Unable to present the initial EGL frame: ${eglError()}"
