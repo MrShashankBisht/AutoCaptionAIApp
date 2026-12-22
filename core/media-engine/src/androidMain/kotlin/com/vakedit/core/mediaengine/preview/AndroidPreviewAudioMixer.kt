@@ -99,29 +99,20 @@ class AndroidPreviewAudioMixer(
         }
     }
 
-    override fun play() {
-        scope.launch {
-            mutex.withLock {
-                if (released || isPlaying) return@withLock
-                if (preparedClips.isEmpty()) return@withLock
-                val track = ensureAudioTrack()
-                isPlaying = true
-                track.play()
-                playbackJob = scope.launch { writeAudioBlocks() }
-            }
-        }
+    override suspend fun play() = mutex.withLock {
+        if (released || isPlaying || preparedClips.isEmpty()) return@withLock
+        val track = ensureAudioTrack()
+        isPlaying = true
+        track.play()
+        playbackJob = scope.launch { writeAudioBlocks() }
     }
 
-    override fun pause() {
-        scope.launch {
-            mutex.withLock {
-                if (!isPlaying) return@withLock
-                isPlaying = false
-                stopPlaybackLoop()
-                audioTrack?.pause()
-                audioTrack?.flush()
-            }
-        }
+    override suspend fun pause() = mutex.withLock {
+        if (!isPlaying) return@withLock
+        isPlaying = false
+        stopPlaybackLoop()
+        audioTrack?.pause()
+        audioTrack?.flush()
     }
 
     override fun setMuted(muted: Boolean) {
