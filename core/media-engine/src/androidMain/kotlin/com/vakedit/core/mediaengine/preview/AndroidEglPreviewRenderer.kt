@@ -11,6 +11,7 @@ import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -274,7 +275,8 @@ class AndroidEglPreviewRenderer(
                             offsetYNorm = active.clip.offsetYNorm,
                             scale = active.clip.scale,
                             rotationDeg = active.clip.rotationDeg,
-                            opacity = active.clip.opacity
+                            opacity = active.clip.opacity,
+                            colorGrade = active.clip.colorGrade
                         )
                     }
                 }
@@ -289,7 +291,8 @@ class AndroidEglPreviewRenderer(
                             offsetYNorm = active.overlay.offsetYNorm,
                             scale = active.overlay.scale,
                             rotationDeg = active.overlay.rotationDeg,
-                            opacity = active.overlay.opacity
+                            opacity = active.overlay.opacity,
+                            colorGrade = active.overlay.colorGrade
                         )
                     }
                 }
@@ -352,7 +355,8 @@ class AndroidEglPreviewRenderer(
         offsetYNorm: Float,
         scale: Float,
         rotationDeg: Float,
-        opacity: Float
+        opacity: Float,
+        colorGrade: ProColorGrade
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -361,6 +365,13 @@ class AndroidEglPreviewRenderer(
         val matrixLocation = GLES20.glGetUniformLocation(textureProgram, "uTexMatrix")
         val transformLocation = GLES20.glGetUniformLocation(textureProgram, "uTransform")
         val opacityLocation = GLES20.glGetUniformLocation(textureProgram, "uOpacity")
+        val exposureLocation = GLES20.glGetUniformLocation(textureProgram, "uExposure")
+        val contrastLocation = GLES20.glGetUniformLocation(textureProgram, "uContrast")
+        val saturationLocation = GLES20.glGetUniformLocation(textureProgram, "uSaturation")
+        val temperatureLocation = GLES20.glGetUniformLocation(textureProgram, "uTemperature")
+        val tintLocation = GLES20.glGetUniformLocation(textureProgram, "uTint")
+        val highlightsLocation = GLES20.glGetUniformLocation(textureProgram, "uHighlights")
+        val shadowsLocation = GLES20.glGetUniformLocation(textureProgram, "uShadows")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
 
         vertexBuffer.position(0)
@@ -376,6 +387,13 @@ class AndroidEglPreviewRenderer(
         val transform = createTransformMatrix(offsetXNorm, offsetYNorm, scale, rotationDeg)
         GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0)
         GLES20.glUniform1f(opacityLocation, opacity.coerceIn(0f, 1f))
+        GLES20.glUniform1f(exposureLocation, colorGrade.exposure.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(contrastLocation, colorGrade.contrast.coerceIn(0.5f, 1.5f))
+        GLES20.glUniform1f(saturationLocation, colorGrade.saturation.coerceIn(0f, 2f))
+        GLES20.glUniform1f(temperatureLocation, colorGrade.temperature.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(tintLocation, colorGrade.tint.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(highlightsLocation, colorGrade.highlights.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(shadowsLocation, colorGrade.shadows.coerceIn(-1f, 1f))
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, target.textureId)
         GLES20.glUniform1i(samplerLocation, 0)
@@ -427,10 +445,28 @@ class AndroidEglPreviewRenderer(
             precision mediump float;
             uniform samplerExternalOES uTexture;
             uniform float uOpacity;
+            uniform float uExposure;
+            uniform float uContrast;
+            uniform float uSaturation;
+            uniform float uTemperature;
+            uniform float uTint;
+            uniform float uHighlights;
+            uniform float uShadows;
             varying vec2 vTexCoord;
             void main() {
-                vec4 color = texture2D(uTexture, vTexCoord);
-                gl_FragColor = vec4(color.rgb, color.a * uOpacity);
+                vec4 source = texture2D(uTexture, vTexCoord);
+                vec3 color = source.rgb * exp2(uExposure);
+                color = (color - 0.5) * uContrast + 0.5;
+                float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+                color = mix(vec3(luma), color, uSaturation);
+                color.r += uTemperature * 0.05;
+                color.b -= uTemperature * 0.05;
+                color.g += uTint * 0.04;
+                float shadowWeight = pow(1.0 - clamp(luma, 0.0, 1.0), 2.0);
+                float highlightWeight = pow(clamp(luma, 0.0, 1.0), 2.0);
+                color += vec3(uShadows * shadowWeight * 0.2);
+                color += vec3(uHighlights * highlightWeight * 0.2);
+                gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a * uOpacity);
             }
             """.trimIndent()
         )
