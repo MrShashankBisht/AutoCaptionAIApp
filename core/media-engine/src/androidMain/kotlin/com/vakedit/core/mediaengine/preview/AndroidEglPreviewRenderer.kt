@@ -193,11 +193,14 @@ class AndroidEglPreviewRenderer(
         target
     }
 
-    suspend fun destroyDecoderTarget(token: Long) = withContext(glDispatcher) {
+    suspend fun destroyDecoderTarget(token: Long) {
+        if (released) return
+        withContext(glDispatcher) {
         val target = decoderTargets.remove(token) ?: return@withContext
         makeCurrent(pbufferSurface)
         GLES20.glDeleteTextures(1, intArrayOf(target.textureId), 0)
         target.release()
+        }
     }
 
     override suspend fun attachOutput(output: PreviewOutputHandle) = withContext(glDispatcher) {
@@ -280,6 +283,9 @@ class AndroidEglPreviewRenderer(
                 EGL14.eglDestroySurface(display, surface)
             }
             windowSurfaces.clear()
+            if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
+                makeCurrent(pbufferSurface)
+            }
             decoderTargets.values.forEach { target ->
                 GLES20.glDeleteTextures(1, intArrayOf(target.textureId), 0)
                 target.release()
