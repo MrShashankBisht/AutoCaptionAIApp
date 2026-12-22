@@ -8,6 +8,7 @@ import com.vakedit.core.mediaengine.preview.AndroidEglPreviewRenderer
 import com.vakedit.core.mediaengine.preview.AndroidMediaCodecVideoDecoderFactory
 import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
 import com.vakedit.core.mediaengine.preview.VideoDecoderConfiguration
+import com.vakedit.core.mediaengine.preview.VideoDecoderSession
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -34,22 +35,23 @@ class AndroidMediaCodecVideoDecoderTest {
             assetResolver = OfflineAssetResolver(context, null),
             renderer = renderer
         )
-        var decoder: com.vakedit.core.mediaengine.preview.VideoDecoderSession? = null
+        var decoder: VideoDecoderSession? = null
 
         try {
             renderer.initialize()
-            decoder = factory.create(
+            val decoderSession = factory.create(
                 VideoDecoderConfiguration(
                     sourceUri = Uri.fromFile(sourceFile).toString(),
                     trimStartUs = 0L,
                     trimEndUs = 2_500_000L
                 )
             )
-            decoder.prepare()
-            decoder.start()
+            decoder = decoderSession
+            decoderSession.prepare()
+            decoderSession.start()
 
             val frame = withTimeout(15_000L) {
-                decoder.latestFrame.filterNotNull().first()
+                decoderSession.latestFrame.filterNotNull().first()
             }
             assertTrue(frame.width > 0)
             assertTrue(frame.height > 0)
