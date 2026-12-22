@@ -61,6 +61,7 @@ class AndroidEglPreviewRenderer(
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var config: EGLConfig? = null
     private val windowSurfaces = mutableMapOf<String, EGLSurface>()
+    private val outputSizes = mutableMapOf<String, Pair<Int, Int>>()
     private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
     private val nextDecoderToken = AtomicLong(1L)
@@ -221,6 +222,7 @@ class AndroidEglPreviewRenderer(
             "Unable to create EGL window surface for '${output.id}': ${eglError()}"
         }
         windowSurfaces[output.id] = eglSurface
+        outputSizes[output.id] = output.widthPx to output.heightPx
         makeCurrent(eglSurface)
         GLES20.glViewport(0, 0, output.widthPx, output.heightPx)
         GLES20.glClearColor(0.035f, 0.035f, 0.045f, 1f)
@@ -232,6 +234,7 @@ class AndroidEglPreviewRenderer(
 
     override suspend fun detachOutput(outputId: String) = withContext(glDispatcher) {
         val eglSurface = windowSurfaces.remove(outputId) ?: return@withContext
+        outputSizes.remove(outputId)
         if (display != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(
                 display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, context
@@ -255,8 +258,9 @@ class AndroidEglPreviewRenderer(
             }
         }
 
-        windowSurfaces.values.forEach { eglSurface ->
+        windowSurfaces.forEach { (outputId, eglSurface) ->
             makeCurrent(eglSurface)
+            outputSizes[outputId]?.let { (width, height) -> GLES20.glViewport(0, 0, width, height) }
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -308,6 +312,7 @@ class AndroidEglPreviewRenderer(
                 EGL14.eglDestroySurface(display, surface)
             }
             windowSurfaces.clear()
+            outputSizes.clear()
             if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
                 makeCurrent(pbufferSurface)
             }
