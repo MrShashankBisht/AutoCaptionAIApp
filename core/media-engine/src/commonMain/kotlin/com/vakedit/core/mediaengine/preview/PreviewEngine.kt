@@ -1,6 +1,8 @@
 package com.vakedit.core.mediaengine.preview
 
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.AspectRatio
+import com.vakedit.core.domain.model.CropMode
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -45,6 +47,8 @@ data class PreviewEngineState(
     val renderedFrames: Long = 0L,
     val droppedFrames: Long = 0L,
     val activeClipIds: List<String> = emptyList(),
+    val aspectRatio: AspectRatio = AspectRatio.RATIO_9_16,
+    val cropMode: CropMode = CropMode.CROP,
     val error: PreviewEngineError? = null
 )
 
