@@ -71,8 +71,8 @@ data class PreviewOutputHandle(
 interface PreviewAudioMixer {
     suspend fun configure(clips: List<AudioClip>)
     suspend fun seekTo(positionUs: Long)
-    fun play()
-    fun pause()
+    suspend fun play()
+    suspend fun pause()
     fun setMuted(muted: Boolean)
     suspend fun release()
 }
