@@ -29,13 +29,23 @@ import com.vakedit.core.mediaengine.picker.AndroidMediaPicker
 import com.vakedit.core.mediaengine.player.AndroidVideoPlayer
 import com.vakedit.core.mediaengine.preview.AndroidEglPreviewRenderer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
+import com.vakedit.core.mediaengine.preview.AndroidMediaCodecVideoDecoderFactory
+import com.vakedit.core.mediaengine.preview.VideoDecoderFactory
 import com.vakedit.core.mediaengine.preview.GpuPreviewRenderer
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 actual val platformMediaEngineModule: Module = module {
     single { AndroidPreviewOutputRegistry() }
-    factory<GpuPreviewRenderer> { AndroidEglPreviewRenderer(outputRegistry = get()) }
+    single { AndroidEglPreviewRenderer(outputRegistry = get()) }
+    single<GpuPreviewRenderer> { get<AndroidEglPreviewRenderer>() }
+    factory<VideoDecoderFactory> {
+        AndroidMediaCodecVideoDecoderFactory(
+            context = get(),
+            assetResolver = get(),
+            renderer = get()
+        )
+    }
 
     single {
         OfflineAssetResolver(
