@@ -473,7 +473,7 @@ class AndroidEglPreviewRenderer(
             if (released) return@withContext
             windowSurfaces.values.forEach { surface ->
                 EGL14.eglMakeCurrent(
-                    display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, context
+                    display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, eglContext
                 )
                 EGL14.eglDestroySurface(display, surface)
             }
