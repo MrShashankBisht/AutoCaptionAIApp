@@ -51,23 +51,22 @@ class AndroidPreviewAudioMixer(
         stopPlaybackLoop()
         audioTrack?.pause()
         audioTrack?.flush()
-        val prepared = clips.asSequence()
-            .filterNot { it.isHidden || it.isMuted }
-            .map { clip ->
-                val availableSourceMs = (clip.sourceDurationMs - clip.sourceStartMs)
-                    .coerceAtLeast(0L)
-                val decodeDurationMs = minOf(clip.durationMs, availableSourceMs)
-                val decoded = pcmDecoder.decodeTo16kMono(
-                    sourceUri = clip.assetPath,
-                    startMs = clip.sourceStartMs,
-                    durationMs = decodeDurationMs
-                ).getOrThrow()
-                PreparedAudioClip(
-                    clip = clip,
-                    samples48kMono = resampleTo48k(decoded.samples)
-                )
-            }
-            .toList()
+        val prepared = mutableListOf<PreparedAudioClip>()
+        for (clip in clips) {
+            if (clip.isHidden || clip.isMuted) continue
+            val availableSourceMs = (clip.sourceDurationMs - clip.sourceStartMs)
+                .coerceAtLeast(0L)
+            val decodeDurationMs = minOf(clip.durationMs, availableSourceMs)
+            val decoded = pcmDecoder.decodeTo16kMono(
+                sourceUri = clip.assetPath,
+                startMs = clip.sourceStartMs,
+                durationMs = decodeDurationMs
+            ).getOrThrow()
+            prepared += PreparedAudioClip(
+                clip = clip,
+                samples48kMono = resampleTo48k(decoded.samples)
+            )
+        }
         preparedClips = prepared
         if (preparedClips.isNotEmpty()) ensureAudioTrack()
         synchronized(clockLock) {
