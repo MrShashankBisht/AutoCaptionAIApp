@@ -388,7 +388,7 @@ class AndroidEglPreviewRenderer(
                             offsetYNorm = active.overlay.offsetYNorm,
                             scale = active.overlay.scale,
                             rotationDeg = active.overlay.rotationDeg,
-                            opacity = active.overlay.opacity,
+                            opacity = active.overlay.opacity * overlayFadeAlpha(active),
                             colorGrade = active.overlay.colorGrade,
                             lutFilter = active.overlay.lutFilter,
                             lutData = activeLuts[active.overlay.lutFilter],
@@ -482,6 +482,22 @@ class AndroidEglPreviewRenderer(
         glDispatcher.close()
     }
 
+
+    private fun overlayFadeAlpha(active: com.vakedit.core.mediaengine.timeline.ActiveVideoOverlay): Float {
+        val overlay = active.overlay
+        val fadeIn = if (overlay.fadeInMs > 0L) {
+            (active.timelineOffsetMs.toFloat() / overlay.fadeInMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val remainingMs = active.effectiveDurationMs - active.timelineOffsetMs
+        val fadeOut = if (overlay.fadeOutMs > 0L) {
+            (remainingMs.toFloat() / overlay.fadeOutMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        return minOf(fadeIn, fadeOut)
+    }
 
     private fun evaluateMask(mask: LayerMask, timeMs: Long): LayerMask {
         val keyframes = mask.keyframes.sortedBy { it.timeOffsetMs }
