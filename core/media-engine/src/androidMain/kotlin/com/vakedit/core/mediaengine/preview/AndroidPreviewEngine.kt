@@ -74,7 +74,7 @@ class AndroidPreviewEngine(
         this.project = project
         positionUs = 0L
         isPlaying = false
-        audioMixer.configure(project.audioClips)
+        audioMixer.configure(project)
         audioMixer.seekTo(positionUs)
         renderAt(positionUs, forceSeek = true)
     }
@@ -84,10 +84,10 @@ class AndroidPreviewEngine(
         if (this.project == null) {
             renderer.initialize()
         }
-        val previousAudioClips = this.project?.audioClips
+        val previousProject = this.project
         this.project = project
-        if (previousAudioClips != project.audioClips) {
-            audioMixer.configure(project.audioClips)
+        if (previousProject == null || audioConfigurationChanged(previousProject, project)) {
+            audioMixer.configure(project)
             audioMixer.seekTo(positionUs)
         }
         val durationUs = projectDurationUs(project)
@@ -369,6 +369,70 @@ class AndroidPreviewEngine(
         return evaluateSpeedCurve.interpolateSpeed(overlay.speedCurve, normalized)
     }
 
+    private fun audioConfigurationChanged(
+        previous: VideoProject,
+        updated: VideoProject
+    ): Boolean =
+        previous.audioClips != updated.audioClips ||
+            previous.clips.map { clip ->
+                ClipAudioSignature(
+                    id = clip.id,
+                    sourceUri = clip.sourceUri,
+                    trimStartMs = clip.trimStartMs,
+                    trimEndMs = clip.trimEndMs,
+                    timelineStartMs = clip.timelineStartMs,
+                    speedCurve = clip.speedCurve,
+                    volume = clip.volume,
+                    isMuted = clip.isMuted,
+                    isHidden = clip.isHidden,
+                    isReversed = clip.isReversed,
+                    reverseAudioMode = clip.reverseAudioMode,
+                    reversedCacheUri = clip.reversedCacheUri,
+                    isFreezeFrame = clip.isFreezeFrame
+                )
+            } != updated.clips.map { clip ->
+                ClipAudioSignature(
+                    id = clip.id,
+                    sourceUri = clip.sourceUri,
+                    trimStartMs = clip.trimStartMs,
+                    trimEndMs = clip.trimEndMs,
+                    timelineStartMs = clip.timelineStartMs,
+                    speedCurve = clip.speedCurve,
+                    volume = clip.volume,
+                    isMuted = clip.isMuted,
+                    isHidden = clip.isHidden,
+                    isReversed = clip.isReversed,
+                    reverseAudioMode = clip.reverseAudioMode,
+                    reversedCacheUri = clip.reversedCacheUri,
+                    isFreezeFrame = clip.isFreezeFrame
+                )
+            } ||
+            previous.videoOverlays.map { overlay ->
+                OverlayAudioSignature(
+                    id = overlay.id,
+                    sourceUri = overlay.sourceUri,
+                    trimStartMs = overlay.trimStartMs,
+                    trimEndMs = overlay.trimEndMs,
+                    timelineStartMs = overlay.timelineStartMs,
+                    speedCurve = overlay.speedCurve,
+                    volume = overlay.volume,
+                    isMuted = overlay.isMuted,
+                    isHidden = overlay.isHidden
+                )
+            } != updated.videoOverlays.map { overlay ->
+                OverlayAudioSignature(
+                    id = overlay.id,
+                    sourceUri = overlay.sourceUri,
+                    trimStartMs = overlay.trimStartMs,
+                    trimEndMs = overlay.trimEndMs,
+                    timelineStartMs = overlay.timelineStartMs,
+                    speedCurve = overlay.speedCurve,
+                    volume = overlay.volume,
+                    isMuted = overlay.isMuted,
+                    isHidden = overlay.isHidden
+                )
+            }
+
     private fun projectDurationUs(project: VideoProject): Long =
         evaluateSpeedCurve.totalProjectDurationMs(project) * 1_000L
 
@@ -413,6 +477,34 @@ class AndroidPreviewEngine(
         }
         decoders.clear()
     }
+
+    private data class ClipAudioSignature(
+        val id: String,
+        val sourceUri: String,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        val timelineStartMs: Long,
+        val speedCurve: List<com.vakedit.core.domain.model.SpeedPoint>,
+        val volume: Float,
+        val isMuted: Boolean,
+        val isHidden: Boolean,
+        val isReversed: Boolean,
+        val reverseAudioMode: com.vakedit.core.domain.model.ReverseAudioMode,
+        val reversedCacheUri: String?,
+        val isFreezeFrame: Boolean
+    )
+
+    private data class OverlayAudioSignature(
+        val id: String,
+        val sourceUri: String,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        val timelineStartMs: Long,
+        val speedCurve: List<com.vakedit.core.domain.model.SpeedPoint>,
+        val volume: Float,
+        val isMuted: Boolean,
+        val isHidden: Boolean
+    )
 
     private data class DecoderRequest(
         val id: String,
