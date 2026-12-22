@@ -5,6 +5,7 @@ import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 
 /**
@@ -24,7 +25,8 @@ data class TimelineFramePlan(
 data class ActiveVideoClip(
     val clip: VideoClip,
     val sourcePositionMs: Long,
-    val timelineOffsetMs: Long
+    val timelineOffsetMs: Long,
+    val transitionProgress: Float = 0f
 )
 
 data class ActiveVideoOverlay(
