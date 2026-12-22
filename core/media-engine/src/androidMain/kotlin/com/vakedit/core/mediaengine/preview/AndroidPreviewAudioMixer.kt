@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.AudioDuckingConfig
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.ReverseAudioMode
@@ -38,6 +39,8 @@ class AndroidPreviewAudioMixer(
     private val mutex = Mutex()
     private val clockLock = Any()
     private var preparedTracks: List<PreparedAudioTrack> = emptyList()
+    private var duckingConfig = AudioDuckingConfig()
+    private var duckingEnvelope = 1f
     private var audioTrack: AudioTrack? = null
     private var playbackJob: Job? = null
     @Volatile
@@ -58,6 +61,8 @@ class AndroidPreviewAudioMixer(
         audioTrack?.flush()
 
         val prepared = mutableListOf<PreparedAudioTrack>()
+        duckingConfig = project.audioDucking
+        duckingEnvelope = 1f
 
         project.audioClips.forEach { clip ->
             if (clip.isHidden || clip.isMuted) return@forEach
@@ -80,7 +85,9 @@ class AndroidPreviewAudioMixer(
                     volumeAt(clip.volume, keyframes, timelineMs - clip.startMs)
                 },
                 fadeInMs = clip.fadeInMs,
-                fadeOutMs = clip.fadeOutMs
+                fadeOutMs = clip.fadeOutMs,
+                isVoiceover = clip.isVoiceover,
+                duckingTarget = clip.duckingTarget
             )
         }
 
@@ -122,7 +129,9 @@ class AndroidPreviewAudioMixer(
                 },
                 volumeAtTimelineMs = { clip.volume },
                 fadeInMs = 0L,
-                fadeOutMs = 0L
+                fadeOutMs = 0L,
+                isVoiceover = false,
+                duckingTarget = true
             )
         }
 
@@ -153,7 +162,9 @@ class AndroidPreviewAudioMixer(
                 },
                 volumeAtTimelineMs = { overlay.volume },
                 fadeInMs = overlay.fadeInMs,
-                fadeOutMs = overlay.fadeOutMs
+                fadeOutMs = overlay.fadeOutMs,
+                isVoiceover = false,
+                duckingTarget = true
             )
         }
 
@@ -261,52 +272,85 @@ class AndroidPreviewAudioMixer(
         output.fill(0f)
         if (isMuted) return
 
-        preparedTracks.forEach { track ->
-            var cachedTimelineMs = Long.MIN_VALUE
-            var cachedSourceOffsetMs = 0L
-            var cachedSourceSpeed = 1f
-            var cachedGain = 0f
-            for (frame in 0 until BLOCK_FRAMES) {
-                val timelineUs = blockStartUs + frame * 1_000_000L / OUTPUT_SAMPLE_RATE
-                val timelineMs = timelineUs / 1_000L
-                if (timelineMs < track.timelineStartMs || timelineMs >= track.timelineEndMs) continue
+        val cursors = preparedTracks.map(::TrackCursor)
+        val duckGain = Math.pow(
+            10.0,
+            duckingConfig.strengthDb.coerceAtMost(0f).toDouble() / 20.0
+        ).toFloat().coerceIn(0f, 1f)
 
-                if (timelineMs != cachedTimelineMs) {
-                    cachedTimelineMs = timelineMs
-                    cachedSourceOffsetMs = track.sourceOffsetAtTimelineMs(timelineMs).coerceAtLeast(0L)
-                    cachedSourceSpeed = track.sourceSpeedAtSourceOffsetMs(cachedSourceOffsetMs).coerceIn(0.125f, 8f)
-                    cachedGain = track.volumeAtTimelineMs(timelineMs).coerceIn(0f, 1f)
-                    val clipOffsetMs = timelineMs - track.timelineStartMs
-                    if (track.fadeInMs > 0L && clipOffsetMs < track.fadeInMs) {
-                        cachedGain *= (clipOffsetMs.toFloat() / track.fadeInMs.toFloat())
-                            .coerceIn(0f, 1f)
-                    }
-                    val remainingMs = track.timelineEndMs - timelineMs
-                    if (track.fadeOutMs > 0L && remainingMs < track.fadeOutMs) {
-                        cachedGain *= (remainingMs.toFloat() / track.fadeOutMs.toFloat())
-                            .coerceIn(0f, 1f)
-                    }
-                }
-
-                val subMillisecondUs = timelineUs % 1_000L
-                val sourceOffsetUs = cachedSourceOffsetMs * 1_000L +
-                    (subMillisecondUs * cachedSourceSpeed).toLong()
-                val sourcePosition = sourceOffsetUs * INPUT_SAMPLE_RATE.toDouble() / 1_000_000.0
-                val sourceIndex = sourcePosition.toInt()
-                if (sourceIndex !in track.samples16kMono.indices) continue
-                val nextIndex = (sourceIndex + 1).coerceAtMost(track.samples16kMono.lastIndex)
-                val fraction = (sourcePosition - sourceIndex).toFloat()
-                val sourceSample = track.samples16kMono[sourceIndex] * (1f - fraction) +
-                    track.samples16kMono[nextIndex] * fraction
-                val sample = sourceSample * cachedGain
-                val outputIndex = frame * CHANNEL_COUNT
-                output[outputIndex] += sample
-                output[outputIndex + 1] += sample
+        for (frame in 0 until BLOCK_FRAMES) {
+            val timelineUs = blockStartUs + frame * 1_000_000L / OUTPUT_SAMPLE_RATE
+            val voiceoverActive = duckingConfig.enabled && cursors.any { cursor ->
+                cursor.track.isVoiceover && kotlin.math.abs(cursor.sampleAt(timelineUs)) >= VOICE_ACTIVITY_THRESHOLD
             }
-        }
+            val targetDuckingGain = if (voiceoverActive) duckGain else 1f
+            if (duckingConfig.enabled) {
+                val timeConstantMs = if (targetDuckingGain < duckingEnvelope) {
+                    duckingConfig.attackMs
+                } else {
+                    duckingConfig.releaseMs
+                }.coerceAtLeast(1L)
+                val frameDurationMs = 1_000f / OUTPUT_SAMPLE_RATE.toFloat()
+                val smoothing = (1.0 - kotlin.math.exp(-frameDurationMs / timeConstantMs.toFloat()))
+                    .toFloat()
+                duckingEnvelope += (targetDuckingGain - duckingEnvelope) * smoothing
+            } else {
+                duckingEnvelope = 1f
+            }
 
-        for (index in output.indices) {
-            output[index] = output[index].coerceIn(-1f, 1f)
+            var mixedSample = 0f
+            cursors.forEach { cursor ->
+                var sample = cursor.sampleAt(timelineUs)
+                if (cursor.track.duckingTarget && !cursor.track.isVoiceover) {
+                    sample *= duckingEnvelope
+                }
+                mixedSample += sample
+            }
+            val outputIndex = frame * CHANNEL_COUNT
+            output[outputIndex] = mixedSample.coerceIn(-1f, 1f)
+            output[outputIndex + 1] = mixedSample.coerceIn(-1f, 1f)
+        }
+    }
+
+    private inner class TrackCursor(val track: PreparedAudioTrack) {
+        private var cachedTimelineMs = Long.MIN_VALUE
+        private var cachedSourceOffsetMs = 0L
+        private var cachedSourceSpeed = 1f
+        private var cachedGain = 0f
+
+        fun sampleAt(timelineUs: Long): Float {
+            val timelineMs = timelineUs / 1_000L
+            if (timelineMs < track.timelineStartMs || timelineMs >= track.timelineEndMs) return 0f
+
+            if (timelineMs != cachedTimelineMs) {
+                cachedTimelineMs = timelineMs
+                cachedSourceOffsetMs = track.sourceOffsetAtTimelineMs(timelineMs).coerceAtLeast(0L)
+                cachedSourceSpeed = track.sourceSpeedAtSourceOffsetMs(cachedSourceOffsetMs)
+                    .coerceIn(0.125f, 8f)
+                cachedGain = track.volumeAtTimelineMs(timelineMs).coerceIn(0f, 1f)
+                val clipOffsetMs = timelineMs - track.timelineStartMs
+                if (track.fadeInMs > 0L && clipOffsetMs < track.fadeInMs) {
+                    cachedGain *= (clipOffsetMs.toFloat() / track.fadeInMs.toFloat())
+                        .coerceIn(0f, 1f)
+                }
+                val remainingMs = track.timelineEndMs - timelineMs
+                if (track.fadeOutMs > 0L && remainingMs < track.fadeOutMs) {
+                    cachedGain *= (remainingMs.toFloat() / track.fadeOutMs.toFloat())
+                        .coerceIn(0f, 1f)
+                }
+            }
+
+            val subMillisecondUs = timelineUs % 1_000L
+            val sourceOffsetUs = cachedSourceOffsetMs * 1_000L +
+                (subMillisecondUs * cachedSourceSpeed).toLong()
+            val sourcePosition = sourceOffsetUs * INPUT_SAMPLE_RATE.toDouble() / 1_000_000.0
+            val sourceIndex = sourcePosition.toInt()
+            if (sourceIndex !in track.samples16kMono.indices) return 0f
+            val nextIndex = (sourceIndex + 1).coerceAtMost(track.samples16kMono.lastIndex)
+            val fraction = (sourcePosition - sourceIndex).toFloat()
+            val sourceSample = track.samples16kMono[sourceIndex] * (1f - fraction) +
+                track.samples16kMono[nextIndex] * fraction
+            return sourceSample * cachedGain
         }
     }
 
@@ -378,7 +422,9 @@ class AndroidPreviewAudioMixer(
         val sourceSpeedAtSourceOffsetMs: (Long) -> Float,
         val volumeAtTimelineMs: (Long) -> Float,
         val fadeInMs: Long,
-        val fadeOutMs: Long
+        val fadeOutMs: Long,
+        val isVoiceover: Boolean,
+        val duckingTarget: Boolean
     )
 
     private companion object {
@@ -387,6 +433,7 @@ class AndroidPreviewAudioMixer(
         const val OUTPUT_SAMPLE_RATE = 48_000
         const val CHANNEL_COUNT = 2
         const val BLOCK_FRAMES = 960
+        const val VOICE_ACTIVITY_THRESHOLD = 0.02f
         const val BLOCK_DURATION_US = BLOCK_FRAMES * 1_000_000L / OUTPUT_SAMPLE_RATE
     }
 }
