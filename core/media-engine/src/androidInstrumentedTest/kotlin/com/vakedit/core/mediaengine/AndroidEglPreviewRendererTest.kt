@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vakedit.core.mediaengine.preview.AndroidEglPreviewRenderer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
 import com.vakedit.core.mediaengine.preview.PreviewOutputHandle
+import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,7 +17,7 @@ class AndroidEglPreviewRendererTest {
 
     @Test
     fun attachesRendersAndDetachesAnAndroidSurface() = runBlocking {
-        val texture = SurfaceTexture(0).apply {
+        val texture = SurfaceTexture(false).apply {
             setDefaultBufferSize(640, 360)
         }
         val surface = Surface(texture)
@@ -33,7 +34,7 @@ class AndroidEglPreviewRendererTest {
             renderer.initialize()
             renderer.attachOutput(output)
             renderer.render(
-                plan = com.vakedit.core.mediaengine.timeline.TimelineFramePlan(
+                plan = TimelineFramePlan(
                     positionMs = 0L,
                     primaryVideo = null,
                     videoOverlays = emptyList(),
