@@ -1,6 +1,5 @@
 package com.vakedit.core.mediaengine.preview
 
-import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -13,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +27,6 @@ import kotlin.math.roundToInt
  * with the preview coordinator.
  */
 class AndroidPreviewAudioMixer(
-    private val context: Context,
     private val pcmDecoder: AndroidPcmDecoder
 ) : PreviewAudioMixer {
 
@@ -48,6 +47,8 @@ class AndroidPreviewAudioMixer(
 
     override suspend fun configure(clips: List<AudioClip>) = mutex.withLock {
         check(!released) { "Audio mixer has been released" }
+        val wasPlaying = isPlaying
+        isPlaying = false
         stopPlaybackLoop()
         val prepared = clips.asSequence()
             .filterNot { it.isHidden || it.isMuted }
@@ -72,17 +73,29 @@ class AndroidPreviewAudioMixer(
             positionUs = 0L
             positionRevision += 1L
         }
+        if (wasPlaying && preparedClips.isNotEmpty()) {
+            isPlaying = true
+            ensureAudioTrack().play()
+            playbackJob = scope.launch { writeAudioBlocks() }
+        }
     }
 
     override suspend fun seekTo(positionUs: Long) = mutex.withLock {
         check(!released) { "Audio mixer has been released" }
+        val resumeAfterSeek = isPlaying
+        isPlaying = false
+        stopPlaybackLoop()
         synchronized(clockLock) {
             this.positionUs = positionUs.coerceAtLeast(0L)
             positionRevision += 1L
         }
         audioTrack?.pause()
         audioTrack?.flush()
-        if (isPlaying) audioTrack?.play()
+        if (resumeAfterSeek) {
+            isPlaying = true
+            audioTrack?.play()
+            playbackJob = scope.launch { writeAudioBlocks() }
+        }
     }
 
     override fun play() {
@@ -134,14 +147,14 @@ class AndroidPreviewAudioMixer(
 
     private suspend fun writeAudioBlocks() {
         val output = FloatArray(BLOCK_FRAMES * CHANNEL_COUNT)
-        while (isPlaying && scope.isActive) {
+        while (isPlaying && currentCoroutineContext().isActive) {
             val (blockStartUs, revision) = synchronized(clockLock) {
                 positionUs to positionRevision
             }
             mixBlock(blockStartUs, output)
             var offset = 0
             val track = audioTrack ?: return
-            while (offset < output.size && isPlaying && scope.isActive) {
+            while (offset < output.size && isPlaying && currentCoroutineContext().isActive) {
                 val written = track.write(
                     output,
                     offset,
@@ -171,7 +184,7 @@ class AndroidPreviewAudioMixer(
             val clip = prepared.clip
             val samples = prepared.samples48kMono
             for (frame in 0 until BLOCK_FRAMES) {
-                val timelineUs = blockStartUs + frame * FRAME_DURATION_US
+                val timelineUs = blockStartUs + frame * 1_000_000L / OUTPUT_SAMPLE_RATE
                 val timelineMs = timelineUs / 1_000L
                 if (timelineMs < clip.startMs || timelineMs >= clip.endMs) continue
 
@@ -231,8 +244,8 @@ class AndroidPreviewAudioMixer(
             }
     }
 
-    private fun stopPlaybackLoop() {
-        playbackJob?.cancel()
+    private suspend fun stopPlaybackLoop() {
+        playbackJob?.cancelAndJoin()
         playbackJob = null
     }
 
@@ -264,7 +277,6 @@ class AndroidPreviewAudioMixer(
         const val OUTPUT_SAMPLE_RATE = 48_000
         const val CHANNEL_COUNT = 2
         const val BLOCK_FRAMES = 960
-        const val FRAME_DURATION_US = 1_000_000L / OUTPUT_SAMPLE_RATE
-        const val BLOCK_DURATION_US = BLOCK_FRAMES * FRAME_DURATION_US
+        const val BLOCK_DURATION_US = BLOCK_FRAMES * 1_000_000L / OUTPUT_SAMPLE_RATE
     }
 }
