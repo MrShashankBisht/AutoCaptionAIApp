@@ -23,7 +23,6 @@ import com.vakedit.core.domain.model.VideoEffectType
 import com.vakedit.core.domain.model.ChromaKeyConfig
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
-import com.vakedit.core.domain.model.MaskKeyframe
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
