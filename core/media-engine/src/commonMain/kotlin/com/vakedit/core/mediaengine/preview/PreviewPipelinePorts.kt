@@ -1,6 +1,6 @@
 package com.vakedit.core.mediaengine.preview
 
-import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.flow.StateFlow
 
@@ -69,7 +69,7 @@ data class PreviewOutputHandle(
 
 /** Audio engine contract kept separate from video decoding and GPU rendering. */
 interface PreviewAudioMixer {
-    suspend fun configure(clips: List<AudioClip>)
+    suspend fun configure(project: VideoProject)
     suspend fun seekTo(positionUs: Long)
     suspend fun play()
     suspend fun pause()
