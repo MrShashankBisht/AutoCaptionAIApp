@@ -1,7 +1,6 @@
 package com.vakedit.core.mediaengine.preview
 
 import android.content.Context
-import android.net.Uri
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
@@ -217,7 +216,7 @@ class AndroidPreviewEngine(
 
     private fun resetClockAnchor() {
         clockAnchorPositionUs = positionUs
-        clockAnchorNanos = SystemClock.elapsedRealtimeNanos()
+        clockAnchorNanos = System.nanoTime()
     }
 
     private suspend fun renderAt(positionUs: Long, forceSeek: Boolean) {
