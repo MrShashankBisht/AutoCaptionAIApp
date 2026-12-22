@@ -65,6 +65,18 @@ class AndroidEglPreviewRenderer(
     private val decoderTargets = mutableMapOf<Long, AndroidDecodedFrameTarget>()
     private val nextDecoderToken = AtomicLong(1L)
     private var textureProgram = 0
+    private val vertexBuffer: FloatBuffer = ByteBuffer.allocateDirect(16 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+        .apply {
+            put(floatArrayOf(
+                -1f, -1f, 0f, 1f,
+                 1f, -1f, 1f, 1f,
+                -1f,  1f, 0f, 0f,
+                 1f,  1f, 1f, 0f
+            ))
+            position(0)
+        }
     private var initialized = false
     @Volatile
     private var released = false
@@ -300,25 +312,18 @@ class AndroidEglPreviewRenderer(
 
     private fun drawExternalTexture(target: AndroidDecodedFrameTarget) {
         GLES20.glUseProgram(textureProgram)
-        val vertices = floatBuffer(
-            floatArrayOf(
-                -1f, -1f, 0f, 1f,
-                 1f, -1f, 1f, 1f,
-                -1f,  1f, 0f, 0f,
-                 1f,  1f, 1f, 0f
-            )
-        )
+        vertexBuffer.position(0)
         val positionLocation = GLES20.glGetAttribLocation(textureProgram, "aPosition")
         val texCoordLocation = GLES20.glGetAttribLocation(textureProgram, "aTexCoord")
         val matrixLocation = GLES20.glGetUniformLocation(textureProgram, "uTexMatrix")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
 
-        vertices.position(0)
+        vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(positionLocation)
-        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertices)
-        vertices.position(2)
+        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+        vertexBuffer.position(2)
         GLES20.glEnableVertexAttribArray(texCoordLocation)
-        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
 
         val textureMatrix = FloatArray(16)
         target.surfaceTexture.getTransformMatrix(textureMatrix)
@@ -332,15 +337,6 @@ class AndroidEglPreviewRenderer(
         GLES20.glDisableVertexAttribArray(texCoordLocation)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
     }
-
-    private fun floatBuffer(values: FloatArray): FloatBuffer =
-        ByteBuffer.allocateDirect(values.size * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(values)
-                position(0)
-            }
 
     private fun createExternalTextureProgram(): Int {
         val vertexShader = compileShader(
