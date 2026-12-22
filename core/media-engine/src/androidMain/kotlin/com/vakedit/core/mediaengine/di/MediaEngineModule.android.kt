@@ -28,17 +28,21 @@ import com.vakedit.core.mediaengine.lut.AndroidLutEffectFactory
 import com.vakedit.core.mediaengine.picker.AndroidMediaPicker
 import com.vakedit.core.mediaengine.player.AndroidVideoPlayer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
+import com.vakedit.core.mediaengine.preview.AndroidPreviewAudioMixer
+import com.vakedit.core.mediaengine.preview.PreviewAudioMixer
 import com.vakedit.core.mediaengine.preview.AndroidPreviewOutputRegistry
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 actual val platformMediaEngineModule: Module = module {
     single { AndroidPreviewOutputRegistry() }
+    factory<PreviewAudioMixer> { AndroidPreviewAudioMixer(pcmDecoder = get()) }
     factory<com.vakedit.core.mediaengine.preview.PreviewEngine> {
         AndroidPreviewEngine(
             context = get(),
             assetResolver = get(),
-            outputRegistry = get()
+            outputRegistry = get(),
+            audioMixer = get()
         )
     }
 
