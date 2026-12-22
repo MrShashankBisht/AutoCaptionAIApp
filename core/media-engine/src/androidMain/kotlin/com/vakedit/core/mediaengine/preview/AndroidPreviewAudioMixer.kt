@@ -54,7 +54,6 @@ class AndroidPreviewAudioMixer(
 
     override suspend fun configure(project: VideoProject) = mutex.withLock {
         check(!released) { "Audio mixer has been released" }
-        val wasPlaying = isPlaying
         isPlaying = false
         stopPlaybackLoop()
         audioTrack?.pause()
@@ -173,11 +172,6 @@ class AndroidPreviewAudioMixer(
         synchronized(clockLock) {
             positionUs = 0L
             positionRevision += 1L
-        }
-        if (wasPlaying && preparedTracks.isNotEmpty()) {
-            isPlaying = true
-            ensureAudioTrack().play()
-            playbackJob = scope.launch { writeAudioBlocks() }
         }
     }
 
