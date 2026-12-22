@@ -439,8 +439,22 @@ class AndroidPreviewEngine(
                 )
             }
 
-    private fun projectDurationUs(project: VideoProject): Long =
-        evaluateSpeedCurve.totalProjectDurationMs(project) * 1_000L
+    private fun projectDurationUs(project: VideoProject): Long {
+        val primaryDurationMs = evaluateSpeedCurve.totalProjectDurationMs(project)
+        val overlayDurationMs = project.videoOverlays.maxOfOrNull { overlay ->
+            overlay.timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+        } ?: 0L
+        val audioDurationMs = project.audioClips.maxOfOrNull { it.endMs } ?: 0L
+        val textDurationMs = project.textLayers.maxOfOrNull { it.endMs } ?: 0L
+        val stickerDurationMs = project.stickerLayers.maxOfOrNull { it.endMs } ?: 0L
+        return maxOf(
+            primaryDurationMs,
+            overlayDurationMs,
+            audioDurationMs,
+            textDurationMs,
+            stickerDurationMs
+        ) * 1_000L
+    }
 
     private fun publishState(
         plan: TimelineFramePlan? = null,
