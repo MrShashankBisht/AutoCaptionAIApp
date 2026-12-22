@@ -18,6 +18,8 @@ import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.BlendMode
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.VideoEffectInstance
+import com.vakedit.core.domain.model.VideoEffectType
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
@@ -366,7 +368,9 @@ class AndroidEglPreviewRenderer(
                             mask = active.clip.mask,
                             outputWidth = outputWidth,
                             outputHeight = outputHeight,
-                            cropMode = plan.cropMode
+                            cropMode = plan.cropMode,
+                            effects = active.clip.effects,
+                            effectTimeMs = active.timelineOffsetMs
                         )
                     }
                 }
@@ -390,7 +394,9 @@ class AndroidEglPreviewRenderer(
                             mask = active.overlay.mask,
                             outputWidth = outputWidth,
                             outputHeight = outputHeight,
-                            cropMode = plan.cropMode
+                            cropMode = plan.cropMode,
+                            effects = active.overlay.effects,
+                            effectTimeMs = active.timelineOffsetMs
                         )
                     }
                 }
@@ -474,6 +480,43 @@ class AndroidEglPreviewRenderer(
     }
 
 
+    private fun resolveEffectSettings(effects: List<VideoEffectInstance>): EffectSettings {
+        fun intensity(type: VideoEffectType): Float =
+            effects.filter { it.type == type }.maxOfOrNull { it.intensity }?.coerceIn(0f, 1f) ?: 0f
+        val speed = effects.maxOfOrNull { it.speed }?.coerceIn(0.1f, 8f) ?: 1f
+        return EffectSettings(
+            cameraShake = intensity(VideoEffectType.CAMERA_SHAKE),
+            zoomShake = intensity(VideoEffectType.ZOOM_SHAKE),
+            handheld = intensity(VideoEffectType.HANDHELD),
+            filmGrain = intensity(VideoEffectType.FILM_GRAIN),
+            vhs = intensity(VideoEffectType.VHS_RETRO),
+            lightLeaks = intensity(VideoEffectType.LIGHT_LEAKS),
+            chromaticAberration = intensity(VideoEffectType.CHROMATIC_ABERRATION),
+            blur = intensity(VideoEffectType.BLUR),
+            bokeh = intensity(VideoEffectType.BOKEH),
+            glow = intensity(VideoEffectType.GLOW),
+            edgeFlash = intensity(VideoEffectType.EDGE_FLASH),
+            glitch = intensity(VideoEffectType.GLITCH),
+            speed = speed
+        )
+    }
+
+    private data class EffectSettings(
+        val cameraShake: Float,
+        val zoomShake: Float,
+        val handheld: Float,
+        val filmGrain: Float,
+        val vhs: Float,
+        val lightLeaks: Float,
+        val chromaticAberration: Float,
+        val blur: Float,
+        val bokeh: Float,
+        val glow: Float,
+        val edgeFlash: Float,
+        val glitch: Float,
+        val speed: Float
+    )
+
     private fun setBlendMode(blendMode: BlendMode) {
         when (blendMode) {
             BlendMode.MULTIPLY -> {
@@ -513,7 +556,9 @@ class AndroidEglPreviewRenderer(
         mask: LayerMask,
         outputWidth: Int,
         outputHeight: Int,
-        cropMode: CropMode
+        cropMode: CropMode,
+        effects: List<VideoEffectInstance>,
+        effectTimeMs: Long
     ) {
         GLES20.glUseProgram(textureProgram)
         vertexBuffer.position(0)
@@ -536,6 +581,17 @@ class AndroidEglPreviewRenderer(
         val liftLocation = GLES20.glGetUniformLocation(textureProgram, "uLift")
         val gammaLocation = GLES20.glGetUniformLocation(textureProgram, "uGamma")
         val gainLocation = GLES20.glGetUniformLocation(textureProgram, "uGain")
+        val filmGrainLocation = GLES20.glGetUniformLocation(textureProgram, "uFilmGrain")
+        val vhsLocation = GLES20.glGetUniformLocation(textureProgram, "uVhs")
+        val lightLeaksLocation = GLES20.glGetUniformLocation(textureProgram, "uLightLeaks")
+        val chromaticLocation = GLES20.glGetUniformLocation(textureProgram, "uChromaticAberration")
+        val blurLocation = GLES20.glGetUniformLocation(textureProgram, "uBlur")
+        val glowLocation = GLES20.glGetUniformLocation(textureProgram, "uGlow")
+        val edgeFlashLocation = GLES20.glGetUniformLocation(textureProgram, "uEdgeFlash")
+        val glitchLocation = GLES20.glGetUniformLocation(textureProgram, "uGlitch")
+        val bokehLocation = GLES20.glGetUniformLocation(textureProgram, "uBokeh")
+        val effectTimeLocation = GLES20.glGetUniformLocation(textureProgram, "uEffectTime")
+        val effectSpeedLocation = GLES20.glGetUniformLocation(textureProgram, "uEffectSpeed")
         val samplerLocation = GLES20.glGetUniformLocation(textureProgram, "uTexture")
         val lutSamplerLocation = GLES20.glGetUniformLocation(textureProgram, "uLut")
         val lutSizeLocation = GLES20.glGetUniformLocation(textureProgram, "uLutSize")
@@ -590,12 +646,22 @@ class AndroidEglPreviewRenderer(
         )
         val combinedTextureMatrix = multiplyMatrices(textureMatrix, cropMatrix)
         GLES20.glUniformMatrix4fv(matrixLocation, 1, false, combinedTextureMatrix, 0)
+        val effectSettings = resolveEffectSettings(effects)
+        val effectTimeSeconds = effectTimeMs / 1_000f
+        val shakeX = kotlin.math.sin(effectTimeSeconds * 7f * effectSettings.speed) *
+            effectSettings.cameraShake * 0.015f
+        val shakeY = kotlin.math.cos(effectTimeSeconds * 9f * effectSettings.speed) *
+            (effectSettings.cameraShake + effectSettings.handheld) * 0.012f
+        val shakeRotation = kotlin.math.sin(effectTimeSeconds * 5f * effectSettings.speed) *
+            effectSettings.handheld * 1.2f
+        val zoomPulse = 1f + kotlin.math.sin(effectTimeSeconds * 8f * effectSettings.speed) *
+            effectSettings.zoomShake * 0.035f
         val transform = createTransformMatrix(
-            offsetXNorm,
-            offsetYNorm,
-            scale * geometryScaleX,
-            scale * geometryScaleY,
-            rotationDeg
+            offsetXNorm + shakeX,
+            offsetYNorm + shakeY,
+            scale * geometryScaleX * zoomPulse,
+            scale * geometryScaleY * zoomPulse,
+            rotationDeg + shakeRotation
         )
         GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0)
         GLES20.glUniform1f(opacityLocation, opacity.coerceIn(0f, 1f))
@@ -628,6 +694,17 @@ class AndroidEglPreviewRenderer(
             colorGrade.colorWheels.gainG,
             colorGrade.colorWheels.gainB
         )
+        GLES20.glUniform1f(filmGrainLocation, effectSettings.filmGrain)
+        GLES20.glUniform1f(vhsLocation, effectSettings.vhs)
+        GLES20.glUniform1f(lightLeaksLocation, effectSettings.lightLeaks)
+        GLES20.glUniform1f(chromaticLocation, effectSettings.chromaticAberration)
+        GLES20.glUniform1f(blurLocation, effectSettings.blur)
+        GLES20.glUniform1f(glowLocation, effectSettings.glow)
+        GLES20.glUniform1f(edgeFlashLocation, effectSettings.edgeFlash)
+        GLES20.glUniform1f(glitchLocation, effectSettings.glitch)
+        GLES20.glUniform1f(bokehLocation, effectSettings.bokeh)
+        GLES20.glUniform1f(effectTimeLocation, effectTimeSeconds)
+        GLES20.glUniform1f(effectSpeedLocation, effectSettings.speed)
         GLES20.glUniform1f(maskShapeLocation, mask.shape.ordinal.toFloat())
         GLES20.glUniform1f(maskFeatherLocation, mask.feather.coerceIn(0f, 0.5f))
         GLES20.glUniform1f(maskScaleLocation, mask.scale.coerceIn(0.01f, 2f))
@@ -989,6 +1066,17 @@ class AndroidEglPreviewRenderer(
             uniform vec3 uLift;
             uniform vec3 uGamma;
             uniform vec3 uGain;
+            uniform float uFilmGrain;
+            uniform float uVhs;
+            uniform float uLightLeaks;
+            uniform float uChromaticAberration;
+            uniform float uBlur;
+            uniform float uGlow;
+            uniform float uEdgeFlash;
+            uniform float uGlitch;
+            uniform float uBokeh;
+            uniform float uEffectTime;
+            uniform float uEffectSpeed;
             uniform sampler2D uLut;
             uniform float uLutSize;
             uniform float uLutIntensity;
@@ -1050,8 +1138,28 @@ class AndroidEglPreviewRenderer(
                 return uMaskInvert > 0.5 ? 1.0 - alpha : alpha;
             }
             void main() {
-                vec4 source = texture2D(uTexture, vTexCoord);
+                vec2 sampleUv = vTexCoord;
+                if (uGlitch > 0.001) {
+                    float glitchBand = step(0.96, fract(vTexCoord.y * 27.0 + uEffectTime * uEffectSpeed * 3.0));
+                    sampleUv.x += (glitchBand * 2.0 - 1.0) * uGlitch * 0.035;
+                }
+                vec4 source = texture2D(uTexture, sampleUv);
                 vec3 color = source.rgb * exp2(uExposure);
+                if (uChromaticAberration > 0.001) {
+                    vec2 chromaticOffset = (sampleUv - 0.5) * uChromaticAberration * 0.018;
+                    color.r = texture2D(uTexture, sampleUv + chromaticOffset).r;
+                    color.b = texture2D(uTexture, sampleUv - chromaticOffset).b;
+                }
+                if (uBlur > 0.001) {
+                    vec2 blurPixel = (1.0 / max(uTextureSize, vec2(1.0))) * (1.0 + uBlur * 3.0);
+                    vec3 blurColor = (
+                        texture2D(uTexture, sampleUv + vec2(blurPixel.x, 0.0)).rgb +
+                        texture2D(uTexture, sampleUv - vec2(blurPixel.x, 0.0)).rgb +
+                        texture2D(uTexture, sampleUv + vec2(0.0, blurPixel.y)).rgb +
+                        texture2D(uTexture, sampleUv - vec2(0.0, blurPixel.y)).rgb
+                    ) * 0.25;
+                    color = mix(color, blurColor, uBlur);
+                }
                 if (uSharpen > 0.001) {
                     vec2 pixel = 1.0 / max(uTextureSize, vec2(1.0));
                     vec3 blur = (
@@ -1080,6 +1188,32 @@ class AndroidEglPreviewRenderer(
                 float vignetteDistance = distance(vTexCoord, vec2(0.5));
                 float vignetteFactor = 1.0 - uVignette * smoothstep(0.25, 0.75, vignetteDistance);
                 color *= vignetteFactor;
+                if (uGlow > 0.001) {
+                    vec3 bright = max(color - vec3(0.65), 0.0);
+                    color += bright * uGlow * 1.5;
+                }
+                if (uFilmGrain > 0.001) {
+                    float noise = fract(sin(dot(vTexCoord * (uEffectTime + 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+                    color += (noise - 0.5) * uFilmGrain * 0.12;
+                }
+                if (uVhs > 0.001) {
+                    float scanline = 0.5 + 0.5 * sin(vTexCoord.y * uTextureSize.y * 3.14159);
+                    color *= 1.0 - scanline * uVhs * 0.08;
+                    color.r += uVhs * 0.015;
+                }
+                if (uLightLeaks > 0.001) {
+                    float leak = smoothstep(0.55, 1.0, vTexCoord.x) * (1.0 - vTexCoord.y);
+                    color += vec3(1.0, 0.42, 0.12) * leak * uLightLeaks * 0.22;
+                }
+                if (uEdgeFlash > 0.001) {
+                    float edge = max(max(1.0 - vTexCoord.x, vTexCoord.x), max(1.0 - vTexCoord.y, vTexCoord.y));
+                    color += vec3(uEdgeFlash * smoothstep(0.75, 1.0, edge) * 0.25);
+                }
+                if (uBokeh > 0.001) {
+                    vec2 cell = fract(vTexCoord * vec2(14.0, 22.0)) - 0.5;
+                    float circle = 1.0 - smoothstep(0.12, 0.2, length(cell));
+                    color += vec3(circle * uBokeh * 0.12);
+                }
                 if (uUseLut > 0.5) {
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
