@@ -423,7 +423,7 @@ class AndroidPreviewAudioMixer(
         private val echoMix = config.echoMix.coerceIn(0f, 1f)
         private val reverbMix = config.reverbMix.coerceIn(0f, 1f)
         private val echoBuffer = FloatArray(
-            (config.echoDelayMs.coerceIn(20L, 2_000L) * INPUT_SAMPLE_RATE / 1_000L)
+            (config.echoDelayMs.coerceIn(20L, 2_000L) * OUTPUT_SAMPLE_RATE / 1_000L)
                 .toInt()
                 .coerceAtLeast(1)
         )
@@ -452,7 +452,7 @@ class AndroidPreviewAudioMixer(
         }
 
         private companion object {
-            const val INPUT_SAMPLE_RATE = AndroidPcmDecoder.TARGET_SAMPLE_RATE
+            const val OUTPUT_SAMPLE_RATE = 48_000
         }
     }
 
