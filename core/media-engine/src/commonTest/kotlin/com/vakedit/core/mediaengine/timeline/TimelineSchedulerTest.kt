@@ -5,6 +5,7 @@ import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.SpeedPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -32,6 +33,23 @@ class TimelineSchedulerTest {
 
         assertEquals("second", plan.primaryVideo?.clip?.id)
         assertEquals(450L, plan.primaryVideo?.sourcePositionMs)
+        assertEquals(250L, plan.primaryVideo?.timelineOffsetMs)
+    }
+
+    @Test
+    fun `maps source time through a constant double speed curve`() {
+        val clip = VideoClip(
+            id = "fast",
+            sourceUri = "fast.mp4",
+            sourceDurationMs = 1_000L,
+            speedCurve = listOf(
+                SpeedPoint(0f, 2f),
+                SpeedPoint(1f, 2f)
+            )
+        )
+        val plan = scheduler.evaluate(project(clips = listOf(clip)), positionMs = 250L)
+
+        assertEquals(500L, plan.primaryVideo?.sourcePositionMs)
         assertEquals(250L, plan.primaryVideo?.timelineOffsetMs)
     }
 
