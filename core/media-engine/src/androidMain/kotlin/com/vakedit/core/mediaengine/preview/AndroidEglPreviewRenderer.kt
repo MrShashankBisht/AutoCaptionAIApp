@@ -16,6 +16,7 @@ import android.os.Looper
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.TransitionType
+import com.vakedit.core.domain.model.BlendMode
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.TextLayer
@@ -334,7 +335,7 @@ class AndroidEglPreviewRenderer(
             outputSizes[outputId]?.let { (width, height) -> GLES20.glViewport(0, 0, width, height) }
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glEnable(GLES20.GL_BLEND)
-            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            setBlendMode(BlendMode.NORMAL)
 
             plan.primaryVideo?.let { active ->
                 decodedFrames[active.clip.id]?.let { frame ->
@@ -361,6 +362,7 @@ class AndroidEglPreviewRenderer(
             }
 
             plan.videoOverlays.forEach { active ->
+                setBlendMode(active.overlay.blendMode)
                 decodedFrames[active.overlay.id]?.let { frame ->
                     decoderTargets[frame.token]?.let { target ->
                         drawExternalTexture(
@@ -392,6 +394,7 @@ class AndroidEglPreviewRenderer(
             activeText.forEach { request ->
                 drawTextBitmap(request, outputWidth, outputHeight)
             }
+            setBlendMode(BlendMode.NORMAL)
             GLES20.glDisable(GLES20.GL_BLEND)
             check(EGL14.eglSwapBuffers(display, eglSurface)) {
                 "Unable to present an EGL frame: ${eglError()}"
@@ -458,6 +461,31 @@ class AndroidEglPreviewRenderer(
         glDispatcher.close()
     }
 
+
+    private fun setBlendMode(blendMode: BlendMode) {
+        when (blendMode) {
+            BlendMode.MULTIPLY -> {
+                GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+                GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            }
+            BlendMode.SCREEN -> {
+                GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_COLOR)
+            }
+            BlendMode.DARKEN -> {
+                GLES20.glBlendEquation(GLES20.GL_MIN)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
+            }
+            BlendMode.LIGHTEN -> {
+                GLES20.glBlendEquation(GLES20.GL_MAX)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
+            }
+            else -> {
+                GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            }
+        }
+    }
 
     private fun drawExternalTexture(
         target: AndroidDecodedFrameTarget,
