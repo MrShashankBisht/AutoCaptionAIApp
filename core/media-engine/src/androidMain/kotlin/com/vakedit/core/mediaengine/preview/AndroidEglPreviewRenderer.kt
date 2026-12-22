@@ -85,6 +85,7 @@ class AndroidEglPreviewRenderer(
     private var textureProgram = 0
     private var textProgram = 0
     private val textOverlayRenderer = context?.let(::AndroidTextOverlayRenderer)
+    private val evaluateKeyframes = EvaluateKeyframesUseCase()
     private val textBitmaps = mutableMapOf<TextBitmapKey, Bitmap>()
     private val textTextures = mutableMapOf<TextBitmapKey, BitmapTexture>()
     private val parsedLuts = mutableMapOf<LutFilter, CubeLutData>()
@@ -304,7 +305,7 @@ class AndroidEglPreviewRenderer(
             val bitmap = textBitmaps.getOrPut(key) {
                 renderer.rasterizeTextLayer(layer, canvasWidth, activeWordIndex)
             }
-            val transform = EvaluateKeyframesUseCase().evaluate(
+            val transform = evaluateKeyframes.evaluate(
                 layer.keyframes,
                 active.timeOffsetMs,
                 layer.baseTransform()
@@ -373,9 +374,16 @@ class AndroidEglPreviewRenderer(
                     }
                 }
             }
-            val outputSize = outputSizes[windowSurfaces.entries.firstOrNull { it.value == eglSurface }?.key]
+            val outputId = windowSurfaces.entries.firstOrNull { it.value == eglSurface }?.key
+            val outputSize = outputId?.let(outputSizes::get)
             val outputWidth = outputSize?.first ?: canvasWidth
             val outputHeight = outputSize?.second ?: (outputWidth * 16 / 9)
+            val staleTextureKeys = textTextures.keys.filterNot { it in activeTextKeys }
+            staleTextureKeys.forEach { key ->
+                textTextures.remove(key)?.let { texture ->
+                    GLES20.glDeleteTextures(1, intArrayOf(texture.textureId), 0)
+                }
+            }
             activeText.forEach { request ->
                 drawTextBitmap(request, outputWidth, outputHeight)
             }
@@ -650,6 +658,143 @@ class AndroidEglPreviewRenderer(
         return a + (b - a) * fraction
     }
 
+    private fun drawTextBitmap(
+        request: TextRenderRequest,
+        outputWidth: Int,
+        outputHeight: Int
+    ) {
+        if (textProgram == 0 || request.bitmap.isRecycled) return
+        val texture = getOrCreateTextTexture(request.key, request.bitmap)
+        val halfWidth = request.bitmap.width.toFloat() / outputWidth.coerceAtLeast(1)
+        val halfHeight = request.bitmap.height.toFloat() / outputHeight.coerceAtLeast(1)
+        vertexBuffer.position(0)
+        vertexBuffer.put(
+            floatArrayOf(
+                -halfWidth, -halfHeight, 0f, 1f,
+                 halfWidth, -halfHeight, 1f, 1f,
+                -halfWidth,  halfHeight, 0f, 0f,
+                 halfWidth,  halfHeight, 1f, 0f
+            )
+        )
+        vertexBuffer.position(0)
+
+        GLES20.glUseProgram(textProgram)
+        val positionLocation = GLES20.glGetAttribLocation(textProgram, "aPosition")
+        val texCoordLocation = GLES20.glGetAttribLocation(textProgram, "aTexCoord")
+        val transformLocation = GLES20.glGetUniformLocation(textProgram, "uTransform")
+        val opacityLocation = GLES20.glGetUniformLocation(textProgram, "uOpacity")
+        val samplerLocation = GLES20.glGetUniformLocation(textProgram, "uTexture")
+
+        GLES20.glEnableVertexAttribArray(positionLocation)
+        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+        vertexBuffer.position(2)
+        GLES20.glEnableVertexAttribArray(texCoordLocation)
+        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+
+        val transform = createTransformMatrix(
+            request.transform.offsetXNorm,
+            request.transform.offsetYNorm,
+            request.transform.scale,
+            request.transform.rotationDeg
+        )
+        GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0)
+        GLES20.glUniform1f(opacityLocation, request.transform.opacity.coerceIn(0f, 1f))
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.textureId)
+        GLES20.glUniform1i(samplerLocation, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glDisableVertexAttribArray(positionLocation)
+        GLES20.glDisableVertexAttribArray(texCoordLocation)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun getOrCreateTextTexture(
+        key: TextBitmapKey,
+        bitmap: Bitmap
+    ): BitmapTexture {
+        textTextures[key]?.let { return it }
+        val textureIds = IntArray(1)
+        GLES20.glGenTextures(1, textureIds, 0)
+        val textureId = textureIds[0]
+        check(textureId != 0) { "Unable to allocate a text overlay texture" }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        check(GLES20.glGetError() == GLES20.GL_NO_ERROR) {
+            "Unable to upload a text overlay bitmap"
+        }
+        return BitmapTexture(textureId, bitmap.width, bitmap.height).also {
+            textTextures[key] = it
+        }
+    }
+
+    private fun createTextTextureProgram(): Int {
+        val vertexShader = compileShader(
+            GLES20.GL_VERTEX_SHADER,
+            """
+            attribute vec4 aPosition;
+            attribute vec2 aTexCoord;
+            uniform mat4 uTransform;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = uTransform * aPosition;
+                vTexCoord = aTexCoord;
+            }
+            """.trimIndent()
+        )
+        val fragmentShader = compileShader(
+            GLES20.GL_FRAGMENT_SHADER,
+            """
+            precision mediump float;
+            uniform sampler2D uTexture;
+            uniform float uOpacity;
+            varying vec2 vTexCoord;
+            void main() {
+                vec4 color = texture2D(uTexture, vTexCoord);
+                gl_FragColor = vec4(color.rgb, color.a * uOpacity);
+            }
+            """.trimIndent()
+        )
+        val program = GLES20.glCreateProgram()
+        check(program != 0) { "Unable to create the text overlay shader program" }
+        GLES20.glAttachShader(program, vertexShader)
+        GLES20.glAttachShader(program, fragmentShader)
+        GLES20.glLinkProgram(program)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        GLES20.glDeleteShader(vertexShader)
+        GLES20.glDeleteShader(fragmentShader)
+        check(linkStatus[0] == GLES20.GL_TRUE) {
+            val message = GLES20.glGetProgramInfoLog(program)
+            GLES20.glDeleteProgram(program)
+            "Unable to link the text overlay shader: $message"
+        }
+        return program
+    }
+
+    private data class TextBitmapKey(
+        val layerId: String,
+        val contentHash: Int,
+        val activeWordIndex: Int,
+        val canvasWidthPx: Int
+    )
+
+    private data class TextRenderRequest(
+        val key: TextBitmapKey,
+        val bitmap: Bitmap,
+        val transform: EvaluatedTransform
+    )
+
+    private data class BitmapTexture(
+        val textureId: Int,
+        val width: Int,
+        val height: Int
+    )
+
     private fun createTransformMatrix(
         offsetXNorm: Float,
         offsetYNorm: Float,
@@ -809,6 +954,10 @@ class AndroidEglPreviewRenderer(
             error("Unable to compile OpenGL shader: $message")
         }
         return shader
+    }
+
+    private companion object {
+        const val DEFAULT_TEXT_CANVAS_WIDTH = 1080
     }
 
     private fun ensureInitialized() {
