@@ -10,6 +10,7 @@ import android.opengl.GLES11Ext
 import android.graphics.SurfaceTexture
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.opengl.GLUtils
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,7 @@ import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
+import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.mediaengine.export.AndroidTextOverlayRenderer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
@@ -92,8 +94,8 @@ class AndroidEglPreviewRenderer(
     private var textProgram = 0
     private val textOverlayRenderer = context?.let(::AndroidTextOverlayRenderer)
     private val evaluateKeyframes = EvaluateKeyframesUseCase()
-    private val textBitmaps = mutableMapOf<TextBitmapKey, Bitmap>()
-    private val textTextures = mutableMapOf<TextBitmapKey, BitmapTexture>()
+    private val overlayBitmaps = mutableMapOf<BitmapOverlayKey, Bitmap>()
+    private val overlayTextures = mutableMapOf<BitmapOverlayKey, BitmapTexture>()
     private val parsedLuts = mutableMapOf<LutFilter, CubeLutData>()
     private val uploadedLuts = mutableMapOf<LutFilter, LutTexture>()
     private val vertexBuffer: FloatBuffer = ByteBuffer.allocateDirect(16 * Float.SIZE_BYTES)
@@ -303,13 +305,14 @@ class AndroidEglPreviewRenderer(
                 } else {
                     layer.words.indexOfFirst { plan.positionMs in it.startMs..it.endMs }
                 }
-                val key = TextBitmapKey(
-                    layerId = layer.id,
+                val key = BitmapOverlayKey(
+                    kind = "text",
+                layerId = layer.id,
                     contentHash = layer.hashCode(),
                     activeWordIndex = activeWordIndex,
                     canvasWidthPx = canvasWidth
                 )
-                val bitmap = textBitmaps.getOrPut(key) {
+                val bitmap = overlayBitmaps.getOrPut(key) {
                     renderer.rasterizeTextLayer(layer, canvasWidth, activeWordIndex)
                 }
                 val transform = evaluateKeyframes.evaluate(
@@ -317,11 +320,11 @@ class AndroidEglPreviewRenderer(
                     active.timeOffsetMs,
                     layer.baseTransform()
                 )
-                TextRenderRequest(key, bitmap, transform)
+                BitmapRenderRequest(key, bitmap, transform)
             }
             val activeTextKeys = activeText.mapTo(mutableSetOf()) { it.key }
-            val staleTextKeys = textBitmaps.keys.filterNot { it in activeTextKeys }
-            staleTextKeys.forEach { key -> textBitmaps.remove(key)?.recycle() }
+            val staleTextKeys = overlayBitmaps.keys.filterNot { it in activeTextKeys }
+            staleTextKeys.forEach { key -> overlayBitmaps.remove(key)?.recycle() }
             Triple(canvasWidth, activeText, activeTextKeys)
         }
 
@@ -414,16 +417,16 @@ class AndroidEglPreviewRenderer(
                     }
                 }
             }
-            val staleTextureKeys = textTextures.keys.filterNot { it in activeTextKeys }
+            val staleTextureKeys = overlayTextures.keys.filterNot { it in activeTextKeys }
             staleTextureKeys.forEach { key ->
-                textTextures.remove(key)?.let { texture ->
+                overlayTextures.remove(key)?.let { texture ->
                     GLES20.glDeleteTextures(1, intArrayOf(texture.textureId), 0)
                 }
             }
             setBlendMode(BlendMode.NORMAL)
             GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             activeText.forEach { request ->
-                drawTextBitmap(request, outputWidth, outputHeight)
+                drawBitmapOverlay(request, outputWidth, outputHeight)
             }
             setBlendMode(BlendMode.NORMAL)
             GLES20.glDisable(GLES20.GL_BLEND)
@@ -458,12 +461,12 @@ class AndroidEglPreviewRenderer(
             }
             uploadedLuts.clear()
             parsedLuts.clear()
-            textTextures.values.forEach { texture ->
+            overlayTextures.values.forEach { texture ->
                 GLES20.glDeleteTextures(1, intArrayOf(texture.textureId), 0)
             }
-            textTextures.clear()
-            textBitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
-            textBitmaps.clear()
+            overlayTextures.clear()
+            overlayBitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+            overlayBitmaps.clear()
             if (textProgram != 0) {
                 GLES20.glDeleteProgram(textProgram)
                 textProgram = 0
@@ -939,13 +942,13 @@ class AndroidEglPreviewRenderer(
         return a + (b - a) * fraction
     }
 
-    private fun drawTextBitmap(
-        request: TextRenderRequest,
+    private fun drawBitmapOverlay(
+        request: BitmapRenderRequest,
         outputWidth: Int,
         outputHeight: Int
     ) {
         if (textProgram == 0 || request.bitmap.isRecycled) return
-        val texture = getOrCreateTextTexture(request.key, request.bitmap)
+        val texture = getOrCreateBitmapTexture(request.key, request.bitmap)
         val halfWidth = request.bitmap.width.toFloat() / outputWidth.coerceAtLeast(1)
         val halfHeight = request.bitmap.height.toFloat() / outputHeight.coerceAtLeast(1)
         vertexBuffer.position(0)
@@ -991,10 +994,10 @@ class AndroidEglPreviewRenderer(
     }
 
     private fun getOrCreateTextTexture(
-        key: TextBitmapKey,
+        key: BitmapOverlayKey,
         bitmap: Bitmap
     ): BitmapTexture {
-        textTextures[key]?.let { return it }
+        overlayTextures[key]?.let { return it }
         val textureIds = IntArray(1)
         GLES20.glGenTextures(1, textureIds, 0)
         val textureId = textureIds[0]
@@ -1009,7 +1012,7 @@ class AndroidEglPreviewRenderer(
             "Unable to upload a text overlay bitmap"
         }
         return BitmapTexture(textureId).also {
-            textTextures[key] = it
+            overlayTextures[key] = it
         }
     }
 
