@@ -5,6 +5,10 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoOverlay
+import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,20 +23,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Dedicated PCM preview mixer for timeline audio clips.
+ * Dedicated PCM preview mixer for music, SFX, primary video audio, and video-overlay audio.
  *
- * Audio is decoded off the playback thread, mixed into fixed 20 ms blocks, and written to one
- * streaming AudioTrack. The mixer does not own the video clock; seek commands are synchronized
- * with the preview coordinator.
+ * Source audio is decoded off the playback loop, mixed into fixed 20 ms blocks, and written to one
+ * streaming AudioTrack. Video source offsets follow the same speed-curve mapping as the timeline.
  */
 class AndroidPreviewAudioMixer(
-    private val pcmDecoder: AndroidPcmDecoder
+    private val pcmDecoder: AndroidPcmDecoder,
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
 ) : PreviewAudioMixer {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val clockLock = Any()
-    private var preparedClips: List<PreparedAudioClip> = emptyList()
+    private var preparedTracks: List<PreparedAudioTrack> = emptyList()
     private var audioTrack: AudioTrack? = null
     private var playbackJob: Job? = null
     @Volatile
@@ -44,37 +48,108 @@ class AndroidPreviewAudioMixer(
     private var positionUs = 0L
     private var positionRevision = 0L
 
-    override suspend fun configure(clips: List<AudioClip>) = mutex.withLock {
+    override suspend fun configure(project: VideoProject) = mutex.withLock {
         check(!released) { "Audio mixer has been released" }
         val wasPlaying = isPlaying
         isPlaying = false
         stopPlaybackLoop()
         audioTrack?.pause()
         audioTrack?.flush()
-        val prepared = mutableListOf<PreparedAudioClip>()
-        for (clip in clips) {
-            if (clip.isHidden || clip.isMuted) continue
-            val availableSourceMs = (clip.sourceDurationMs - clip.sourceStartMs)
-                .coerceAtLeast(0L)
+
+        val prepared = mutableListOf<PreparedAudioTrack>()
+
+        project.audioClips.forEach { clip ->
+            if (clip.isHidden || clip.isMuted) return@forEach
+            val availableSourceMs = (clip.sourceDurationMs - clip.sourceStartMs).coerceAtLeast(0L)
             val decodeDurationMs = minOf(clip.durationMs, availableSourceMs)
             val decoded = pcmDecoder.decodeTo16kMono(
                 sourceUri = clip.assetPath,
                 startMs = clip.sourceStartMs,
                 durationMs = decodeDurationMs
             ).getOrThrow()
-            prepared += PreparedAudioClip(
-                clip = clip,
+            val keyframes = clip.volumeKeyframes.sortedBy { it.timeOffsetMs }
+            prepared += PreparedAudioTrack(
+                id = clip.id,
+                timelineStartMs = clip.startMs,
+                timelineEndMs = clip.endMs,
                 samples48kMono = resampleTo48k(decoded.samples),
-                volumeKeyframes = clip.volumeKeyframes.sortedBy { it.timeOffsetMs }
+                sourceOffsetAtTimelineMs = { timelineMs -> timelineMs - clip.startMs },
+                volumeAtTimelineMs = { timelineMs ->
+                    volumeAt(clip.volume, keyframes, timelineMs - clip.startMs)
+                },
+                fadeInMs = clip.fadeInMs,
+                fadeOutMs = clip.fadeOutMs
             )
         }
-        preparedClips = prepared
-        if (preparedClips.isNotEmpty()) ensureAudioTrack()
+
+        val normalizedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
+        normalizedClips.forEach { clip ->
+            if (clip.isHidden || clip.isMuted || clip.isFreezeFrame) return@forEach
+            if (clip.isReversed && clip.reverseAudioMode.name == "MUTE") return@forEach
+
+            val useReversedCache = clip.isReversed && !clip.reversedCacheUri.isNullOrBlank()
+            val sourceUri = if (useReversedCache) clip.reversedCacheUri!! else clip.sourceUri
+            val sourceStartMs = if (useReversedCache) 0L else clip.trimStartMs
+            val sourceDurationMs = clip.sourceTrimmedDurationMs
+            val decoded = pcmDecoder.decodeTo16kMono(
+                sourceUri = sourceUri,
+                startMs = sourceStartMs,
+                durationMs = sourceDurationMs
+            ).getOrNull() ?: return@forEach
+            val samples = resampleTo48k(decoded.samples)
+            if (clip.isReversed && !useReversedCache && clip.reverseAudioMode.name == "REVERSE_AUDIO") {
+                samples.reverse()
+            }
+            val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+            prepared += PreparedAudioTrack(
+                id = clip.id,
+                timelineStartMs = clip.timelineStartMs,
+                timelineEndMs = clip.timelineStartMs + effectiveDurationMs,
+                samples48kMono = samples,
+                sourceOffsetAtTimelineMs = { timelineMs ->
+                    evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
+                        clip,
+                        (timelineMs - clip.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                },
+                volumeAtTimelineMs = { clip.volume },
+                fadeInMs = 0L,
+                fadeOutMs = 0L
+            )
+        }
+
+        project.videoOverlays.forEach { overlay ->
+            if (overlay.isHidden || overlay.isMuted) return@forEach
+            val decoded = pcmDecoder.decodeTo16kMono(
+                sourceUri = overlay.sourceUri,
+                startMs = overlay.trimStartMs,
+                durationMs = overlay.trimmedDurationMs
+            ).getOrNull() ?: return@forEach
+            val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+            prepared += PreparedAudioTrack(
+                id = overlay.id,
+                timelineStartMs = overlay.timelineStartMs,
+                timelineEndMs = overlay.timelineStartMs + effectiveDurationMs,
+                samples48kMono = resampleTo48k(decoded.samples),
+                sourceOffsetAtTimelineMs = { timelineMs ->
+                    evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
+                        overlay,
+                        (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                },
+                volumeAtTimelineMs = { overlay.volume },
+                fadeInMs = overlay.fadeInMs,
+                fadeOutMs = overlay.fadeOutMs
+            )
+        }
+
+        preparedTracks = prepared
+        if (preparedTracks.isNotEmpty()) ensureAudioTrack()
         synchronized(clockLock) {
             positionUs = 0L
             positionRevision += 1L
         }
-        if (wasPlaying && preparedClips.isNotEmpty()) {
+        if (wasPlaying && preparedTracks.isNotEmpty()) {
             isPlaying = true
             ensureAudioTrack().play()
             playbackJob = scope.launch { writeAudioBlocks() }
@@ -92,7 +167,7 @@ class AndroidPreviewAudioMixer(
         }
         audioTrack?.pause()
         audioTrack?.flush()
-        if (resumeAfterSeek) {
+        if (resumeAfterSeek && preparedTracks.isNotEmpty()) {
             isPlaying = true
             audioTrack?.play()
             playbackJob = scope.launch { writeAudioBlocks() }
@@ -100,7 +175,7 @@ class AndroidPreviewAudioMixer(
     }
 
     override suspend fun play() = mutex.withLock {
-        if (released || isPlaying || preparedClips.isEmpty()) return@withLock
+        if (released || isPlaying || preparedTracks.isEmpty()) return@withLock
         val track = ensureAudioTrack()
         isPlaying = true
         track.play()
@@ -131,7 +206,7 @@ class AndroidPreviewAudioMixer(
                 runCatching { track.release() }
             }
             audioTrack = null
-            preparedClips = emptyList()
+            preparedTracks = emptyList()
             released = true
         }
         scope.cancel()
@@ -172,29 +247,35 @@ class AndroidPreviewAudioMixer(
         output.fill(0f)
         if (isMuted) return
 
-        preparedClips.forEach { prepared ->
-            val clip = prepared.clip
-            val samples = prepared.samples48kMono
+        preparedTracks.forEach { track ->
+            var cachedTimelineMs = Long.MIN_VALUE
+            var cachedSourceOffsetMs = 0L
+            var cachedGain = 0f
             for (frame in 0 until BLOCK_FRAMES) {
                 val timelineUs = blockStartUs + frame * 1_000_000L / OUTPUT_SAMPLE_RATE
                 val timelineMs = timelineUs / 1_000L
-                if (timelineMs < clip.startMs || timelineMs >= clip.endMs) continue
+                if (timelineMs < track.timelineStartMs || timelineMs >= track.timelineEndMs) continue
 
-                val clipOffsetMs = timelineMs - clip.startMs
-                val sourceIndex = ((clipOffsetMs * OUTPUT_SAMPLE_RATE) / 1_000L)
+                if (timelineMs != cachedTimelineMs) {
+                    cachedTimelineMs = timelineMs
+                    cachedSourceOffsetMs = track.sourceOffsetAtTimelineMs(timelineMs).coerceAtLeast(0L)
+                    cachedGain = track.volumeAtTimelineMs(timelineMs).coerceIn(0f, 1f)
+                    val clipOffsetMs = timelineMs - track.timelineStartMs
+                    if (track.fadeInMs > 0L && clipOffsetMs < track.fadeInMs) {
+                        cachedGain *= (clipOffsetMs.toFloat() / track.fadeInMs.toFloat())
+                            .coerceIn(0f, 1f)
+                    }
+                    val remainingMs = track.timelineEndMs - timelineMs
+                    if (track.fadeOutMs > 0L && remainingMs < track.fadeOutMs) {
+                        cachedGain *= (remainingMs.toFloat() / track.fadeOutMs.toFloat())
+                            .coerceIn(0f, 1f)
+                    }
+                }
+
+                val sourceIndex = ((cachedSourceOffsetMs * OUTPUT_SAMPLE_RATE) / 1_000L)
                     .toInt()
-                if (sourceIndex !in samples.indices) continue
-
-                var gain = volumeAt(prepared, clipOffsetMs)
-                if (clip.fadeInMs > 0L && clipOffsetMs < clip.fadeInMs) {
-                    gain *= (clipOffsetMs.toFloat() / clip.fadeInMs.toFloat()).coerceIn(0f, 1f)
-                }
-                val remainingMs = clip.endMs - timelineMs
-                if (clip.fadeOutMs > 0L && remainingMs < clip.fadeOutMs) {
-                    gain *= (remainingMs.toFloat() / clip.fadeOutMs.toFloat()).coerceIn(0f, 1f)
-                }
-
-                val sample = samples[sourceIndex] * gain
+                if (sourceIndex !in track.samples48kMono.indices) continue
+                val sample = track.samples48kMono[sourceIndex] * cachedGain
                 val outputIndex = frame * CHANNEL_COUNT
                 output[outputIndex] += sample
                 output[outputIndex + 1] += sample
@@ -206,11 +287,12 @@ class AndroidPreviewAudioMixer(
         }
     }
 
-    private fun volumeAt(prepared: PreparedAudioClip, offsetMs: Long): Float {
-        val clip = prepared.clip
-        val keyframes = prepared.volumeKeyframes
-        if (keyframes.isEmpty()) return clip.volume
-
+    private fun volumeAt(
+        baseVolume: Float,
+        keyframes: List<com.vakedit.core.domain.model.AudioVolumeKeyframe>,
+        offsetMs: Long
+    ): Float {
+        if (keyframes.isEmpty()) return baseVolume
         val first = keyframes.first()
         if (offsetMs <= first.timeOffsetMs) return first.volume.coerceIn(0f, 1f)
         val last = keyframes.last()
@@ -226,7 +308,7 @@ class AndroidPreviewAudioMixer(
                     .coerceIn(0f, 1f)
             }
         }
-        return clip.volume
+        return baseVolume
     }
 
     private fun ensureAudioTrack(): AudioTrack {
@@ -281,10 +363,15 @@ class AndroidPreviewAudioMixer(
         return output
     }
 
-    private data class PreparedAudioClip(
-        val clip: AudioClip,
+    private data class PreparedAudioTrack(
+        val id: String,
+        val timelineStartMs: Long,
+        val timelineEndMs: Long,
         val samples48kMono: FloatArray,
-        val volumeKeyframes: List<com.vakedit.core.domain.model.AudioVolumeKeyframe>
+        val sourceOffsetAtTimelineMs: (Long) -> Long,
+        val volumeAtTimelineMs: (Long) -> Float,
+        val fadeInMs: Long,
+        val fadeOutMs: Long
     )
 
     private companion object {
