@@ -240,6 +240,9 @@ fun EditorScreenContent(
         viewModel?.onMediaPermissionResult(granted)
     }
 
+    val isApplyingVideoEffects by (viewModel?.videoPlayer?.isApplyingVideoEffects
+        ?: remember { MutableStateFlow(false) }).collectAsState()
+
     val colors = VakEditTheme.colors
     val spacing = VakEditTheme.spacing
     val shapes = VakEditTheme.shapes
@@ -483,6 +486,31 @@ fun EditorScreenContent(
                                     evaluateSpeedCurve = evaluateSpeedCurve,
                                     modifier = Modifier.fillMaxSize()
                                 )
+
+                                if (isApplyingVideoEffects) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(colors.badgeScrim.copy(alpha = 0.48f))
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(spacing.sm)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = colors.accentPurple,
+                                                strokeWidth = 3.dp,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                            Text(
+                                                text = "Applying filter…",
+                                                style = typography.labelMedium,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                    }
+                                }
 
                                 if (state.activeTool == EditorTool.Canvas) {
                                     CanvasCropOverlay(modifier = Modifier.fillMaxSize())
