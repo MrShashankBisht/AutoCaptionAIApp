@@ -12,6 +12,7 @@ import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -127,7 +128,9 @@ private class AndroidMediaCodecVideoDecoderSession(
 
     private var codec: MediaCodec? = null
     private var decodeJob: Job? = null
+    @Volatile
     private var prepared = false
+    @Volatile
     private var released = false
     private var generation = 0L
 
@@ -257,6 +260,7 @@ private class AndroidMediaCodecVideoDecoderSession(
             released = true
         }
         renderer.destroyDecoderTarget(target.token)
+        scope.cancel()
         codecDispatcher.close()
     }
 
