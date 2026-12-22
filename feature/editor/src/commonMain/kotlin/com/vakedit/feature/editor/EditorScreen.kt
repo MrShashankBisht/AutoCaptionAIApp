@@ -1155,6 +1155,7 @@ fun EditorScreenContent(
 
 private object DummyVideoPlayerPort : VideoPlayerPort {
     override val playbackState: StateFlow<PlaybackState> = MutableStateFlow(PlaybackState())
+    override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false)
     override suspend fun loadProject(project: VideoProject) {}
     override suspend fun updateLiveParameters(project: VideoProject) {}
     override fun play() {}
