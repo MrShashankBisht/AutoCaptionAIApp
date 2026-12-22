@@ -74,7 +74,7 @@ class AndroidPreviewAudioMixer(
                 timelineStartMs = clip.startMs,
                 timelineEndMs = clip.endMs,
                 samples16kMono = decoded.samples,
-                sourceSpeedAtTimelineMs = { 1f },
+                sourceSpeedAtSourceOffsetMs = { 1f },
                 sourceOffsetAtTimelineMs = { timelineMs -> timelineMs - clip.startMs },
                 volumeAtTimelineMs = { timelineMs ->
                     volumeAt(clip.volume, keyframes, timelineMs - clip.startMs)
@@ -114,11 +114,7 @@ class AndroidPreviewAudioMixer(
                         (timelineMs - clip.timelineStartMs).coerceIn(0L, effectiveDurationMs)
                     )
                 },
-                sourceSpeedAtTimelineMs = { timelineMs ->
-                    val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
-                        clip,
-                        (timelineMs - clip.timelineStartMs).coerceIn(0L, effectiveDurationMs)
-                    )
+                sourceSpeedAtSourceOffsetMs = { sourceOffsetMs ->
                     evaluateSpeedCurve.interpolateSpeed(
                         clip.speedCurve,
                         sourceOffsetMs.toFloat() / clip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()
@@ -149,11 +145,7 @@ class AndroidPreviewAudioMixer(
                         (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
                     )
                 },
-                sourceSpeedAtTimelineMs = { timelineMs ->
-                    val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
-                        overlay,
-                        (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
-                    )
+                sourceSpeedAtSourceOffsetMs = { sourceOffsetMs ->
                     evaluateSpeedCurve.interpolateSpeed(
                         overlay.speedCurve,
                         sourceOffsetMs.toFloat() / overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat()
@@ -282,7 +274,7 @@ class AndroidPreviewAudioMixer(
                 if (timelineMs != cachedTimelineMs) {
                     cachedTimelineMs = timelineMs
                     cachedSourceOffsetMs = track.sourceOffsetAtTimelineMs(timelineMs).coerceAtLeast(0L)
-                    cachedSourceSpeed = track.sourceSpeedAtTimelineMs(timelineMs).coerceIn(0.125f, 8f)
+                    cachedSourceSpeed = track.sourceSpeedAtSourceOffsetMs(cachedSourceOffsetMs).coerceIn(0.125f, 8f)
                     cachedGain = track.volumeAtTimelineMs(timelineMs).coerceIn(0f, 1f)
                     val clipOffsetMs = timelineMs - track.timelineStartMs
                     if (track.fadeInMs > 0L && clipOffsetMs < track.fadeInMs) {
@@ -383,7 +375,7 @@ class AndroidPreviewAudioMixer(
         val timelineEndMs: Long,
         val samples16kMono: FloatArray,
         val sourceOffsetAtTimelineMs: (Long) -> Long,
-        val sourceSpeedAtTimelineMs: (Long) -> Float,
+        val sourceSpeedAtSourceOffsetMs: (Long) -> Float,
         val volumeAtTimelineMs: (Long) -> Float,
         val fadeInMs: Long,
         val fadeOutMs: Long
