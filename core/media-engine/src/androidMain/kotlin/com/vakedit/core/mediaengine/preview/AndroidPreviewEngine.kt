@@ -270,7 +270,9 @@ class AndroidPreviewEngine(
                     )
                 )
             }
-            plan.videoOverlays.forEach { active ->
+            val overlayCapacity = (MAX_ACTIVE_VIDEO_DECODERS - if (plan.primaryVideo != null) 1 else 0)
+                .coerceAtLeast(0)
+            plan.videoOverlays.take(overlayCapacity).forEach { active ->
                 val overlay = active.overlay
                 add(
                     DecoderRequest(
@@ -434,5 +436,6 @@ class AndroidPreviewEngine(
         const val FRAME_INTERVAL_MS = 16L
         const val FIRST_FRAME_TIMEOUT_MS = 1_500L
         const val SPEED_CHANGE_EPSILON = 0.02f
+        const val MAX_ACTIVE_VIDEO_DECODERS = 3
     }
 }
