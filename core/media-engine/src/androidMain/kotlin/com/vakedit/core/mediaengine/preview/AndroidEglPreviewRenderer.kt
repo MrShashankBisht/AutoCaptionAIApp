@@ -1175,26 +1175,18 @@ class AndroidEglPreviewRenderer(
                     color.r = texture2D(uTexture, sampleUv + chromaticOffset).r;
                     color.b = texture2D(uTexture, sampleUv - chromaticOffset).b;
                 }
-                if (uBlur > 0.001) {
-                    vec2 blurPixel = (1.0 / max(uTextureSize, vec2(1.0))) * (1.0 + uBlur * 3.0);
-                    vec3 blurColor = (
-                        texture2D(uTexture, sampleUv + vec2(blurPixel.x, 0.0)).rgb +
-                        texture2D(uTexture, sampleUv - vec2(blurPixel.x, 0.0)).rgb +
-                        texture2D(uTexture, sampleUv + vec2(0.0, blurPixel.y)).rgb +
-                        texture2D(uTexture, sampleUv - vec2(0.0, blurPixel.y)).rgb
+                vec3 neighborAverage = color;
+                if (uBlur > 0.001 || uSharpen > 0.001) {
+                    vec2 pixel = (1.0 / max(uTextureSize, vec2(1.0))) * (1.0 + uBlur * 3.0);
+                    neighborAverage = (
+                        texture2D(uTexture, sampleUv + vec2(pixel.x, 0.0)).rgb +
+                        texture2D(uTexture, sampleUv - vec2(pixel.x, 0.0)).rgb +
+                        texture2D(uTexture, sampleUv + vec2(0.0, pixel.y)).rgb +
+                        texture2D(uTexture, sampleUv - vec2(0.0, pixel.y)).rgb
                     ) * 0.25;
-                    color = mix(color, blurColor, uBlur);
                 }
-                if (uSharpen > 0.001) {
-                    vec2 pixel = 1.0 / max(uTextureSize, vec2(1.0));
-                    vec3 blur = (
-                        texture2D(uTexture, vTexCoord + vec2(pixel.x, 0.0)).rgb +
-                        texture2D(uTexture, vTexCoord - vec2(pixel.x, 0.0)).rgb +
-                        texture2D(uTexture, vTexCoord + vec2(0.0, pixel.y)).rgb +
-                        texture2D(uTexture, vTexCoord - vec2(0.0, pixel.y)).rgb
-                    ) * 0.25;
-                    color += (color - blur) * uSharpen;
-                }
+                color = mix(color, neighborAverage, uBlur);
+                color += (color - neighborAverage) * uSharpen;
                 color = (color - 0.5) * uContrast + 0.5;
                 float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
                 float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
