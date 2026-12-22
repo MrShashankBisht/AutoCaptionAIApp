@@ -45,6 +45,7 @@ class AndroidPreviewEngine(
 
     private val renderer = AndroidEglPreviewRenderer(
         outputRegistry = outputRegistry,
+        context = context,
         assetResolver = assetResolver
     )
     private val decoderFactory = AndroidMediaCodecVideoDecoderFactory(
