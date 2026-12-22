@@ -73,7 +73,8 @@ class AndroidPreviewAudioMixer(
                 id = clip.id,
                 timelineStartMs = clip.startMs,
                 timelineEndMs = clip.endMs,
-                samples48kMono = resampleTo48k(decoded.samples),
+                samples16kMono = decoded.samples,
+                sourceSpeedAtTimelineMs = { 1f },
                 sourceOffsetAtTimelineMs = { timelineMs -> timelineMs - clip.startMs },
                 volumeAtTimelineMs = { timelineMs ->
                     volumeAt(clip.volume, keyframes, timelineMs - clip.startMs)
@@ -97,7 +98,7 @@ class AndroidPreviewAudioMixer(
                 startMs = sourceStartMs,
                 durationMs = sourceDurationMs
             ).getOrNull() ?: return@forEach
-            val samples = resampleTo48k(decoded.samples)
+            val samples = decoded.samples
             if (clip.isReversed && !useReversedCache && clip.reverseAudioMode == ReverseAudioMode.REVERSE_AUDIO) {
                 samples.reverse()
             }
@@ -106,11 +107,21 @@ class AndroidPreviewAudioMixer(
                 id = clip.id,
                 timelineStartMs = clip.timelineStartMs,
                 timelineEndMs = clip.timelineStartMs + effectiveDurationMs,
-                samples48kMono = samples,
+                samples16kMono = samples,
                 sourceOffsetAtTimelineMs = { timelineMs ->
                     evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
                         clip,
                         (timelineMs - clip.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                },
+                sourceSpeedAtTimelineMs = { timelineMs ->
+                    val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
+                        clip,
+                        (timelineMs - clip.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                    evaluateSpeedCurve.interpolateSpeed(
+                        clip.speedCurve,
+                        sourceOffsetMs.toFloat() / clip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()
                     )
                 },
                 volumeAtTimelineMs = { clip.volume },
@@ -131,11 +142,21 @@ class AndroidPreviewAudioMixer(
                 id = overlay.id,
                 timelineStartMs = overlay.timelineStartMs,
                 timelineEndMs = overlay.timelineStartMs + effectiveDurationMs,
-                samples48kMono = resampleTo48k(decoded.samples),
+                samples16kMono = decoded.samples,
                 sourceOffsetAtTimelineMs = { timelineMs ->
                     evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
                         overlay,
                         (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                },
+                sourceSpeedAtTimelineMs = { timelineMs ->
+                    val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(
+                        overlay,
+                        (timelineMs - overlay.timelineStartMs).coerceIn(0L, effectiveDurationMs)
+                    )
+                    evaluateSpeedCurve.interpolateSpeed(
+                        overlay.speedCurve,
+                        sourceOffsetMs.toFloat() / overlay.trimmedDurationMs.coerceAtLeast(1L).toFloat()
                     )
                 },
                 volumeAtTimelineMs = { overlay.volume },
@@ -251,6 +272,7 @@ class AndroidPreviewAudioMixer(
         preparedTracks.forEach { track ->
             var cachedTimelineMs = Long.MIN_VALUE
             var cachedSourceOffsetMs = 0L
+            var cachedSourceSpeed = 1f
             var cachedGain = 0f
             for (frame in 0 until BLOCK_FRAMES) {
                 val timelineUs = blockStartUs + frame * 1_000_000L / OUTPUT_SAMPLE_RATE
@@ -260,6 +282,7 @@ class AndroidPreviewAudioMixer(
                 if (timelineMs != cachedTimelineMs) {
                     cachedTimelineMs = timelineMs
                     cachedSourceOffsetMs = track.sourceOffsetAtTimelineMs(timelineMs).coerceAtLeast(0L)
+                    cachedSourceSpeed = track.sourceSpeedAtTimelineMs(timelineMs).coerceIn(0.125f, 8f)
                     cachedGain = track.volumeAtTimelineMs(timelineMs).coerceIn(0f, 1f)
                     val clipOffsetMs = timelineMs - track.timelineStartMs
                     if (track.fadeInMs > 0L && clipOffsetMs < track.fadeInMs) {
@@ -273,10 +296,17 @@ class AndroidPreviewAudioMixer(
                     }
                 }
 
-                val sourceIndex = ((cachedSourceOffsetMs * OUTPUT_SAMPLE_RATE) / 1_000L)
-                    .toInt()
-                if (sourceIndex !in track.samples48kMono.indices) continue
-                val sample = track.samples48kMono[sourceIndex] * cachedGain
+                val subMillisecondUs = timelineUs % 1_000L
+                val sourceOffsetUs = cachedSourceOffsetMs * 1_000L +
+                    (subMillisecondUs * cachedSourceSpeed).toLong()
+                val sourcePosition = sourceOffsetUs * INPUT_SAMPLE_RATE.toDouble() / 1_000_000.0
+                val sourceIndex = sourcePosition.toInt()
+                if (sourceIndex !in track.samples16kMono.indices) continue
+                val nextIndex = (sourceIndex + 1).coerceAtMost(track.samples16kMono.lastIndex)
+                val fraction = (sourcePosition - sourceIndex).toFloat()
+                val sourceSample = track.samples16kMono[sourceIndex] * (1f - fraction) +
+                    track.samples16kMono[nextIndex] * fraction
+                val sample = sourceSample * cachedGain
                 val outputIndex = frame * CHANNEL_COUNT
                 output[outputIndex] += sample
                 output[outputIndex + 1] += sample
@@ -347,29 +377,13 @@ class AndroidPreviewAudioMixer(
         playbackJob = null
     }
 
-    private fun resampleTo48k(input: FloatArray): FloatArray {
-        if (input.isEmpty()) return input
-        val outputSize = (input.size.toLong() * OUTPUT_SAMPLE_RATE / INPUT_SAMPLE_RATE)
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
-        val output = FloatArray(outputSize)
-        val ratio = INPUT_SAMPLE_RATE.toDouble() / OUTPUT_SAMPLE_RATE.toDouble()
-        for (index in output.indices) {
-            val sourcePosition = index * ratio
-            val left = sourcePosition.toInt().coerceIn(0, input.lastIndex)
-            val right = (left + 1).coerceAtMost(input.lastIndex)
-            val fraction = (sourcePosition - left).toFloat()
-            output[index] = input[left] * (1f - fraction) + input[right] * fraction
-        }
-        return output
-    }
-
     private data class PreparedAudioTrack(
         val id: String,
         val timelineStartMs: Long,
         val timelineEndMs: Long,
-        val samples48kMono: FloatArray,
+        val samples16kMono: FloatArray,
         val sourceOffsetAtTimelineMs: (Long) -> Long,
+        val sourceSpeedAtTimelineMs: (Long) -> Float,
         val volumeAtTimelineMs: (Long) -> Float,
         val fadeInMs: Long,
         val fadeOutMs: Long
