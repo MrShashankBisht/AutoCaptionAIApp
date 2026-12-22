@@ -11,6 +11,7 @@ import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
@@ -66,6 +67,20 @@ class AndroidPreviewEngineTest {
                     colorGrade = ProColorGrade(exposure = 0.1f, contrast = 1.1f, saturation = 1.15f),
                     mask = LayerMask(shape = MaskShape.CIRCLE, feather = 0.08f)
                 )
+            ),
+            videoOverlays = listOf(
+                VideoOverlay(
+                    id = "picture-in-picture",
+                    sourceUri = Uri.fromFile(sourceFile).toString(),
+                    title = "Picture in picture",
+                    sourceDurationMs = 2_500L,
+                    trimStartMs = 0L,
+                    trimEndMs = 2_500L,
+                    offsetXNorm = 0.75f,
+                    offsetYNorm = 0.25f,
+                    scale = 0.4f,
+                    opacity = 0.85f
+                )
             )
         )
 
@@ -73,6 +88,7 @@ class AndroidPreviewEngineTest {
             engine.open(project)
             engine.attachOutput(output)
             assertTrue(engine.state.value.renderedFrames > 0L)
+            assertTrue("picture-in-picture" in engine.state.value.activeClipIds)
 
             engine.play()
             delay(750L)
