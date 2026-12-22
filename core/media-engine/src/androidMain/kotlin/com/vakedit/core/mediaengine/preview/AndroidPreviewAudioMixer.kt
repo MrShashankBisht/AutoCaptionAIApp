@@ -7,6 +7,7 @@ import android.util.Log
 import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
+import com.vakedit.core.domain.model.ReverseAudioMode
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
@@ -85,7 +86,7 @@ class AndroidPreviewAudioMixer(
         val normalizedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
         normalizedClips.forEach { clip ->
             if (clip.isHidden || clip.isMuted || clip.isFreezeFrame) return@forEach
-            if (clip.isReversed && clip.reverseAudioMode.name == "MUTE") return@forEach
+            if (clip.isReversed && clip.reverseAudioMode == ReverseAudioMode.MUTE) return@forEach
 
             val useReversedCache = clip.isReversed && !clip.reversedCacheUri.isNullOrBlank()
             val sourceUri = if (useReversedCache) clip.reversedCacheUri!! else clip.sourceUri
@@ -97,7 +98,7 @@ class AndroidPreviewAudioMixer(
                 durationMs = sourceDurationMs
             ).getOrNull() ?: return@forEach
             val samples = resampleTo48k(decoded.samples)
-            if (clip.isReversed && !useReversedCache && clip.reverseAudioMode.name == "REVERSE_AUDIO") {
+            if (clip.isReversed && !useReversedCache && clip.reverseAudioMode == ReverseAudioMode.REVERSE_AUDIO) {
                 samples.reverse()
             }
             val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
