@@ -74,6 +74,11 @@ class SecurityConfig(
                 auth.requestMatchers(
                     "/",
                     "/index.html",
+                    "/privacy",
+                    "/privacy/",
+                    "/privacy-policy",
+                    "/privacy-policy/",
+                    "/privacy-policy.html",
                     "/manifest.json",
                     "/sw.js",
                     "/*.js",

@@ -11,6 +11,10 @@ class WebFrontendConfig : WebMvcConfigurer {
 
     override fun addViewControllers(registry: ViewControllerRegistry) {
         registry.addViewController("/").setViewName("forward:/index.html")
+        registry.addViewController("/privacy").setViewName("forward:/privacy-policy.html")
+        registry.addViewController("/privacy/").setViewName("forward:/privacy-policy.html")
+        registry.addViewController("/privacy-policy").setViewName("forward:/privacy-policy.html")
+        registry.addViewController("/privacy-policy/").setViewName("forward:/privacy-policy.html")
     }
 
     override fun configureContentNegotiation(configurer: ContentNegotiationConfigurer) {

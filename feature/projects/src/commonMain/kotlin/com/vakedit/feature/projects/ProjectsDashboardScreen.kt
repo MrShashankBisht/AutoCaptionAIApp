@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Cloud
@@ -59,6 +61,7 @@ import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pencil
@@ -895,6 +898,11 @@ private fun AccountAndSyncDialog(
     val spacing = VakEditTheme.spacing
     val shapes = VakEditTheme.shapes
     val typography = VakEditTheme.typography
+    val uriHandler = LocalUriHandler.current
+    val privacyPolicyUrl = remember(apiBaseUrl) {
+        val base = apiBaseUrl.trim().trimEnd('/').ifEmpty { "https://vakedit.com" }
+        "$base/privacy-policy"
+    }
 
     var editDisplayName by remember(session?.user?.displayName) {
         mutableStateOf(session?.user?.displayName.orEmpty())
@@ -962,6 +970,28 @@ private fun AccountAndSyncDialog(
                 style = typography.microBadge,
                 color = if (isOnline) colors.accentPurple else Color(0xFFB45309)
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(shapes.pill)
+                    .clickable { runCatching { uriHandler.openUri(privacyPolicyUrl) } }
+                    .padding(vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.Lock,
+                    contentDescription = null,
+                    tint = colors.accentPurple,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Privacy Policy • $privacyPolicyUrl",
+                    style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
+                    color = colors.accentPurple,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             if (!errorMessage.isNullOrBlank()) {
                 Box(

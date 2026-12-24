@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0C0C14</color>
+    <color name="vakedit_bg_primary">#000000</color>
+    <color name="vakedit_accent_purple">#7A78FF</color>
+    <color name="vakedit_accent_magenta">#E478FF</color>
+    <color name="vakedit_accent_pink">#DC4CBD</color>
+</resources>
