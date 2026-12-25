@@ -82,12 +82,16 @@ class AndroidVideoPlayer(
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
+    private val _isApplyingVideoEffects = MutableStateFlow(false)
+    override val isApplyingVideoEffects: StateFlow<Boolean> = _isApplyingVideoEffects.asStateFlow()
+
     private var currentProject: VideoProject? = null
     private var normalizedClips: List<VideoClip> = emptyList()
     private var resolvedOverlayUris: Map<String, String> = emptyMap()
     private var isGloballyMuted: Boolean = false
     private var tickerJob: Job? = null
     private var mainEffectsJob: Job? = null
+    private var effectsGeneration: Long = 0L
     private var lastAppliedFilterKey: String? = null
     private var mainPlayerHasVideoSink: Boolean = false
 
@@ -417,27 +421,35 @@ class AndroidVideoPlayer(
         lastAppliedFilterKey = filterKey
 
         mainEffectsJob?.cancel()
+        val generation = ++effectsGeneration
+        _isApplyingVideoEffects.value = true
         mainEffectsJob = scope.launch {
-            if (debounceIntensity) {
-                delay(LUT_SLIDER_DEBOUNCE_MS)
-            }
-            if (isReleased) return@launch
+            try {
+                if (debounceIntensity) {
+                    delay(LUT_SLIDER_DEBOUNCE_MS)
+                }
+                if (isReleased) return@launch
 
-            val targetEffects: List<Effect> = if (clip != null) {
-                lutEffectFactory.createClipEffects(clip)
-            } else {
-                emptyList()
-            }
-            if (isReleased) return@launch
-            if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
-                return@launch
-            }
+                // LUT parsing and effect-stack construction can be CPU/asset-heavy.
+                // Keep that work off the main looper so playback and the timeline ticker
+                // continue to receive frames while a filter is being prepared.
+                val targetEffects: List<Effect> = withContext(Dispatchers.Default) {
+                    if (clip != null) lutEffectFactory.createClipEffects(clip) else emptyList()
+                }
+                if (isReleased) return@launch
+                if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
+                    return@launch
+                }
 
-            // Media3 supports updating video effects after the player is prepared.
-            // Avoid stopping and preparing the player for a filter change: that interrupts
-            // playback and can make the preview appear frozen while audio continues.
-            mainPlayerHasVideoSink = true
-            exoPlayer.setVideoEffects(targetEffects)
+                // Media3 supports updating video effects after the player is prepared.
+                // Do not stop, prepare, or seek the player for a live filter change.
+                mainPlayerHasVideoSink = true
+                exoPlayer.setVideoEffects(targetEffects)
+            } finally {
+                if (generation == effectsGeneration) {
+                    _isApplyingVideoEffects.value = false
+                }
+            }
         }
     }
 
