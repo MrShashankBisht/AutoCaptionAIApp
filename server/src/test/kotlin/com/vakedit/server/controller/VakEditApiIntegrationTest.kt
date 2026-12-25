@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
@@ -79,6 +80,19 @@ class VakEditApiIntegrationTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.service").value("vakedit-server"))
             .andExpect(jsonPath("$.status").value("UP"))
+
+        listOf("/privacy-policy", "/privacy").forEach { path ->
+            mockMvc.perform(get(path))
+                .andExpect(status().isOk)
+                .andExpect(forwardedUrl("/privacy-policy.html"))
+        }
+
+        val privacyHtml = mockMvc.perform(get("/privacy-policy.html"))
+            .andExpect(status().isOk)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+            .andReturn().response.contentAsString
+        assertTrue(privacyHtml.contains("VakEdit Privacy Policy"), "Missing title on /privacy-policy.html")
+        assertTrue(privacyHtml.contains("privacy@vakedit.com"), "Missing contact email on /privacy-policy.html")
 
         mockMvc.perform(
             get("/v3/api-docs")
