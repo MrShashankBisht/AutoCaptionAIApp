@@ -30,6 +30,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -386,6 +387,7 @@ class AudioToTextWorkflowTest {
 
     private class FakePlayer : VideoPlayerPort {
         override val playbackState = MutableStateFlow(PlaybackState(totalDurationMs = 8_000L))
+        override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
         override suspend fun loadProject(project: VideoProject) = Unit
         override suspend fun updateLiveParameters(project: VideoProject) = Unit
         override fun play() {}

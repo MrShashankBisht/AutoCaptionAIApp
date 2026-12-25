@@ -40,6 +40,9 @@ class WebVideoPlayer(
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
+    private val _isApplyingVideoEffects = MutableStateFlow(false)
+    override val isApplyingVideoEffects: StateFlow<Boolean> = _isApplyingVideoEffects.asStateFlow()
+
     private val _currentFrameFlow = MutableStateFlow<ImageBitmap?>(null)
     internal val currentFrameFlow: StateFlow<ImageBitmap?> = _currentFrameFlow.asStateFlow()
 
