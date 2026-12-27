@@ -15,6 +15,10 @@ class WebFrontendConfig : WebMvcConfigurer {
         registry.addViewController("/privacy/").setViewName("forward:/privacy-policy.html")
         registry.addViewController("/privacy-policy").setViewName("forward:/privacy-policy.html")
         registry.addViewController("/privacy-policy/").setViewName("forward:/privacy-policy.html")
+        registry.addViewController("/delete-account").setViewName("forward:/delete-account.html")
+        registry.addViewController("/delete-account/").setViewName("forward:/delete-account.html")
+        registry.addViewController("/account-deletion").setViewName("forward:/delete-account.html")
+        registry.addViewController("/account-deletion/").setViewName("forward:/delete-account.html")
     }
 
     override fun configureContentNegotiation(configurer: ContentNegotiationConfigurer) {

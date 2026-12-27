@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vakedit-offline-v1';
+const CACHE_NAME = 'vakedit-offline-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (/^\/(api|actuator|oauth2|login\/oauth2|swagger-ui|v3\/api-docs|privacy(-policy)?|whisper)(\/|$)/.test(url.pathname)) {
+  if (/^\/(api|actuator|oauth2|login\/oauth2|swagger-ui|v3\/api-docs|privacy(-policy)?(\.html)?|delete-account(\.html)?|account-deletion(\.html)?|whisper)(\/|$)/.test(url.pathname)) {
     return;
   }
 

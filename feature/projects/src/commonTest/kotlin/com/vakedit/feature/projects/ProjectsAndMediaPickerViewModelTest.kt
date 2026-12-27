@@ -183,6 +183,41 @@ class ProjectsAndMediaPickerViewModelTest {
     }
 
     @Test
+    fun projectsViewModel_deleteAccountConfirmationAndExecutionWork() = runTest {
+        val repo = InMemoryProjectRepository()
+        val auth = FakeCloudAuthPort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            cloudAuthPort = auth,
+            cloudSyncPort = FakeCloudSyncPort()
+        )
+        advanceUntilIdle()
+
+        vm.loginWithOAuth(OAuthProvider.GOOGLE, "token-123")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.session)
+
+        vm.openAccountDialog()
+        vm.requestDeleteAccount()
+        assertTrue(vm.uiState.value.showDeleteAccountConfirm)
+
+        vm.dismissDeleteAccount()
+        assertFalse(vm.uiState.value.showDeleteAccountConfirm)
+        assertNotNull(vm.uiState.value.session)
+
+        vm.requestDeleteAccount()
+        vm.confirmDeleteAccount()
+        advanceUntilIdle()
+
+        assertEquals(1, auth.deleteAccountCalls)
+        assertNull(vm.uiState.value.session)
+        assertFalse(vm.uiState.value.showAccountDialog)
+        assertFalse(vm.uiState.value.showDeleteAccountConfirm)
+        assertEquals("VakEdit Cloud account permanently deleted", vm.uiState.value.syncStatusMessage)
+    }
+
+    @Test
     fun projectsViewModel_oneClickGoogleSignInLaunchesAndCompletesTicket() = runTest {
         val repo = InMemoryProjectRepository()
         val auth = FakeCloudAuthPort()
@@ -300,6 +335,7 @@ class ProjectsAndMediaPickerViewModelTest {
         var googleStatusResult: Result<GoogleOAuthStatus> =
             Result.success(GoogleOAuthStatus(enabled = true, message = "Ready"))
         var completeTicketError: Throwable? = null
+        var deleteAccountCalls = 0
 
         override suspend fun restoreSession(): AuthSession? = sessionState.value
         override suspend fun checkGoogleOAuthStatus(): Result<GoogleOAuthStatus> = googleStatusResult
@@ -343,6 +379,12 @@ class ProjectsAndMediaPickerViewModelTest {
         }
 
         override suspend fun logout(): Result<Unit> {
+            sessionState.value = null
+            return Result.success(Unit)
+        }
+
+        override suspend fun deleteAccount(): Result<Unit> {
+            deleteAccountCalls++
             sessionState.value = null
             return Result.success(Unit)
         }

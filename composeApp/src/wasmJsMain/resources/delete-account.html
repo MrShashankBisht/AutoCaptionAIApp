@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="index, follow">
+    <meta name="theme-color" content="#121317">
+    <title>Delete Account &amp; Data — VakEdit: AI Captions &amp; Video</title>
+    <style>
+        :root {
+            --bg: #0f1014;
+            --surface: #171921;
+            --surface-alt: #1e212b;
+            --border: #2b2f3d;
+            --text: #f3f4f6;
+            --text-muted: #b4b9c8;
+            --accent: #7a78ff;
+            --accent-soft: rgba(122, 120, 255, 0.14);
+            --danger: #f87171;
+            --danger-soft: rgba(248, 113, 113, 0.12);
+            --success: #34d399;
+            --success-soft: rgba(52, 211, 153, 0.12);
+        }
+        * {
+            box-sizing: border-box;
+        }
+        html {
+            scroll-behavior: smooth;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+            line-height: 1.65;
+            font-size: 16px;
+        }
+        a {
+            color: #a5a4ff;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        a:hover {
+            color: #ffffff;
+        }
+        .container {
+            max-width: 860px;
+            margin: 0 auto;
+            padding: 36px 20px 64px;
+        }
+        header.hero {
+            background: linear-gradient(145deg, #1a1b26, #13141b);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 28px 26px;
+            margin-bottom: 24px;
+        }
+        .badge {
+            display: inline-block;
+            background: var(--accent-soft);
+            color: #c7c6ff;
+            border: 1px solid rgba(122, 120, 255, 0.45);
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            padding: 4px 12px;
+            margin-bottom: 12px;
+        }
+        h1 {
+            margin: 0 0 8px;
+            font-size: 30px;
+            line-height: 1.2;
+            letter-spacing: -0.02em;
+        }
+        .meta {
+            margin: 0;
+            color: var(--text-muted);
+            font-size: 14px;
+        }
+        .summary-box {
+            margin-top: 18px;
+            padding: 16px 18px;
+            background: var(--surface-alt);
+            border-left: 4px solid var(--accent);
+            border-radius: 8px;
+            font-size: 15px;
+            color: var(--text);
+        }
+        section.card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 24px 26px;
+            margin-bottom: 18px;
+        }
+        section.card h2 {
+            margin: 0 0 12px;
+            font-size: 20px;
+            color: #ffffff;
+        }
+        section.card h3 {
+            margin: 18px 0 8px;
+            font-size: 16px;
+            color: #dcdcf8;
+        }
+        p {
+            margin: 0 0 12px;
+            color: var(--text);
+        }
+        ul, ol {
+            margin: 0 0 12px;
+            padding-left: 22px;
+        }
+        li {
+            margin-bottom: 8px;
+        }
+        .steps-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 16px;
+            margin-top: 14px;
+        }
+        .method-box {
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 18px 18px 14px;
+        }
+        .method-box.primary {
+            border-color: rgba(122, 120, 255, 0.55);
+        }
+        .method-tag {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 3px 9px;
+            border-radius: 999px;
+            margin-bottom: 8px;
+            background: var(--accent-soft);
+            color: #c7c6ff;
+        }
+        .request-form {
+            margin-top: 16px;
+            padding: 18px;
+            background: #13151d;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+        .field-row {
+            margin-bottom: 12px;
+        }
+        label {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+        }
+        input[type="email"], select, textarea {
+            width: 100%;
+            padding: 10px 12px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            font-size: 14px;
+            font-family: inherit;
+        }
+        input[type="email"]:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+        .btn-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 12px;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 10px 16px;
+            border-radius: 999px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid transparent;
+            text-decoration: none;
+            font-family: inherit;
+        }
+        .btn-primary {
+            background: var(--accent);
+            color: #ffffff;
+        }
+        .btn-primary:hover {
+            background: #6765f5;
+            color: #ffffff;
+        }
+        .btn-secondary {
+            background: var(--surface-alt);
+            color: var(--text);
+            border-color: var(--border);
+        }
+        .btn-secondary:hover {
+            border-color: var(--accent);
+            color: #ffffff;
+        }
+        .status-msg {
+            margin-top: 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            display: none;
+        }
+        .status-msg.success {
+            display: block;
+            background: var(--success-soft);
+            border: 1px solid rgba(52, 211, 153, 0.4);
+            color: var(--success);
+        }
+        .status-msg.error {
+            display: block;
+            background: var(--danger-soft);
+            border: 1px solid rgba(248, 113, 113, 0.4);
+            color: var(--danger);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 14px 0 8px;
+            font-size: 14px;
+        }
+        th, td {
+            text-align: left;
+            vertical-align: top;
+            padding: 11px 12px;
+            border: 1px solid var(--border);
+        }
+        th {
+            background: var(--surface-alt);
+            color: #ffffff;
+            font-weight: 600;
+        }
+        td {
+            color: var(--text-muted);
+        }
+        td strong {
+            color: var(--text);
+        }
+        .pill-del {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            background: var(--danger-soft);
+            color: var(--danger);
+            border: 1px solid rgba(248, 113, 113, 0.35);
+        }
+        .pill-keep {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            background: var(--accent-soft);
+            color: #c7c6ff;
+            border: 1px solid rgba(122, 120, 255, 0.4);
+        }
+        code {
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            padding: 1px 6px;
+            font-size: 0.88em;
+            color: #e5e7eb;
+        }
+        footer {
+            margin-top: 28px;
+            padding-top: 18px;
+            border-top: 1px solid var(--border);
+            color: var(--text-muted);
+            font-size: 13px;
+            text-align: center;
+        }
+        @media (max-width: 600px) {
+            .container {
+                padding: 20px 14px 48px;
+            }
+            header.hero, section.card {
+                padding: 20px 18px;
+            }
+            h1 {
+                font-size: 24px;
+            }
+            table, thead, tbody, th, td, tr {
+                display: block;
+            }
+            thead {
+                display: none;
+            }
+            tr {
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                margin-bottom: 12px;
+                overflow: hidden;
+            }
+            td {
+                border: none;
+                border-bottom: 1px solid var(--border);
+            }
+            td:last-child {
+                border-bottom: none;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="container">
+    <header class="hero">
+        <span class="badge">Account &amp; Data Deletion</span>
+        <h1>Delete Your VakEdit Account &amp; Data</h1>
+        <p class="meta">
+            <strong>App:</strong> VakEdit: AI Captions &amp; Video (<code>com.vakedit.app</code>) &nbsp;|&nbsp;
+            <strong>Developer:</strong> Shashank Singh Bisht (VakEdit) &nbsp;|&nbsp;
+            <strong>Support Contact:</strong> <a href="mailto:privacy@vakedit.com">privacy@vakedit.com</a>
+        </p>
+        <div class="summary-box">
+            This page explains how to permanently delete your <strong>VakEdit Cloud</strong> account and associated data for
+            <strong>VakEdit: AI Captions &amp; Video</strong>, published on Google Play by <strong>Shashank Singh Bisht</strong>
+            (<strong>VakEdit</strong>), along with which data is deleted, which data is kept locally or temporarily, and all
+            applicable retention periods.
+        </div>
+    </header>
+
+    <section id="steps" class="card">
+        <h2>1. Steps to Request Account &amp; Data Deletion</h2>
+        <p>
+            You can permanently delete your VakEdit Cloud account either <strong>from this web page / by email</strong>
+            (even if you have already uninstalled the app) or <strong>directly inside the VakEdit app</strong>.
+        </p>
+
+        <div class="steps-grid">
+            <div class="method-box primary">
+                <span class="method-tag">Option A &bull; Web / Email Request (No App Needed)</span>
+                <h3>Request Deletion Outside the App</h3>
+                <ol>
+                    <li>Enter your registered VakEdit Cloud email address in the request tool below and click <strong>Open Deletion Request Email</strong>, or send an email directly to <a href="mailto:privacy@vakedit.com?subject=VakEdit%20Account%20Deletion%20Request">privacy@vakedit.com</a>.</li>
+                    <li>Send the email <strong>from the Google or LinkedIn email address</strong> linked to your VakEdit account so we can verify ownership.</li>
+                    <li>Use the subject line <code>VakEdit Account Deletion Request</code> and include your account email address.</li>
+                    <li>We verify your request and permanently delete your VakEdit Cloud account and all synced server data within <strong>7 business days</strong> (and no later than <strong>30 days</strong>), then reply to confirm deletion.</li>
+                </ol>
+            </div>
+
+            <div class="method-box">
+                <span class="method-tag">Option B &bull; Instant In-App Deletion</span>
+                <h3>Delete Directly in the VakEdit App</h3>
+                <ol>
+                    <li>Open <strong>VakEdit: AI Captions &amp; Video</strong> on your Android, iOS, or Desktop device.</li>
+                    <li>On the <strong>Projects</strong> dashboard, tap the <strong>Profile / Cloud Account</strong> icon in the top-left corner to open <strong>VakEdit Cloud &amp; Profile</strong>.</li>
+                    <li>Tap <strong>Delete Account</strong> at the bottom of the dialog.</li>
+                    <li>Confirm by tapping <strong>Delete account</strong>. Your cloud account and synced server data are permanently deleted immediately and your local session is cleared.</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="request-form" aria-labelledby="form-heading">
+            <h3 id="form-heading" style="margin-top: 0;">Prepare Your Web Account Deletion Request</h3>
+            <p style="font-size: 14px; color: var(--text-muted);">
+                Enter the email address associated with your VakEdit Cloud account to generate a pre-filled deletion email to
+                <code>privacy@vakedit.com</code>.
+            </p>
+            <form id="deletion-form" action="mailto:privacy@vakedit.com" method="get">
+                <div class="field-row">
+                    <label for="account-email">Registered VakEdit Cloud Email Address (required)</label>
+                    <input id="account-email" name="email" type="email" required placeholder="you@example.com" autocomplete="email">
+                </div>
+                <div class="field-row">
+                    <label for="auth-provider">Sign-In Method Used</label>
+                    <select id="auth-provider" name="provider">
+                        <option value="Google Sign-In">Google Sign-In</option>
+                        <option value="LinkedIn OAuth2">LinkedIn OAuth2</option>
+                        <option value="Not sure">Not sure</option>
+                    </select>
+                </div>
+                <div class="field-row">
+                    <label for="request-notes">Optional Notes</label>
+                    <textarea id="request-notes" rows="2" placeholder="Optional details about your account deletion request"></textarea>
+                </div>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">Open Deletion Request Email</button>
+                    <button type="button" id="copy-template-btn" class="btn btn-secondary">Copy Email Template</button>
+                    <a class="btn btn-secondary" href="mailto:privacy@vakedit.com?subject=VakEdit%20Account%20Deletion%20Request&amp;body=Please%20permanently%20delete%20my%20VakEdit%20Cloud%20account%20(VakEdit%3A%20AI%20Captions%20%26%20Video)%20and%20all%20associated%20cloud%20data.%0A%0ARegistered%20Account%20Email%3A%20%0ASign-In%20Method%3A%20Google%20Sign-In%0A">Direct mailto Link</a>
+                </div>
+                <div id="form-status" class="status-msg" role="status" aria-live="polite"></div>
+            </form>
+        </div>
+
+        <p style="margin-top: 14px; font-size: 14px; color: var(--text-muted);">
+            <strong>Using VakEdit offline only?</strong> If you never signed in to VakEdit Cloud, no server account was created for you.
+            All drafts and exported videos live solely on your device and can be deleted inside the Projects dashboard (<code>...</code> &rarr; <strong>Delete</strong>) or by uninstalling VakEdit.
+        </p>
+    </section>
+
+    <section id="data-types" class="card">
+        <h2>2. Data Deleted vs. Data Kept &amp; Retention Periods</h2>
+        <p>
+            When your VakEdit Cloud account is deleted for <strong>VakEdit: AI Captions &amp; Video</strong> (developer:
+            <strong>Shashank Singh Bisht</strong>), the following rules apply to every category of data:
+        </p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Data Type</th>
+                    <th>Action on Account Deletion</th>
+                    <th>Additional Retention Period &amp; Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Account &amp; Profile Information</strong><br>(User ID, email, display name, avatar URL, bio)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td><strong>0 days after completion</strong> (removed immediately on in-app deletion, or within 7 business days / max 30 days for verified email requests).</td>
+                </tr>
+                <tr>
+                    <td><strong>Linked OAuth2 Provider Records</strong><br>(Google / LinkedIn provider ID link)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td><strong>0 days after completion</strong> (cascade-deleted from VakEdit servers). Your underlying Google or LinkedIn account is not affected.</td>
+                </tr>
+                <tr>
+                    <td><strong>Authentication &amp; Session Tokens</strong><br>(Refresh token hashes &amp; access tokens)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td>Refresh token hashes are deleted immediately (<strong>0 days</strong>). Any active short-lived JWT access token expires automatically within <strong>1 hour</strong> (3,600 seconds) and cannot access account data once your user record is removed.</td>
+                </tr>
+                <tr>
+                    <td><strong>Cloud-Synced Project Metadata &amp; Asset References</strong><br>(Project titles, timeline JSON, version history, local file path references)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td><strong>0 days after completion</strong> (permanently cascade-deleted from the VakEdit Cloud database).</td>
+                </tr>
+                <tr>
+                    <td><strong>Saved Custom Text Styles</strong><br>(Cloud-synced font, color, stroke, shadow &amp; animation presets)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td><strong>0 days after completion</strong> (permanently cascade-deleted from the VakEdit Cloud database).</td>
+                </tr>
+                <tr>
+                    <td><strong>AI Auto Captions / Transcription Jobs</strong><br>(Submitted audio job metadata, Whisper job/result IDs, generated caption JSON)</td>
+                    <td><span class="pill-del">Permanently Deleted</span></td>
+                    <td><strong>0 days after completion</strong> (all user-scoped transcription job records are cascade-deleted).</td>
+                </tr>
+                <tr>
+                    <td><strong>On-Device Local Media, Drafts &amp; Exports</strong><br>(Videos, photos, audio files, local SQLite/Room drafts, exported MP4/SRT files)</td>
+                    <td><span class="pill-keep">Kept on Your Device</span></td>
+                    <td><strong>Retained locally until you delete them</strong> in the app, clear app storage, or uninstall VakEdit. Deleting your cloud account never deletes videos or photos stored on your phone.</td>
+                </tr>
+                <tr>
+                    <td><strong>Encrypted Database Backups &amp; Server Access Logs</strong><br>(Automated Postgres snapshots; Nginx/server IP &amp; request status logs)</td>
+                    <td><span class="pill-keep">Temporarily Retained</span></td>
+                    <td><strong>Up to 30 days</strong> for disaster recovery, security, and abuse prevention before automatic rotation/purge. Deleted accounts are not restored from backups.</td>
+                </tr>
+                <tr>
+                    <td><strong>Account Deletion Request Emails</strong><br>(Verification &amp; completion correspondence sent to <code>privacy@vakedit.com</code>)</td>
+                    <td><span class="pill-keep">Temporarily Retained</span></td>
+                    <td><strong>Up to 90 days</strong> for audit and legal compliance verification (or longer only if strictly required by applicable law).</td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section id="contact" class="card">
+        <h2>3. Developer &amp; Privacy Contact</h2>
+        <p>
+            <strong>Application:</strong> VakEdit: AI Captions &amp; Video (<code>com.vakedit.app</code>)<br>
+            <strong>Developer:</strong> Shashank Singh Bisht (VakEdit)<br>
+            <strong>Account Deletion &amp; Privacy Email:</strong> <a href="mailto:privacy@vakedit.com">privacy@vakedit.com</a><br>
+            <strong>Privacy Policy:</strong> <a href="https://vakedit.com/privacy-policy">https://vakedit.com/privacy-policy</a><br>
+            <strong>Delete Account URL:</strong> <a href="https://vakedit.com/delete-account.html">https://vakedit.com/delete-account.html</a>
+        </p>
+    </section>
+
+    <footer>
+        &copy; 2026 Shashank Singh Bisht (VakEdit). All rights reserved. &middot;
+        <a href="https://vakedit.com/">Home</a> &middot;
+        <a href="https://vakedit.com/privacy-policy">Privacy Policy</a> &middot;
+        <a href="mailto:privacy@vakedit.com">privacy@vakedit.com</a>
+    </footer>
+</main>
+<script>
+(function () {
+    var form = document.getElementById('deletion-form');
+    var emailInput = document.getElementById('account-email');
+    var providerInput = document.getElementById('auth-provider');
+    var notesInput = document.getElementById('request-notes');
+    var copyBtn = document.getElementById('copy-template-btn');
+    var statusEl = document.getElementById('form-status');
+
+    function buildDetails() {
+        var email = (emailInput.value || '').trim();
+        var provider = providerInput.value || 'Google Sign-In';
+        var notes = (notesInput.value || '').trim();
+        var subject = 'VakEdit Account Deletion Request';
+        var bodyLines = [
+            'Hello VakEdit Privacy Team (Shashank Singh Bisht),',
+            '',
+            'Please permanently delete my VakEdit Cloud account for "VakEdit: AI Captions & Video" (com.vakedit.app) and all associated server data.',
+            '',
+            'Registered Account Email: ' + (email || '<enter your registered email>'),
+            'Sign-In Method: ' + provider
+        ];
+        if (notes) {
+            bodyLines.push('Notes: ' + notes);
+        }
+        bodyLines.push('');
+        bodyLines.push('I understand that my cloud profile, linked OAuth records, synced project metadata, saved text styles, and AI transcription job records will be permanently deleted.');
+        return {
+            email: email,
+            subject: subject,
+            body: bodyLines.join('\n')
+        };
+    }
+
+    function showStatus(message, isError) {
+        statusEl.textContent = message;
+        statusEl.className = 'status-msg ' + (isError ? 'error' : 'success');
+    }
+
+    if (form) {
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            var details = buildDetails();
+            if (!details.email) {
+                showStatus('Please enter your registered VakEdit Cloud email address first.', true);
+                emailInput.focus();
+                return;
+            }
+            var mailtoUrl = 'mailto:privacy@vakedit.com?subject=' +
+                encodeURIComponent(details.subject) +
+                '&body=' +
+                encodeURIComponent(details.body);
+            showStatus('Opening your email app addressed to privacy@vakedit.com. Make sure you send from ' + details.email + '.', false);
+            window.location.href = mailtoUrl;
+        });
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+            var details = buildDetails();
+            var fullText = 'To: privacy@vakedit.com\nSubject: ' + details.subject + '\n\n' + details.body;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(fullText).then(function () {
+                    showStatus('Deletion request template copied. Send it to privacy@vakedit.com from your registered email address.', false);
+                }, function () {
+                    showStatus('Copy failed — please email privacy@vakedit.com with subject "VakEdit Account Deletion Request".', true);
+                });
+            } else {
+                showStatus('Please send an email to privacy@vakedit.com with subject "VakEdit Account Deletion Request".', false);
+            }
+        });
+    }
+})();
+</script>
+</body>
+</html>

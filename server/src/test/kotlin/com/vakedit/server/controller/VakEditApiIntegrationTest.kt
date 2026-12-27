@@ -93,6 +93,23 @@ class VakEditApiIntegrationTest {
             .andReturn().response.contentAsString
         assertTrue(privacyHtml.contains("VakEdit Privacy Policy"), "Missing title on /privacy-policy.html")
         assertTrue(privacyHtml.contains("privacy@vakedit.com"), "Missing contact email on /privacy-policy.html")
+        assertTrue(privacyHtml.contains("https://vakedit.com/delete-account.html"), "Missing delete account link on /privacy-policy.html")
+
+        listOf("/delete-account", "/delete-account/", "/account-deletion", "/account-deletion/").forEach { path ->
+            mockMvc.perform(get(path))
+                .andExpect(status().isOk)
+                .andExpect(forwardedUrl("/delete-account.html"))
+        }
+
+        val deleteAccountHtml = mockMvc.perform(get("/delete-account.html"))
+            .andExpect(status().isOk)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+            .andReturn().response.contentAsString
+        assertTrue(deleteAccountHtml.contains("Delete Your VakEdit Account"), "Missing heading on /delete-account.html")
+        assertTrue(deleteAccountHtml.contains("VakEdit: AI Captions &amp; Video"), "Missing app title on /delete-account.html")
+        assertTrue(deleteAccountHtml.contains("Shashank Singh Bisht"), "Missing developer name on /delete-account.html")
+        assertTrue(deleteAccountHtml.contains("privacy@vakedit.com"), "Missing contact email on /delete-account.html")
+        assertTrue(deleteAccountHtml.contains("30 days"), "Missing retention period on /delete-account.html")
 
         mockMvc.perform(
             get("/v3/api-docs")

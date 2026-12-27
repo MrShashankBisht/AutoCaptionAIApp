@@ -532,4 +532,62 @@ class VakEditCloudServiceTest {
         val firstEvent = bus.tickets.first()
         assertEquals("pre-sub-ticket", firstEvent.getOrNull())
     }
+
+    @Test
+    fun `deleteAccount calls DELETE users me and clears session while preserving local drafts`() = runTest {
+        var deleteAccountCalls = 0
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+
+        val mockEngine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/api/v1/auth/google/complete") -> {
+                    respond(
+                        content = """{"accessToken":"acc-1","refreshToken":"ref-1","tokenType":"Bearer","expiresInSeconds":3600,"user":{"id":"u1","email":"u@vakedit.app","displayName":"Editor","linkedProviders":["GOOGLE"]}}""",
+                        status = HttpStatusCode.OK,
+                        headers = jsonHeaders
+                    )
+                }
+                path.endsWith("/api/v1/users/me") && request.method == HttpMethod.Delete -> {
+                    assertEquals("Bearer acc-1", request.headers[HttpHeaders.Authorization])
+                    deleteAccountCalls++
+                    respond(content = "", status = HttpStatusCode.NoContent)
+                }
+                else -> error("Unexpected request: ${request.method} $path")
+            }
+        }
+
+        val tokenStore = SessionTokenStore(InMemoryTokenStorage())
+        val projectRepo = FakeProjectRepo()
+        projectRepo.saveProject(
+            VideoProject(
+                id = "local-keep-1",
+                title = "Local Keep",
+                createdAtEpochMs = 1000L,
+                updatedAtEpochMs = 1000L
+            )
+        )
+        val apiClient = VakEditApiClient(
+            httpClient = createVakEditHttpClient(mockEngine),
+            environmentConfig = AppEnvironmentConfig("https://vakedit.com", "production"),
+            tokenStore = tokenStore
+        )
+        val cloudService = VakEditCloudService(
+            apiClient = apiClient,
+            tokenStore = tokenStore,
+            projectRepository = projectRepo,
+            textStyleRepository = FakeTextStyleRepo(),
+            syncScope = backgroundScope,
+            autoSyncDebounceMs = 0L
+        )
+
+        cloudService.completeGoogleTicket("ticket-del").getOrThrow()
+        assertNotNull(cloudService.sessionState.value)
+
+        cloudService.deleteAccount().getOrThrow()
+
+        assertEquals(1, deleteAccountCalls)
+        assertNull(cloudService.sessionState.value)
+        assertNotNull(projectRepo.getProjectById("local-keep-1"))
+    }
 }

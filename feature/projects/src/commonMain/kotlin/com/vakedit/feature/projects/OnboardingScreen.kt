@@ -233,22 +233,38 @@ fun OnboardingScreen(
                 )
             }
 
-            // PrivacyPolicyLink
+            // PrivacyPolicyAndDeletionLinks
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shapes.pill)
-                    .clickable {
-                        runCatching { uriHandler.openUri("https://vakedit.com/privacy-policy") }
-                    }
-                    .padding(vertical = 4.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = "Privacy Policy",
                     style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
-                    color = colors.textSecondary
+                    color = colors.textSecondary,
+                    modifier = Modifier
+                        .clip(shapes.pill)
+                        .clickable {
+                            runCatching { uriHandler.openUri("https://vakedit.com/privacy-policy") }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "•",
+                    style = typography.microBadge,
+                    color = colors.textMuted
+                )
+                Text(
+                    text = "Delete Account",
+                    style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
+                    color = colors.textSecondary,
+                    modifier = Modifier
+                        .clip(shapes.pill)
+                        .clickable {
+                            runCatching { uriHandler.openUri("https://vakedit.com/delete-account.html") }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
         }

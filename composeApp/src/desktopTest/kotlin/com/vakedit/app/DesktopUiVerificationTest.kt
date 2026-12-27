@@ -111,6 +111,50 @@ class DesktopUiVerificationTest {
     }
 
     @Test
+    fun signedInAccountDialog_showsDeleteAccountAndConfirmation() = runComposeUiTest {
+        val repo = InMemoryRepo(emptyList())
+        val auth = StubAuthPort().apply {
+            sessionState.value = AuthSession(
+                accessToken = "acc",
+                refreshToken = "ref",
+                expiresInSeconds = 3600L,
+                user = CloudUserProfile("u1", "creator@vakedit.app", "Creator", linkedProviders = listOf("GOOGLE"))
+            )
+        }
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = NoopFrameExtractor,
+            cloudAuthPort = auth,
+            cloudSyncPort = StubSyncPort(),
+            environmentConfig = AppEnvironmentConfig()
+        )
+
+        setContent {
+            VakEditTheme {
+                ProvideVakEditWindowSizeClass(overrideSizeClass = VakEditWindowSizeClass.Compact) {
+                    Box(modifier = Modifier.size(width = 360.dp, height = 720.dp)) {
+                        ProjectsDashboardScreen(
+                            onOpenProject = {},
+                            onCreateNewProject = {},
+                            viewModel = vm
+                        )
+                    }
+                }
+            }
+        }
+
+        waitForIdle()
+        onNodeWithContentDescription("Cloud Account").performClick()
+        waitForIdle()
+        onNodeWithText("Delete Account").assertIsDisplayed().performClick()
+        waitForIdle()
+        onNodeWithText("Delete cloud account?").assertIsDisplayed()
+        onNodeWithText("Delete account").assertIsDisplayed().performClick()
+        waitForIdle()
+        assertTrue(auth.deleteCalls == 1)
+    }
+
+    @Test
     fun compactDashboardTopBar_iconsDoNotOverlapBrandTitle() = runComposeUiTest {
         val repo = InMemoryRepo(emptyList())
         val vm = ProjectsViewModel(
@@ -179,6 +223,8 @@ class DesktopUiVerificationTest {
         waitForIdle()
         onNodeWithText("Cut, grade & auto-caption reels 100% offline.").assertIsDisplayed()
         onNodeWithText("Whisper AI Auto-Captioning").assertIsDisplayed()
+        onNodeWithText("Privacy Policy").assertIsDisplayed()
+        onNodeWithText("Delete Account").assertIsDisplayed()
         onNodeWithText("Start Creating").performClick()
         assertTrue(started)
         onNodeWithText("Sign in to VakEdit Cloud").performClick()
@@ -350,7 +396,8 @@ class DesktopUiVerificationTest {
 
     private class StubAuthPort : CloudAuthPort {
         override val sessionState = MutableStateFlow<AuthSession?>(null)
-        override suspend fun restoreSession(): AuthSession? = null
+        var deleteCalls = 0
+        override suspend fun restoreSession(): AuthSession? = sessionState.value
         override suspend fun loginWithOAuth(
             provider: OAuthProvider,
             token: String,
@@ -363,6 +410,12 @@ class DesktopUiVerificationTest {
             Result.failure(UnsupportedOperationException())
 
         override suspend fun logout(): Result<Unit> = Result.success(Unit)
+
+        override suspend fun deleteAccount(): Result<Unit> {
+            deleteCalls++
+            sessionState.value = null
+            return Result.success(Unit)
+        }
     }
 
     private class StubSyncPort : CloudSyncPort {

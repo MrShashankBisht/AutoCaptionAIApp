@@ -406,13 +406,17 @@
             <li><strong>Local Data:</strong> Draft projects, snapshots, and exported videos remain on your device until you delete them in the app, clear app storage, or uninstall VakEdit.</li>
             <li><strong>Cloud Account, Projects &amp; Styles:</strong> Retained while your VakEdit Cloud account remains active, or until you delete individual items or delete your account.</li>
             <li><strong>Transcription Jobs &amp; Audio:</strong> Transcription job records and resulting caption timelines remain associated with your account until you delete your account.</li>
-            <li><strong>Server Logs:</strong> Operational reverse-proxy and server logs are retained only for short-term security and diagnostic troubleshooting.</li>
+            <li><strong>Backups &amp; Server Logs:</strong> Automated encrypted database snapshots and operational reverse-proxy/server logs are retained for up to 30 days for disaster recovery, security, and diagnostics before automatic rotation/purge.</li>
         </ul>
     </section>
 
     <section id="deletion" class="card">
         <h2>7. Account &amp; Data Deletion</h2>
-        <p>You remain in full control of your local and cloud data:</p>
+        <p>
+            You remain in full control of your local and cloud data. For complete step-by-step instructions and data retention
+            details, visit our dedicated Account Deletion page:
+            <a href="https://vakedit.com/delete-account.html">https://vakedit.com/delete-account.html</a>.
+        </p>
         <ul>
             <li>
                 <strong>Delete Local Projects &amp; Styles:</strong> Open the Projects dashboard in VakEdit, tap the <code>...</code> menu on any draft, and choose <strong>Delete</strong>, or clear app storage / uninstall the app on your device.
@@ -421,10 +425,10 @@
                 <strong>Sign Out Locally:</strong> Open <strong>VakEdit Cloud &amp; Profile</strong> in the app and tap <strong>Sign Out</strong> to revoke your active refresh token and clear cached session credentials from your device.
             </li>
             <li>
-                <strong>Permanent Cloud Account Deletion:</strong> Authenticated users can permanently delete their VakEdit Cloud account via <code>DELETE /api/v1/users/me</code>, which immediately and permanently cascade-deletes your user profile, linked OAuth provider records, refresh tokens, cloud-synced projects, project asset metadata, saved text styles, and transcription job records from our database.
+                <strong>Instant In-App Cloud Account Deletion:</strong> While signed in, open <strong>VakEdit Cloud &amp; Profile</strong> from the Projects dashboard and tap <strong>Delete Account</strong> (and confirm). This immediately and permanently cascade-deletes your user profile, linked OAuth provider records, refresh tokens, cloud-synced projects, project asset metadata, saved text styles, and transcription job records from our database.
             </li>
             <li>
-                <strong>Deletion via Email Request:</strong> If you have already uninstalled the app or need assistance deleting your cloud account or transcription data, email <a href="mailto:privacy@vakedit.com">privacy@vakedit.com</a> from the email address associated with your account with the subject line <em>&ldquo;VakEdit Account Deletion Request&rdquo;</em>. We will verify and complete deletion within 7 business days (and no later than 30 days).
+                <strong>Deletion via Web / Email Request (No App Required):</strong> If you have already uninstalled the app or want to submit a web deletion request, visit <a href="https://vakedit.com/delete-account.html">https://vakedit.com/delete-account.html</a> or email <a href="mailto:privacy@vakedit.com">privacy@vakedit.com</a> from the email address associated with your account with the subject line <em>&ldquo;VakEdit Account Deletion Request&rdquo;</em>. We will verify and complete deletion within 7 business days (and no later than 30 days).
             </li>
         </ul>
     </section>

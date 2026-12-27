@@ -117,7 +117,8 @@ fun ProjectsDashboardScreen(
 
     val hasModalOpen = state.pendingDeleteProject != null ||
         state.pendingRenameProject != null ||
-        state.showAccountDialog
+        state.showAccountDialog ||
+        state.showDeleteAccountConfirm
 
     Box(
         modifier = modifier
@@ -317,10 +318,22 @@ fun ProjectsDashboardScreen(
                 onUpdateProfile = viewModel::updateProfile,
                 onSyncNow = viewModel::syncNow,
                 onLogout = viewModel::logout,
+                onDeleteAccount = viewModel::requestDeleteAccount,
                 onOpenPreviewCatalog = onOpenPreviewCatalog,
                 onDismiss = viewModel::dismissAccountDialog
             )
         }
+
+        // Account deletion confirmation modal
+        VakEditConfirmDialog(
+            visible = state.showDeleteAccountConfirm,
+            title = "Delete cloud account?",
+            message = "Permanently delete your VakEdit Cloud profile, linked OAuth records, synced projects, saved text styles, and AI transcription jobs? Your local offline drafts remain on this device.",
+            confirmLabel = "Delete account",
+            cancelLabel = "Cancel",
+            onConfirm = viewModel::confirmDeleteAccount,
+            onDismiss = viewModel::dismissDeleteAccount
+        )
 
         // Rename modal
         state.pendingRenameProject?.let { target ->
@@ -891,6 +904,7 @@ private fun AccountAndSyncDialog(
     onUpdateProfile: (String, String) -> Unit,
     onSyncNow: () -> Unit,
     onLogout: () -> Unit,
+    onDeleteAccount: () -> Unit,
     onOpenPreviewCatalog: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -899,10 +913,11 @@ private fun AccountAndSyncDialog(
     val shapes = VakEditTheme.shapes
     val typography = VakEditTheme.typography
     val uriHandler = LocalUriHandler.current
-    val privacyPolicyUrl = remember(apiBaseUrl) {
-        val base = apiBaseUrl.trim().trimEnd('/').ifEmpty { "https://vakedit.com" }
-        "$base/privacy-policy"
+    val baseWebUrl = remember(apiBaseUrl) {
+        apiBaseUrl.trim().trimEnd('/').ifEmpty { "https://vakedit.com" }
     }
+    val privacyPolicyUrl = "$baseWebUrl/privacy-policy"
+    val deleteAccountUrl = "$baseWebUrl/delete-account.html"
 
     var editDisplayName by remember(session?.user?.displayName) {
         mutableStateOf(session?.user?.displayName.orEmpty())
@@ -988,6 +1003,28 @@ private fun AccountAndSyncDialog(
                     text = "Privacy Policy • $privacyPolicyUrl",
                     style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
                     color = colors.accentPurple,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(shapes.pill)
+                    .clickable { runCatching { uriHandler.openUri(deleteAccountUrl) } }
+                    .padding(vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.Trash2,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Delete Account Info • $deleteAccountUrl",
+                    style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1137,6 +1174,15 @@ private fun AccountAndSyncDialog(
                         onClick = onDismiss
                     )
                 }
+                VakEditPillButton(
+                    text = "Delete Account",
+                    leadingIcon = Lucide.Trash2,
+                    variant = VakEditPillVariant.Destructive,
+                    size = VakEditPillSize.Compact,
+                    enabled = !isBusy,
+                    onClick = onDeleteAccount,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

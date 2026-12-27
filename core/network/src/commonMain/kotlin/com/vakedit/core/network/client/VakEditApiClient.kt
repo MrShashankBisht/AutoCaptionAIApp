@@ -122,6 +122,17 @@ class VakEditApiClient(
             }
         }
 
+    suspend fun deleteMyAccount() {
+        val response = executeAuthorizedRaw { token ->
+            httpClient.delete("$baseUrl/api/v1/users/me") {
+                bearerAuth(token)
+            }
+        }
+        if (!response.status.isSuccess() && response.status != HttpStatusCode.NotFound) {
+            throw buildApiException(response)
+        }
+    }
+
     // endregion
 
     // region Projects

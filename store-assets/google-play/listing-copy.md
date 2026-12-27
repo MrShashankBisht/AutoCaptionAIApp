@@ -80,6 +80,7 @@ Welcome to VakEdit 1.0!
 - **Tags:** Video editor, Auto captions, Subtitles, Reels, Shorts
 - **Content Rating:** Everyone
 - **Privacy Policy URL:** `https://vakedit.com/privacy-policy`
+- **Delete Account URL:** `https://vakedit.com/delete-account.html`
 - **Privacy & Support Contact:** `privacy@vakedit.com`
 - **Package Name (Production):** `com.vakedit.app`
 - **Package Name (Staging):** `com.vakedit.app.staging`
