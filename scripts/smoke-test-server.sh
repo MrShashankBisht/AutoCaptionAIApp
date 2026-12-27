@@ -55,6 +55,15 @@ assert_status "200" GET "/"
 grep -q "vakeditApp.js" /tmp/vakedit_smoke_body.txt
 assert_status "200" GET "/vakeditApp.js"
 
+assert_status "200" GET "/privacy-policy"
+grep -q "VakEdit Privacy Policy" /tmp/vakedit_smoke_body.txt
+assert_status "200" GET "/privacy"
+
+assert_status "200" GET "/delete-account"
+grep -q "Delete Your VakEdit Account" /tmp/vakedit_smoke_body.txt
+assert_status "200" GET "/delete-account.html"
+assert_status "200" GET "/account-deletion"
+
 assert_status "200" GET "/api/v1/info"
 grep -q '"service":"vakedit-server"' /tmp/vakedit_smoke_body.txt
 

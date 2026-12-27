@@ -24,7 +24,22 @@ data class VideoClip(
     val rotationDeg: Float = 0.0f,
     val opacity: Float = 1.0f,
     val keyframes: List<LayerKeyframe> = emptyList(),
-    val isLocked: Boolean = false
+    val isLocked: Boolean = false,
+    val isHidden: Boolean = false,
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    val mask: LayerMask = LayerMask(),
+    val transitionOut: ClipTransition = ClipTransition(),
+    val isReversed: Boolean = false,
+    val reverseAudioMode: ReverseAudioMode = ReverseAudioMode.MUTE,
+    val reversedCacheUri: String? = null,
+    val isFreezeFrame: Boolean = false,
+    val freezeFrameUri: String? = null,
+    val proxyUri: String? = null,
+    val proxyState: ProxyState = ProxyState.NONE,
+    val colorGrade: ProColorGrade = ProColorGrade(),
+    val effects: List<VideoEffectInstance> = emptyList(),
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig(),
+    val stabilization: StabilizationConfig = StabilizationConfig()
 ) {
     init {
         require(id.isNotBlank()) { "VideoClip id must not be blank" }

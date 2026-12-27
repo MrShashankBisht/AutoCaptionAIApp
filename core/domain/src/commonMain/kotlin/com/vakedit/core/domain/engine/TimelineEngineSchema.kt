@@ -10,6 +10,7 @@ import com.vakedit.core.domain.model.SpeedPoint
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.TextStylePreset
+import com.vakedit.core.domain.model.TranscriptionSegmentItem
 import com.vakedit.core.domain.model.VideoOverlay
 import kotlinx.serialization.Serializable
 
@@ -44,7 +45,8 @@ data class EngineTimelineResponse(
     val textLayers: List<TextLayer> = emptyList(),
     val videoOverlays: List<VideoOverlay> = emptyList(),
     val audioClips: List<AudioClip> = emptyList(),
-    val clipDirectives: List<EngineClipDirective> = emptyList()
+    val clipDirectives: List<EngineClipDirective> = emptyList(),
+    val segments: List<TranscriptionSegmentItem> = emptyList()
 )
 
 @Serializable

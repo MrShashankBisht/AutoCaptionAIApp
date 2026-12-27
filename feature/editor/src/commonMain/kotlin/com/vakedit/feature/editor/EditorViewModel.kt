@@ -4,31 +4,62 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vakedit.core.domain.engine.ApplyEngineTimelineUseCase
 import com.vakedit.core.domain.engine.EngineApplyMode
+import com.vakedit.core.domain.engine.ProjectCodec
 import com.vakedit.core.domain.history.EditorSnapshot
 import com.vakedit.core.domain.history.ProjectHistoryStore
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.AudioCategory
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.AudioDuckingConfig
+import com.vakedit.core.domain.model.AudioFxConfig
 import com.vakedit.core.domain.model.AudioPanelTab
+import com.vakedit.core.domain.model.AudioToTextDraft
+import com.vakedit.core.domain.model.AudioVolumeKeyframe
+import com.vakedit.core.domain.model.BeatMarker
+import com.vakedit.core.domain.model.BlendMode
+import com.vakedit.core.domain.model.CaptionAnimationStyle
+import com.vakedit.core.domain.model.CaptionWord
+import com.vakedit.core.domain.model.ChromaKeyConfig
+import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.CloudCaptionMode
+import com.vakedit.core.domain.model.CompoundClipGroup
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.CustomColorPreset
 import com.vakedit.core.domain.model.EditorTool
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeAnimationPreset
 import com.vakedit.core.domain.model.KeyframeEasing
 import com.vakedit.core.domain.model.KeyframeTargetType
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.ProColorGrade
+import com.vakedit.core.domain.model.ProjectSnapshot
+import com.vakedit.core.domain.model.ProxyState
+import com.vakedit.core.domain.model.ReverseAudioMode
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.SpeedPoint
+import com.vakedit.core.domain.model.StabilizationConfig
+import com.vakedit.core.domain.model.StickerKind
+import com.vakedit.core.domain.model.StickerLayer
+import com.vakedit.core.domain.model.TextApplicationMode
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.TextStylePreset
 import com.vakedit.core.domain.model.TextSubTab
+import com.vakedit.core.domain.model.TrackHeaderState
+import com.vakedit.core.domain.model.TrackType
+import com.vakedit.core.domain.model.TranscriptionJobStatus
+import com.vakedit.core.domain.model.TranscriptionSegmentItem
+import com.vakedit.core.domain.model.VakProjectTemplate
 import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoEffectInstance
+import com.vakedit.core.domain.model.VideoEffectType
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoOverlaySubTab
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.AudioExtractorPort
 import com.vakedit.core.domain.port.AutoCaptionPort
+import com.vakedit.core.domain.port.BatchExportItem
+import com.vakedit.core.domain.port.BeatDetectorPort
 import com.vakedit.core.domain.port.CloudAuthPort
 import com.vakedit.core.domain.port.CloudSyncPort
 import com.vakedit.core.domain.port.ExportConfig
@@ -36,21 +67,33 @@ import com.vakedit.core.domain.port.ExportFps
 import com.vakedit.core.domain.port.ExportProgress
 import com.vakedit.core.domain.port.ExportResolution
 import com.vakedit.core.domain.port.FrameExtractorPort
+import com.vakedit.core.domain.port.FreezeFramePort
 import com.vakedit.core.domain.port.LocalAudioItem
 import com.vakedit.core.domain.port.LocalMediaImporterPort
 import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.LocalMediaReaderPort
 import com.vakedit.core.domain.port.MediaPickerPort
 import com.vakedit.core.domain.port.MediaType
+import com.vakedit.core.domain.port.OfflineCaptionPort
 import com.vakedit.core.domain.port.PlaybackState
+import com.vakedit.core.domain.port.ProxyGeneratorPort
+import com.vakedit.core.domain.port.ProxyProgress
+import com.vakedit.core.domain.port.ReverseVideoPort
+import com.vakedit.core.domain.port.SilenceCutCandidate
+import com.vakedit.core.domain.port.SilenceDetectorPort
+import com.vakedit.core.domain.port.TextToSpeechPort
 import com.vakedit.core.domain.port.VideoExporterPort
 import com.vakedit.core.domain.port.VideoPlayerPort
+import com.vakedit.core.domain.port.VoiceoverRecorderPort
 import com.vakedit.core.domain.repository.ProjectRepository
+import com.vakedit.core.domain.repository.ProjectSnapshotRepository
 import com.vakedit.core.domain.repository.TextStyleRepository
+import com.vakedit.core.domain.usecase.BuildTextLayersFromTranscriptionUseCase
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.domain.usecase.ReorderClipsUseCase
 import com.vakedit.core.domain.usecase.SplitVideoClipUseCase
+import com.vakedit.core.domain.usecase.SrtExporter
 import com.vakedit.core.domain.usecase.TrimVideoClipUseCase
 import com.vakedit.core.domain.usecase.UpdateTextLayerUseCase
 import com.vakedit.core.domain.usecase.UpdateVideoOverlayUseCase
@@ -74,6 +117,7 @@ data class EditorUiState(
     val selectedClipId: String? = null,
     val selectedOverlayId: String? = null,
     val selectedTextLayerId: String? = null,
+    val selectedTextLayerIds: Set<String> = emptySet(),
     val selectedAudioClipId: String? = null,
     val keyframeTargetType: KeyframeTargetType = KeyframeTargetType.TEXT,
     val selectedKeyframeEasing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT,
@@ -97,6 +141,16 @@ data class EditorUiState(
     val isCloudSignedIn: Boolean = false,
     val isAutoCaptionRunning: Boolean = false,
     val autoCaptionStatus: String? = null,
+    val audioToTextDraft: AudioToTextDraft = AudioToTextDraft(),
+    val snapshots: List<ProjectSnapshot> = emptyList(),
+    val templates: List<VakProjectTemplate> = emptyList(),
+    val silenceCandidates: List<SilenceCutCandidate> = emptyList(),
+    val isRecordingVoiceover: Boolean = false,
+    val voiceoverAmplitude: Float = 0f,
+    val proxyProgressByClipId: Map<String, Float> = emptyMap(),
+    val beforeAfterSplitX: Float = 1.0f,
+    val lastSrtContent: String? = null,
+    val batchExportStatus: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
@@ -175,6 +229,15 @@ class EditorViewModel(
     private val localMediaReader: LocalMediaReaderPort? = null,
     private val cloudAuthPort: CloudAuthPort? = null,
     private val cloudSyncPort: CloudSyncPort? = null,
+    private val offlineCaptionPort: OfflineCaptionPort? = null,
+    private val beatDetectorPort: BeatDetectorPort? = null,
+    private val silenceDetectorPort: SilenceDetectorPort? = null,
+    private val voiceoverRecorderPort: VoiceoverRecorderPort? = null,
+    private val textToSpeechPort: TextToSpeechPort? = null,
+    private val proxyGeneratorPort: ProxyGeneratorPort? = null,
+    private val freezeFramePort: FreezeFramePort? = null,
+    private val reverseVideoPort: ReverseVideoPort? = null,
+    private val snapshotRepository: ProjectSnapshotRepository? = null,
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
@@ -192,6 +255,9 @@ class EditorViewModel(
     private var exportJob: Job? = null
     private var deviceMediaJob: Job? = null
     private var deviceAudioJob: Job? = null
+    private var transcriptionJob: Job? = null
+    private var lastAudioClipIdForRetry: String? = null
+    private val buildTextLayersFromTranscription = BuildTextLayersFromTranscriptionUseCase { nextId("txt_stt") }
     private val requestedOverlayThumbIds = mutableSetOf<String>()
     private val busyEntries = ArrayDeque<Pair<Long, String>>()
     private var busyTokenSeq = 0L
@@ -202,6 +268,45 @@ class EditorViewModel(
         refreshDeviceLibraryAccess()
         observeSavedTextStyles()
         observeCloudSession()
+        observeSnapshotsAndTemplates()
+        startPeriodicSnapshotAutoSave()
+    }
+
+    private fun observeSnapshotsAndTemplates() {
+        val repo = snapshotRepository ?: return
+        viewModelScope.launch {
+            repo.observeSnapshots(projectId).catch { }.collect { list ->
+                _uiState.update { it.copy(snapshots = list) }
+            }
+        }
+        viewModelScope.launch {
+            repo.observeTemplates().catch { }.collect { list ->
+                _uiState.update { it.copy(templates = list) }
+            }
+        }
+    }
+
+    private fun startPeriodicSnapshotAutoSave() {
+        val repo = snapshotRepository ?: return
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                val proj = historyStore?.currentProject ?: continue
+                runCatching {
+                    val now = nowEpochMs()
+                    repo.saveSnapshot(
+                        ProjectSnapshot(
+                            id = "auto_${proj.id}_$now",
+                            projectId = proj.id,
+                            label = "Auto-Save",
+                            createdAtEpochMs = now,
+                            isAutoSave = true,
+                            projectJson = ProjectCodec.encode(proj)
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun observeSavedTextStyles() {
@@ -471,18 +576,117 @@ class EditorViewModel(
     }
 
     fun selectTextLayer(layerId: String?) {
+        val layer = if (layerId != null) {
+            historyStore?.currentProject?.textLayers?.firstOrNull { it.id == layerId }
+        } else {
+            null
+        }
         _uiState.update { state ->
             if (layerId != null) {
                 state.copy(
                     selectedClipId = null,
                     selectedOverlayId = null,
                     selectedTextLayerId = layerId,
+                    selectedTextLayerIds = setOf(layerId),
                     selectedAudioClipId = null,
                     keyframeTargetType = KeyframeTargetType.TEXT
                 )
             } else {
-                state.copy(selectedTextLayerId = null)
+                state.copy(
+                    selectedTextLayerId = null,
+                    selectedTextLayerIds = emptySet()
+                )
             }
+        }
+        if (layer != null) {
+            val pos = playbackState.value.positionMs
+            if (pos !in layer.startMs..layer.endMs) {
+                seekTo(layer.startMs)
+            }
+        }
+    }
+
+    fun toggleTextLayerMultiSelect(layerId: String) {
+        _uiState.update { state ->
+            val current = state.selectedTextLayerIds.toMutableSet()
+            if (layerId in current) {
+                current.remove(layerId)
+            } else {
+                current.add(layerId)
+            }
+            val primary = if (state.selectedTextLayerId in current) {
+                state.selectedTextLayerId
+            } else {
+                current.lastOrNull()
+            }
+            state.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedAudioClipId = null,
+                selectedTextLayerId = primary,
+                selectedTextLayerIds = current,
+                keyframeTargetType = KeyframeTargetType.TEXT
+            )
+        }
+    }
+
+    fun splitTextLayerAtPlayhead(layerId: String) {
+        val store = historyStore ?: return
+        val splitAtMs = playbackState.value.positionMs
+        val newId = nextId("text")
+        updateTextLayer.splitTextLayer(
+            project = store.currentProject,
+            layerId = layerId,
+            splitAtMs = splitAtMs,
+            newLayerId = newId,
+            updatedAtEpochMs = nowEpochMs()
+        ).onSuccess { updated ->
+            _uiState.update {
+                it.copy(
+                    selectedTextLayerId = newId,
+                    selectedTextLayerIds = setOf(newId),
+                    statusMessage = "Split text layer at ${splitAtMs}ms"
+                )
+            }
+            commitAndSync(updated)
+        }.onFailure { err ->
+            _uiState.update { it.copy(errorMessage = err.message ?: "Cannot split text layer") }
+        }
+    }
+
+    fun mergeSelectedTextLayers() {
+        val store = historyStore ?: return
+        val ids = _uiState.value.selectedTextLayerIds
+        val mergedId = nextId("text")
+        updateTextLayer.mergeTextLayers(
+            project = store.currentProject,
+            layerIds = ids,
+            mergedLayerId = mergedId,
+            updatedAtEpochMs = nowEpochMs()
+        ).onSuccess { updated ->
+            _uiState.update {
+                it.copy(
+                    selectedTextLayerId = mergedId,
+                    selectedTextLayerIds = setOf(mergedId),
+                    statusMessage = "Merged ${ids.size} text layers"
+                )
+            }
+            commitAndSync(updated)
+        }.onFailure { err ->
+            _uiState.update { it.copy(errorMessage = err.message ?: "Cannot merge text layers") }
+        }
+    }
+
+    fun toggleTextVisibility(layerId: String) {
+        val store = historyStore ?: return
+        updateTextLayer.updateTextLayer(
+            project = store.currentProject,
+            layerId = layerId,
+            updatedAtEpochMs = nowEpochMs()
+        ) { layer ->
+            layer.copy(isHidden = !layer.isHidden)
+        }.onSuccess { updated ->
+            commitAndSync(updated)
         }
     }
 
@@ -1900,25 +2104,13 @@ class EditorViewModel(
         savedStyleId: String? = null,
         languageMode: String = "auto"
     ) {
-        if (_uiState.value.isAutoCaptionRunning) return
-        val store = historyStore ?: return
-        val audioClip = store.currentProject.audioClips.firstOrNull { it.id == audioId } ?: run {
-            _uiState.update { it.copy(errorMessage = "Selected audio track was not found") }
-            return
-        }
-        launchAudioToTextPipeline(
+        startAudioToTextInternal(
+            audioId = audioId,
             captionMode = captionMode,
             stylePreset = stylePreset,
             savedStyleId = savedStyleId,
             languageMode = languageMode,
-            prepareAudio = {
-                AudioTranscriptionSource(
-                    audioUri = audioClip.assetPath,
-                    timelineOffsetMs = audioClip.startMs,
-                    sourceWindowStartMs = audioClip.sourceStartMs,
-                    sourceWindowDurationMs = audioClip.durationMs
-                )
-            }
+            applyImmediately = true
         )
     }
 
@@ -1928,16 +2120,240 @@ class EditorViewModel(
         savedStyleId: String? = null,
         languageMode: String = "auto"
     ) {
+        startAudioToTextInternal(
+            audioId = null,
+            captionMode = captionMode,
+            stylePreset = stylePreset,
+            savedStyleId = savedStyleId,
+            languageMode = languageMode,
+            applyImmediately = true
+        )
+    }
+
+    fun startAudioToTextTranscription(audioId: String? = null) {
+        val draft = _uiState.value.audioToTextDraft
+        startAudioToTextInternal(
+            audioId = audioId,
+            captionMode = CloudCaptionMode.MULTI_LAYER,
+            stylePreset = draft.defaultStylePreset,
+            savedStyleId = draft.defaultSavedStyleId,
+            languageMode = draft.languageMode,
+            applyImmediately = false
+        )
+    }
+
+    fun cancelAudioToTextTranscription() {
+        transcriptionJob?.cancel()
+        transcriptionJob = null
+        _uiState.update { state ->
+            state.copy(
+                isAutoCaptionRunning = false,
+                autoCaptionStatus = null,
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    status = TranscriptionJobStatus.CANCELLED,
+                    progressMessage = null,
+                    errorMessage = "Transcription cancelled"
+                )
+            )
+        }
+    }
+
+    fun retryAudioToTextTranscription() {
         if (_uiState.value.isAutoCaptionRunning) return
+        startAudioToTextTranscription(audioId = lastAudioClipIdForRetry)
+    }
+
+    fun setAudioToTextLanguage(languageCode: String) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    languageMode = languageCode.ifBlank { "auto" }
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextApplicationMode(mode: TextApplicationMode) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    applicationMode = mode,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextApplySelectedOnly(selectedOnly: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    applySelectedOnly = selectedOnly
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextTargetTrackLane(lane: Int) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    targetTrackLane = lane.coerceIn(0, 5)
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextStylePreset(preset: TextStylePreset?) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    defaultStylePreset = preset,
+                    defaultSavedStyleId = if (preset != null) null else state.audioToTextDraft.defaultSavedStyleId
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextSavedStyleId(styleId: String?) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(
+                    defaultSavedStyleId = styleId,
+                    defaultStylePreset = if (styleId != null) null else state.audioToTextDraft.defaultStylePreset
+                )
+            )
+        }
+    }
+
+    fun setAudioToTextCaptionAnimation(anim: CaptionAnimationStyle) {
+        _uiState.update { state ->
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(captionAnimation = anim)
+            )
+        }
+    }
+
+    fun updateTranscriptionSegmentText(segmentId: String, newText: String) {
+        _uiState.update { state ->
+            val updatedSegments = state.audioToTextDraft.segments.map { seg ->
+                if (seg.id == segmentId) seg.copy(text = newText) else seg
+            }
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(segments = updatedSegments)
+            )
+        }
+    }
+
+    fun toggleTranscriptionSegmentSelected(segmentId: String) {
+        _uiState.update { state ->
+            val updatedSegments = state.audioToTextDraft.segments.map { seg ->
+                if (seg.id == segmentId) seg.copy(isSelected = !seg.isSelected) else seg
+            }
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(segments = updatedSegments)
+            )
+        }
+    }
+
+    fun selectAllTranscriptionSegments(selectAll: Boolean) {
+        _uiState.update { state ->
+            val updatedSegments = state.audioToTextDraft.segments.map { it.copy(isSelected = selectAll) }
+            state.copy(
+                audioToTextDraft = state.audioToTextDraft.copy(segments = updatedSegments)
+            )
+        }
+    }
+
+    fun applyAudioToTextDraft() {
         val store = historyStore ?: return
-        val activeAudio = _uiState.value.selectedAudioClip
+        val draft = _uiState.value.audioToTextDraft
+        val savedStyle = draft.defaultSavedStyleId?.let { id ->
+            _uiState.value.savedTextStyles.firstOrNull { it.id == id }
+        }
+        val builtResult = buildTextLayersFromTranscription.buildLayers(
+            segments = draft.segments,
+            mode = draft.applicationMode,
+            applySelectedOnly = draft.applySelectedOnly,
+            targetTrackLane = draft.targetTrackLane,
+            stylePreset = draft.defaultStylePreset,
+            savedStyle = savedStyle,
+            captionAnimation = draft.captionAnimation
+        )
+        builtResult.onSuccess { newLayers ->
+            val updatedProject = store.currentProject.copy(
+                textLayers = store.currentProject.textLayers + newLayers,
+                updatedAtEpochMs = nowEpochMs()
+            )
+            val firstLayer = newLayers.firstOrNull()
+            commitAndSync(updatedProject)
+            flushSave(updatedProject, markConfirmed = false)
+            _uiState.update { state ->
+                state.copy(
+                    activeTool = EditorTool.Text(TextSubTab.STYLE),
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedAudioClipId = null,
+                    selectedTextLayerId = firstLayer?.id,
+                    selectedTextLayerIds = firstLayer?.let { setOf(it.id) } ?: emptySet(),
+                    keyframeTargetType = KeyframeTargetType.TEXT,
+                    audioToTextDraft = state.audioToTextDraft.copy(errorMessage = null),
+                    statusMessage = "Applied ${newLayers.size} text layer(s) (${draft.applicationMode.displayName})"
+                )
+            }
+            if (firstLayer != null) {
+                val pos = playbackState.value.positionMs
+                if (pos !in firstLayer.startMs..firstLayer.endMs) {
+                    seekTo(firstLayer.startMs)
+                }
+            }
+        }.onFailure { err ->
+            val msg = err.message ?: "Unable to apply transcription layers"
+            _uiState.update { state ->
+                state.copy(
+                    errorMessage = msg,
+                    audioToTextDraft = state.audioToTextDraft.copy(errorMessage = msg)
+                )
+            }
+        }
+    }
+
+    private fun startAudioToTextInternal(
+        audioId: String?,
+        captionMode: CloudCaptionMode,
+        stylePreset: TextStylePreset?,
+        savedStyleId: String?,
+        languageMode: String,
+        applyImmediately: Boolean
+    ) {
+        if (_uiState.value.isAutoCaptionRunning || transcriptionJob?.isActive == true) return
+        val store = historyStore ?: return
+
+        val explicitAudio = audioId?.let { id ->
+            store.currentProject.audioClips.firstOrNull { it.id == id } ?: run {
+                _uiState.update { it.copy(errorMessage = "Selected audio track was not found") }
+                return
+            }
+        }
+        val activeAudio = explicitAudio ?: _uiState.value.selectedAudioClip
         if (activeAudio != null) {
-            transcribeAudioClipToText(
-                audioId = activeAudio.id,
+            lastAudioClipIdForRetry = activeAudio.id
+            launchAudioToTextPipeline(
+                sourceLabel = activeAudio.title,
+                sourceId = activeAudio.id,
                 captionMode = captionMode,
                 stylePreset = stylePreset,
                 savedStyleId = savedStyleId,
-                languageMode = languageMode
+                languageMode = languageMode,
+                applyImmediately = applyImmediately,
+                prepareAudio = {
+                    AudioTranscriptionSource(
+                        audioUri = activeAudio.assetPath,
+                        timelineOffsetMs = activeAudio.startMs,
+                        sourceWindowStartMs = activeAudio.sourceStartMs,
+                        sourceWindowDurationMs = activeAudio.durationMs
+                    )
+                }
             )
             return
         }
@@ -1948,12 +2364,16 @@ class EditorViewModel(
         }
         val selectedOverlay = _uiState.value.selectedOverlay
         if (selectedOverlay != null) {
+            lastAudioClipIdForRetry = null
             val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(selectedOverlay)
             launchAudioToTextPipeline(
+                sourceLabel = selectedOverlay.title,
+                sourceId = selectedOverlay.id,
                 captionMode = captionMode,
                 stylePreset = stylePreset,
                 savedStyleId = savedStyleId,
                 languageMode = languageMode,
+                applyImmediately = applyImmediately,
                 initialStatus = "Extracting audio from overlay...",
                 prepareAudio = {
                     val extracted = extractor.extractAudioFromVideo(
@@ -1978,26 +2398,41 @@ class EditorViewModel(
             return
         }
 
+        lastAudioClipIdForRetry = null
         val effClipDur = evaluateSpeedCurve.calculateEffectiveDurationMs(targetClip)
         launchAudioToTextPipeline(
+            sourceLabel = "Video Clip ${targetClip.id}",
+            sourceId = targetClip.id,
             captionMode = captionMode,
             stylePreset = stylePreset,
             savedStyleId = savedStyleId,
             languageMode = languageMode,
+            applyImmediately = applyImmediately,
             initialStatus = "Extracting audio from video...",
             prepareAudio = {
                 val extracted = extractor.extractAudioFromVideo(
                     sourceUri = targetClip.sourceUri,
                     outputId = "ai_cap_${nowEpochMs()}",
                     title = "Auto Caption Audio"
-                ).getOrThrow()
-                AudioTranscriptionSource(
-                    audioUri = extracted.audioUri,
-                    timelineOffsetMs = targetClip.timelineStartMs,
-                    sourceWindowStartMs = targetClip.trimStartMs,
-                    sourceWindowDurationMs = targetClip.sourceTrimmedDurationMs,
-                    effectiveWindowDurationMs = effClipDur
                 )
+                if (extracted.isSuccess) {
+                    AudioTranscriptionSource(
+                        audioUri = extracted.getOrThrow().audioUri,
+                        timelineOffsetMs = targetClip.timelineStartMs,
+                        sourceWindowStartMs = targetClip.trimStartMs,
+                        sourceWindowDurationMs = targetClip.sourceTrimmedDurationMs,
+                        effectiveWindowDurationMs = effClipDur
+                    )
+                } else {
+                    val fallbackAudio = store.currentProject.audioClips.firstOrNull()
+                        ?: throw extracted.exceptionOrNull()!!
+                    AudioTranscriptionSource(
+                        audioUri = fallbackAudio.assetPath,
+                        timelineOffsetMs = fallbackAudio.startMs,
+                        sourceWindowStartMs = fallbackAudio.sourceStartMs,
+                        sourceWindowDurationMs = fallbackAudio.durationMs
+                    )
+                }
             }
         )
     }
@@ -2011,113 +2446,474 @@ class EditorViewModel(
     )
 
     private fun launchAudioToTextPipeline(
+        sourceLabel: String = "",
+        sourceId: String? = null,
         captionMode: CloudCaptionMode,
         stylePreset: TextStylePreset?,
         savedStyleId: String?,
         languageMode: String,
+        applyImmediately: Boolean = true,
         initialStatus: String = "Preparing audio for transcription...",
         prepareAudio: suspend () -> AudioTranscriptionSource
     ) {
         val store = historyStore ?: return
-        val reader = localMediaReader ?: run {
-            _uiState.update { it.copy(errorMessage = "Local media reader unavailable") }
-            return
-        }
-        val captionService = autoCaptionPort ?: run {
-            _uiState.update { it.copy(errorMessage = "Auto Caption cloud service unavailable") }
-            return
-        }
-        if (cloudAuthPort != null && cloudAuthPort.sessionState.value == null) {
-            _uiState.update { it.copy(errorMessage = "Sign in via Google on the Projects screen to run AI Auto Captions") }
-            return
-        }
+        val canUseCloud = autoCaptionPort != null &&
+            localMediaReader != null &&
+            (cloudAuthPort == null || cloudAuthPort.sessionState.value != null)
 
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isAutoCaptionRunning = true,
-                    autoCaptionStatus = initialStatus,
-                    errorMessage = null
+        val offlineEngine = offlineCaptionPort
+        if (!canUseCloud && offlineEngine == null) {
+            val msg = when {
+                autoCaptionPort != null && cloudAuthPort?.sessionState?.value == null ->
+                    "Sign in via Google on the Projects screen to run Cloud AI Auto Captions"
+                localMediaReader == null -> "Local media reader unavailable"
+                else -> "Auto Caption service unavailable"
+            }
+            _uiState.update { state ->
+                state.copy(
+                    errorMessage = msg,
+                    audioToTextDraft = state.audioToTextDraft.copy(
+                        status = TranscriptionJobStatus.FAILED,
+                        errorMessage = msg
+                    )
                 )
             }
-            val result = runCatching {
-                val source = prepareAudio()
-                _uiState.update { it.copy(autoCaptionStatus = "Reading audio track...") }
-                val bytes = reader.readBytes(source.audioUri).getOrThrow()
-                val (fileName, contentType) = inferAudioUploadMeta(source.audioUri)
+            return
+        }
 
-                val job = captionService.generateCaptionsFromAudio(
-                    audioBytes = bytes,
-                    fileName = fileName,
-                    contentType = contentType,
-                    projectId = store.currentProject.id,
-                    languageMode = languageMode,
-                    captionMode = captionMode,
-                    stylePreset = stylePreset?.id,
-                    textStyleId = savedStyleId,
-                    onStatusUpdate = { status ->
-                        _uiState.update { it.copy(autoCaptionStatus = status) }
+        transcriptionJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    isAutoCaptionRunning = true,
+                    autoCaptionStatus = initialStatus,
+                    errorMessage = null,
+                    audioToTextDraft = state.audioToTextDraft.copy(
+                        sourceLabel = sourceLabel,
+                        sourceId = sourceId,
+                        languageMode = languageMode,
+                        status = TranscriptionJobStatus.PREPARING_AUDIO,
+                        progressMessage = initialStatus,
+                        errorMessage = null
+                    )
+                )
+            }
+
+            if (canUseCloud) {
+                val reader = localMediaReader!!
+                val captionService = autoCaptionPort!!
+                val result = runCatching {
+                    val source = prepareAudio()
+                    _uiState.update { state ->
+                        state.copy(
+                            autoCaptionStatus = "Reading audio track...",
+                            audioToTextDraft = state.audioToTextDraft.copy(
+                                status = TranscriptionJobStatus.PROCESSING,
+                                progressMessage = "Reading audio track..."
+                            )
+                        )
                     }
-                ).getOrThrow()
+                    val bytes = reader.readBytes(source.audioUri).getOrThrow()
+                    val (fileName, contentType) = inferAudioUploadMeta(source.audioUri)
 
-                val timelineJson = job.engineTimelineJson
-                    ?: error("Transcription finished without caption timeline JSON")
-                val beforeIds = store.currentProject.textLayers.mapTo(mutableSetOf()) { it.id }
-                val parsed = applyEngineTimeline.parseResponse(timelineJson)
-                val updated = if (parsed.isSuccess) {
-                    val response = parsed.getOrThrow()
-                    val alignedLayers = alignGeneratedTextLayers(
-                        layers = response.textLayers,
-                        timelineOffsetMs = source.timelineOffsetMs,
-                        sourceWindowStartMs = source.sourceWindowStartMs,
-                        sourceWindowDurationMs = source.sourceWindowDurationMs,
-                        effectiveWindowDurationMs = source.effectiveWindowDurationMs
-                    )
-                    applyEngineTimeline.applyToProject(
-                        project = store.currentProject,
-                        response = response.copy(textLayers = alignedLayers),
-                        mode = EngineApplyMode.MERGE,
-                        updatedAtEpochMs = nowEpochMs()
+                    val job = captionService.generateCaptionsFromAudio(
+                        audioBytes = bytes,
+                        fileName = fileName,
+                        contentType = contentType,
+                        projectId = store.currentProject.id,
+                        languageMode = languageMode,
+                        captionMode = captionMode,
+                        stylePreset = stylePreset?.id,
+                        textStyleId = savedStyleId,
+                        onStatusUpdate = { status ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    autoCaptionStatus = status,
+                                    audioToTextDraft = state.audioToTextDraft.copy(
+                                        status = TranscriptionJobStatus.PROCESSING,
+                                        progressMessage = status
+                                    )
+                                )
+                            }
+                        }
                     ).getOrThrow()
-                } else {
-                    applyEngineTimeline.applyJsonToProject(
-                        project = store.currentProject,
-                        rawJson = timelineJson,
-                        mode = EngineApplyMode.MERGE,
-                        updatedAtEpochMs = nowEpochMs()
-                    ).getOrThrow()
-                }
-                val firstNewId = updated.textLayers.firstOrNull { it.id !in beforeIds }?.id
-                    ?: updated.textLayers.lastOrNull()?.id
-                val addedCount = (updated.textLayers.size - beforeIds.size).coerceAtLeast(0)
-                Triple(updated, addedCount to firstNewId, job.detectedLanguage)
-            }
 
-            result.onSuccess { (updated, countAndId, lang) ->
-                val (addedCount, firstNewId) = countAndId
-                _uiState.update {
-                    it.copy(
-                        isAutoCaptionRunning = false,
-                        autoCaptionStatus = null,
-                        activeTool = EditorTool.Text(TextSubTab.STYLE),
-                        selectedClipId = null,
-                        selectedOverlayId = null,
-                        selectedAudioClipId = null,
-                        selectedTextLayerId = firstNewId ?: it.selectedTextLayerId,
-                        statusMessage = "Applied $addedCount AI caption layer(s) to text timeline${lang?.let { l -> " ($l)" } ?: ""}"
+                    val timelineJson = job.engineTimelineJson
+                        ?: error("Transcription finished without caption timeline JSON")
+
+                    val parsed = applyEngineTimeline.parseResponse(timelineJson)
+                    val alignedSegments = if (parsed.isSuccess) {
+                        val response = parsed.getOrThrow()
+                        val rawSegments = if (response.segments.isNotEmpty()) {
+                            response.segments
+                        } else {
+                            deriveSegmentsFromResponseLayers(response.textLayers)
+                        }
+                        alignSegmentsToSource(
+                            segments = rawSegments,
+                            timelineOffsetMs = source.timelineOffsetMs,
+                            sourceWindowStartMs = source.sourceWindowStartMs,
+                            sourceWindowDurationMs = source.sourceWindowDurationMs,
+                            effectiveWindowDurationMs = source.effectiveWindowDurationMs
+                        )
+                    } else {
+                        emptyList()
+                    }
+
+                    if (!applyImmediately) {
+                        return@runCatching Triple(
+                            store.currentProject,
+                            0 to null as String?,
+                            Triple(job.detectedLanguage, alignedSegments, "whisper-cloud")
+                        )
+                    }
+
+                    val beforeIds = store.currentProject.textLayers.mapTo(mutableSetOf()) { it.id }
+                    val updated = if (parsed.isSuccess) {
+                        val response = parsed.getOrThrow()
+                        val alignedLayers = alignGeneratedTextLayers(
+                            layers = response.textLayers,
+                            timelineOffsetMs = source.timelineOffsetMs,
+                            sourceWindowStartMs = source.sourceWindowStartMs,
+                            sourceWindowDurationMs = source.sourceWindowDurationMs,
+                            effectiveWindowDurationMs = source.effectiveWindowDurationMs
+                        )
+                        applyEngineTimeline.applyToProject(
+                            project = store.currentProject,
+                            response = response.copy(textLayers = alignedLayers),
+                            mode = EngineApplyMode.MERGE,
+                            updatedAtEpochMs = nowEpochMs()
+                        ).getOrThrow()
+                    } else {
+                        applyEngineTimeline.applyJsonToProject(
+                            project = store.currentProject,
+                            rawJson = timelineJson,
+                            mode = EngineApplyMode.MERGE,
+                            updatedAtEpochMs = nowEpochMs()
+                        ).getOrThrow()
+                    }
+                    val firstNewId = updated.textLayers.firstOrNull { it.id !in beforeIds }?.id
+                        ?: updated.textLayers.lastOrNull()?.id
+                    val addedCount = (updated.textLayers.size - beforeIds.size).coerceAtLeast(0)
+                    Triple(
+                        updated,
+                        addedCount to firstNewId,
+                        Triple(job.detectedLanguage, alignedSegments, "whisper-cloud")
                     )
                 }
-                commitAndSync(updated)
-                flushSave(updated, markConfirmed = false)
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isAutoCaptionRunning = false,
-                        autoCaptionStatus = null,
-                        errorMessage = err.message ?: "AI Auto Caption failed"
+
+                result.onSuccess { (updated, countAndId, meta) ->
+                    val (addedCount, firstNewId) = countAndId
+                    val (lang, segments, engine) = meta
+                    val hasWords = segments.any { it.hasWordTimestamps && it.words.isNotEmpty() }
+                    if (applyImmediately) {
+                        _uiState.update { state ->
+                            state.copy(
+                                isAutoCaptionRunning = false,
+                                autoCaptionStatus = null,
+                                activeTool = EditorTool.Text(TextSubTab.STYLE),
+                                selectedClipId = null,
+                                selectedOverlayId = null,
+                                selectedAudioClipId = null,
+                                selectedTextLayerId = firstNewId ?: state.selectedTextLayerId,
+                                selectedTextLayerIds = firstNewId?.let { setOf(it) } ?: state.selectedTextLayerIds,
+                                audioToTextDraft = state.audioToTextDraft.copy(
+                                    status = TranscriptionJobStatus.COMPLETED,
+                                    progressMessage = null,
+                                    errorMessage = null,
+                                    detectedLanguage = lang,
+                                    engineUsed = engine,
+                                    segments = segments,
+                                    hasWordLevelTimestamps = hasWords
+                                ),
+                                statusMessage = "Applied $addedCount AI caption layer(s) to text timeline${lang?.let { l -> " ($l)" } ?: ""}"
+                            )
+                        }
+                        commitAndSync(updated)
+                        flushSave(updated, markConfirmed = false)
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(
+                                isAutoCaptionRunning = false,
+                                autoCaptionStatus = null,
+                                audioToTextDraft = state.audioToTextDraft.copy(
+                                    status = TranscriptionJobStatus.COMPLETED,
+                                    progressMessage = null,
+                                    errorMessage = null,
+                                    detectedLanguage = lang,
+                                    engineUsed = engine,
+                                    segments = segments,
+                                    hasWordLevelTimestamps = hasWords
+                                ),
+                                statusMessage = if (segments.isNotEmpty()) {
+                                    "Transcribed ${segments.size} segment(s)${lang?.let { l -> " ($l)" } ?: ""}. Review and apply to timeline."
+                                } else {
+                                    "No speech detected in audio"
+                                }
+                            )
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    val msg = err.message ?: "AI Auto Caption failed"
+                    _uiState.update { state ->
+                        state.copy(
+                            isAutoCaptionRunning = false,
+                            autoCaptionStatus = null,
+                            errorMessage = msg,
+                            audioToTextDraft = state.audioToTextDraft.copy(
+                                status = TranscriptionJobStatus.FAILED,
+                                progressMessage = null,
+                                errorMessage = msg
+                            )
+                        )
+                    }
+                }
+            } else if (offlineEngine != null) {
+                val result = runCatching {
+                    val source = prepareAudio()
+                    _uiState.update { state ->
+                        state.copy(
+                            audioToTextDraft = state.audioToTextDraft.copy(
+                                status = TranscriptionJobStatus.PROCESSING
+                            )
+                        )
+                    }
+                    val transcription = offlineEngine.transcribeOffline(
+                        sourceUri = source.audioUri,
+                        sourceStartMs = source.sourceWindowStartMs,
+                        sourceDurationMs = source.sourceWindowDurationMs,
+                        languageMode = languageMode,
+                        onStatusUpdate = { status ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    autoCaptionStatus = status,
+                                    audioToTextDraft = state.audioToTextDraft.copy(
+                                        status = TranscriptionJobStatus.PROCESSING,
+                                        progressMessage = status
+                                    )
+                                )
+                            }
+                        }
+                    ).getOrThrow()
+
+                    val now = nowEpochMs()
+                    val segments = transcription.segments.mapIndexed { idx, seg ->
+                        val absStart = source.timelineOffsetMs + seg.startMs
+                        val absEnd = (source.timelineOffsetMs + seg.endMs).coerceAtLeast(absStart + TextLayer.MIN_DURATION_MS)
+                        val shiftedWords = seg.words.mapIndexed { wIdx, w ->
+                            CaptionWord(
+                                id = "cap_${now}_${idx}_w_$wIdx",
+                                text = w.text,
+                                startMs = source.timelineOffsetMs + w.startMs,
+                                endMs = (source.timelineOffsetMs + w.endMs).coerceAtLeast(source.timelineOffsetMs + w.startMs + 40L)
+                            )
+                        }
+                        TranscriptionSegmentItem(
+                            id = "seg_${now}_$idx",
+                            text = seg.text,
+                            startMs = absStart,
+                            endMs = absEnd,
+                            words = shiftedWords,
+                            hasWordTimestamps = shiftedWords.isNotEmpty()
+                        )
+                    }
+
+                    if (!applyImmediately) {
+                        return@runCatching Triple(
+                            store.currentProject,
+                            0 to null as String?,
+                            Triple(transcription.languageCode, segments, transcription.engineUsed)
+                        )
+                    }
+
+                    val style = stylePreset ?: TextStylePreset.BOLD_HEADLINE
+                    val generatedLayers = segments.mapIndexed { idx, seg ->
+                        TextLayer(
+                            id = "cap_${now}_$idx",
+                            text = seg.text,
+                            startMs = seg.startMs,
+                            endMs = seg.endMs,
+                            fontId = style.fontId,
+                            fontSizeSp = 26f,
+                            textColorArgb = style.textColorArgb,
+                            borderColorArgb = style.borderColorArgb,
+                            hasShadow = style.hasShadow,
+                            offsetXNorm = 0.5f,
+                            offsetYNorm = 0.78f,
+                            words = seg.words,
+                            captionAnimation = CaptionAnimationStyle.KARAOKE_POP,
+                            highlightColorArgb = 0xFFFFDF36
+                        )
+                    }
+                    val updated = store.currentProject.copy(
+                        textLayers = store.currentProject.textLayers + generatedLayers,
+                        updatedAtEpochMs = now
                     )
+                    Triple(
+                        updated,
+                        generatedLayers.size to generatedLayers.firstOrNull()?.id,
+                        Triple(transcription.languageCode, segments, transcription.engineUsed)
+                    )
+                }
+
+                result.onSuccess { (updated, countAndId, meta) ->
+                    val (addedCount, firstNewId) = countAndId
+                    val (lang, segments, engine) = meta
+                    val hasWords = segments.any { it.hasWordTimestamps && it.words.isNotEmpty() }
+                    if (applyImmediately) {
+                        val finalProject = commitProjectMutation(updated, persistImmediately = true)
+                        val firstLayer = finalProject.textLayers.firstOrNull { it.id == firstNewId }
+                        _uiState.update { state ->
+                            state.copy(
+                                isAutoCaptionRunning = false,
+                                autoCaptionStatus = null,
+                                activeTool = EditorTool.Text(TextSubTab.STYLE),
+                                selectedClipId = null,
+                                selectedOverlayId = null,
+                                selectedAudioClipId = null,
+                                selectedTextLayerId = firstLayer?.id,
+                                selectedTextLayerIds = firstLayer?.let { setOf(it.id) } ?: emptySet(),
+                                audioToTextDraft = state.audioToTextDraft.copy(
+                                    status = TranscriptionJobStatus.COMPLETED,
+                                    progressMessage = null,
+                                    errorMessage = null,
+                                    detectedLanguage = lang,
+                                    engineUsed = engine,
+                                    segments = segments,
+                                    hasWordLevelTimestamps = hasWords
+                                ),
+                                statusMessage = if (addedCount > 0) {
+                                    "Generated $addedCount offline word-level captions ($lang)"
+                                } else {
+                                    "No speech detected in audio"
+                                }
+                            )
+                        }
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(
+                                isAutoCaptionRunning = false,
+                                autoCaptionStatus = null,
+                                audioToTextDraft = state.audioToTextDraft.copy(
+                                    status = TranscriptionJobStatus.COMPLETED,
+                                    progressMessage = null,
+                                    errorMessage = null,
+                                    detectedLanguage = lang,
+                                    engineUsed = engine,
+                                    segments = segments,
+                                    hasWordLevelTimestamps = hasWords
+                                ),
+                                statusMessage = if (segments.isNotEmpty()) {
+                                    "Transcribed ${segments.size} segment(s) ($lang). Review and apply to timeline."
+                                } else {
+                                    "No speech detected in audio"
+                                }
+                            )
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    val msg = err.message ?: "Offline transcription failed"
+                    _uiState.update { state ->
+                        state.copy(
+                            isAutoCaptionRunning = false,
+                            autoCaptionStatus = null,
+                            errorMessage = msg,
+                            audioToTextDraft = state.audioToTextDraft.copy(
+                                status = TranscriptionJobStatus.FAILED,
+                                progressMessage = null,
+                                errorMessage = msg
+                            )
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private fun deriveSegmentsFromResponseLayers(layers: List<TextLayer>): List<TranscriptionSegmentItem> {
+        if (layers.isEmpty()) return emptyList()
+        val sentenceLayers = layers.filter { it.id.startsWith("whisper_s_") || it.trackLane == 0 }
+            .ifEmpty { layers }
+            .sortedBy { it.startMs }
+        val wordLayers = layers.filter { it.id.startsWith("whisper_w_") }
+        return sentenceLayers.mapIndexed { idx, layer ->
+            val matchingWords = if (layer.words.isNotEmpty()) {
+                layer.words
+            } else {
+                wordLayers
+                    .filter { it.startMs >= layer.startMs - 50L && it.endMs <= layer.endMs + 50L }
+                    .mapIndexed { wIdx, wl ->
+                        CaptionWord(
+                            id = wl.id.ifBlank { "w_${idx}_$wIdx" },
+                            text = wl.text,
+                            startMs = wl.startMs,
+                            endMs = wl.endMs
+                        )
+                    }
+            }
+            TranscriptionSegmentItem(
+                id = layer.id.ifBlank { "seg_$idx" },
+                text = layer.text,
+                startMs = layer.startMs,
+                endMs = layer.endMs,
+                words = matchingWords,
+                hasWordTimestamps = matchingWords.isNotEmpty()
+            )
+        }
+    }
+
+    private fun alignSegmentsToSource(
+        segments: List<TranscriptionSegmentItem>,
+        timelineOffsetMs: Long,
+        sourceWindowStartMs: Long,
+        sourceWindowDurationMs: Long?,
+        effectiveWindowDurationMs: Long?
+    ): List<TranscriptionSegmentItem> {
+        if (segments.isEmpty()) return emptyList()
+        val hasSpeedScale = sourceWindowDurationMs != null &&
+            effectiveWindowDurationMs != null &&
+            sourceWindowDurationMs > 0L &&
+            effectiveWindowDurationMs != sourceWindowDurationMs
+        if (timelineOffsetMs == 0L && sourceWindowStartMs == 0L && sourceWindowDurationMs == null && !hasSpeedScale) {
+            return segments
+        }
+        val windowEndMs = sourceWindowDurationMs?.let { sourceWindowStartMs + it }
+        val inWindow = if (windowEndMs != null) {
+            segments.filter { it.endMs > sourceWindowStartMs && it.startMs < windowEndMs }
+        } else {
+            segments
+        }
+        val selected = inWindow.ifEmpty { segments }
+        val timeScale = if (hasSpeedScale) {
+            effectiveWindowDurationMs!!.toDouble() / sourceWindowDurationMs!!.toDouble()
+        } else {
+            1.0
+        }
+        return selected.map { seg ->
+            val relStart = ((seg.startMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+            val relEndRaw = ((seg.endMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+                .coerceAtLeast(relStart + 80L)
+            val clampLimit = effectiveWindowDurationMs ?: sourceWindowDurationMs
+            val relEnd = if (clampLimit != null && inWindow.isNotEmpty()) {
+                relEndRaw.coerceAtMost(clampLimit).coerceAtLeast(relStart + 80L)
+            } else {
+                relEndRaw
+            }
+            val alignedWords = seg.words.map { w ->
+                val wStart = ((w.startMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+                val wEnd = ((w.endMs - sourceWindowStartMs).coerceAtLeast(0L) * timeScale).toLong()
+                    .coerceAtLeast(wStart + 40L)
+                w.copy(
+                    startMs = timelineOffsetMs + wStart,
+                    endMs = timelineOffsetMs + wEnd
+                )
+            }
+            seg.copy(
+                startMs = timelineOffsetMs + relStart,
+                endMs = timelineOffsetMs + relEnd,
+                words = alignedWords
+            )
         }
     }
 
@@ -2853,6 +3649,14 @@ class EditorViewModel(
         }
     }
 
+    private fun commitProjectMutation(
+        newProject: VideoProject,
+        persistImmediately: Boolean = false
+    ): VideoProject {
+        commitAndSync(newProject)
+        return newProject
+    }
+
     private fun commitAndSync(newProject: VideoProject, busyLabel: String? = null) {
         val store = historyStore ?: return
         store.commit(newProject)
@@ -3076,6 +3880,550 @@ class EditorViewModel(
             }
             if (!conflict) return candidate
             candidate++
+        }
+    }
+
+    // ==================== PRO TIMELINE, COLOR, FX, AUDIO, AI & WORKFLOW ACTIONS ====================
+
+    fun updateCaptionWord(layerId: String, wordId: String, newText: String, newStartMs: Long, newEndMs: Long) {
+        val proj = historyStore?.currentProject ?: return
+        val updatedLayers = proj.textLayers.map { layer ->
+            if (layer.id != layerId) layer
+            else {
+                val updatedWords = layer.words.map { w ->
+                    if (w.id != wordId) w
+                    else w.copy(
+                        text = newText.ifBlank { w.text },
+                        startMs = newStartMs.coerceAtLeast(layer.startMs),
+                        endMs = newEndMs.coerceAtLeast(newStartMs + 40L)
+                    )
+                }
+                layer.copy(
+                    words = updatedWords,
+                    text = updatedWords.joinToString(" ") { it.text }.ifBlank { layer.text }
+                )
+            }
+        }
+        commitProjectMutation(proj.copy(textLayers = updatedLayers, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setCaptionAnimation(layerId: String, style: CaptionAnimationStyle, highlightColorArgb: Long? = null) {
+        val proj = historyStore?.currentProject ?: return
+        val updatedLayers = proj.textLayers.map { layer ->
+            if (layer.id != layerId) layer
+            else layer.copy(
+                captionAnimation = style,
+                highlightColorArgb = highlightColorArgb ?: layer.highlightColorArgb
+            )
+        }
+        commitProjectMutation(proj.copy(textLayers = updatedLayers, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun exportSrt(): String {
+        val proj = historyStore?.currentProject ?: return ""
+        val srt = SrtExporter.toSrt(proj.textLayers)
+        _uiState.update {
+            it.copy(
+                lastSrtContent = srt,
+                statusMessage = if (srt.isNotBlank()) "Exported .SRT (${proj.textLayers.size} cues)" else "No captions to export"
+            )
+        }
+        return srt
+    }
+
+    fun setClipTransition(clipId: String, transition: ClipTransition, applyToAll: Boolean = false) {
+        val proj = historyStore?.currentProject ?: return
+        val updatedClips = proj.clips.mapIndexed { idx, clip ->
+            val isLast = idx == proj.clips.lastIndex
+            if (applyToAll) {
+                if (isLast) clip else clip.copy(transitionOut = transition)
+            } else if (clip.id == clipId) {
+                clip.copy(transitionOut = transition)
+            } else {
+                clip
+            }
+        }
+        commitProjectMutation(proj.copy(clips = updatedClips, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setClipBlendAndOpacity(clipId: String, blendMode: BlendMode, opacity: Float) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map {
+            if (it.id == clipId) it.copy(blendMode = blendMode, opacity = opacity.coerceIn(0f, 1f)) else it
+        }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setOverlayBlendAndOpacity(overlayId: String, blendMode: BlendMode, opacity: Float) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.videoOverlays.map {
+            if (it.id == overlayId) it.copy(blendMode = blendMode, opacity = opacity.coerceIn(0f, 1f)) else it
+        }
+        commitProjectMutation(proj.copy(videoOverlays = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setClipMask(clipId: String, mask: LayerMask) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { if (it.id == clipId) it.copy(mask = mask) else it }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setOverlayMask(overlayId: String, mask: LayerMask) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.videoOverlays.map { if (it.id == overlayId) it.copy(mask = mask) else it }
+        commitProjectMutation(proj.copy(videoOverlays = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun insertFreezeFrame(durationMs: Long = 2_000L) {
+        val port = freezeFramePort ?: return
+        val proj = historyStore?.currentProject ?: return
+        val targetClip = _uiState.value.selectedClip ?: proj.clips.firstOrNull() ?: return
+        val posMs = (playbackState.value.positionMs - targetClip.timelineStartMs)
+            .coerceIn(0L, targetClip.sourceTrimmedDurationMs) + targetClip.trimStartMs
+
+        viewModelScope.launch {
+            runBusyTask("Extracting freeze frame...") {
+                val now = nowEpochMs()
+                val uri = port.extractFreezeFrame(targetClip.sourceUri, posMs, "ff_$now").getOrThrow()
+                val freezeClip = VideoClip(
+                    id = "freeze_$now",
+                    sourceUri = targetClip.sourceUri,
+                    sourceDurationMs = durationMs.coerceIn(500L, 10_000L),
+                    trimStartMs = 0L,
+                    trimEndMs = durationMs.coerceIn(500L, 10_000L),
+                    isFreezeFrame = true,
+                    freezeFrameUri = uri
+                )
+                val insertIdx = proj.clips.indexOfFirst { it.id == targetClip.id }.let { if (it >= 0) it + 1 else proj.clips.size }
+                val nextClips = proj.clips.toMutableList().apply { add(insertIdx, freezeClip) }
+                val synced = evaluateSpeedCurve.recalculateTimelineOffsets(nextClips)
+                commitProjectMutation(proj.copy(clips = synced, updatedAtEpochMs = now), persistImmediately = true)
+                _uiState.update { it.copy(selectedClipId = freezeClip.id, statusMessage = "Inserted ${durationMs / 1000.0}s Freeze Frame") }
+            }
+        }
+    }
+
+    fun toggleReverseClip(clipId: String, audioMode: ReverseAudioMode = ReverseAudioMode.MUTE) {
+        val port = reverseVideoPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        val clip = proj.clips.firstOrNull { it.id == clipId } ?: return
+        if (clip.isReversed) {
+            val restored = proj.clips.map {
+                if (it.id == clipId) it.copy(isReversed = false) else it
+            }
+            commitProjectMutation(proj.copy(clips = restored, updatedAtEpochMs = nowEpochMs()), persistImmediately = true)
+            return
+        }
+        viewModelScope.launch {
+            runBusyTask("Reversing clip...") {
+                val revUri = port.reverseClip(
+                    sourceUri = clip.sourceUri,
+                    clipId = clip.id,
+                    trimStartMs = clip.trimStartMs,
+                    trimEndMs = clip.trimEndMs,
+                    audioMode = audioMode
+                ).getOrThrow()
+                val updated = proj.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(
+                            isReversed = true,
+                            reverseAudioMode = audioMode,
+                            reversedCacheUri = revUri,
+                            isMuted = audioMode == ReverseAudioMode.MUTE
+                        )
+                    } else it
+                }
+                commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()), persistImmediately = true)
+                _uiState.update { it.copy(statusMessage = "Clip reversed (${audioMode.displayName})") }
+            }
+        }
+    }
+
+    fun groupSelectedIntoCompound(name: String = "Compound Clip") {
+        val proj = historyStore?.currentProject ?: return
+        val group = CompoundClipGroup(
+            id = "cmp_${nowEpochMs()}",
+            name = name.ifBlank { "Compound Clip" },
+            clipIds = listOfNotNull(_uiState.value.selectedClipId),
+            overlayIds = listOfNotNull(_uiState.value.selectedOverlayId),
+            textIds = listOfNotNull(_uiState.value.selectedTextLayerId),
+            audioIds = listOfNotNull(_uiState.value.selectedAudioClipId)
+        )
+        commitProjectMutation(proj.copy(compoundGroups = proj.compoundGroups + group, updatedAtEpochMs = nowEpochMs()))
+        _uiState.update { it.copy(statusMessage = "Grouped into '${group.name}'") }
+    }
+
+    fun ungroupCompound(groupId: String) {
+        val proj = historyStore?.currentProject ?: return
+        commitProjectMutation(
+            proj.copy(
+                compoundGroups = proj.compoundGroups.filterNot { it.id == groupId },
+                updatedAtEpochMs = nowEpochMs()
+            )
+        )
+    }
+
+    fun toggleTrackHeader(type: TrackType, toggleLock: Boolean = false, toggleHide: Boolean = false, toggleMute: Boolean = false, newName: String? = null) {
+        val proj = historyStore?.currentProject ?: return
+        val existing = proj.trackHeaders.firstOrNull { it.type == type }
+            ?: TrackHeaderState(trackId = "track_${type.name}", type = type, name = "${type.prefix}1")
+        val next = existing.copy(
+            isLocked = if (toggleLock) !existing.isLocked else existing.isLocked,
+            isHidden = if (toggleHide) !existing.isHidden else existing.isHidden,
+            isMuted = if (toggleMute) !existing.isMuted else existing.isMuted,
+            name = newName?.ifBlank { existing.name } ?: existing.name
+        )
+        val nextHeaders = proj.trackHeaders.filterNot { it.type == type } + next
+        commitProjectMutation(proj.copy(trackHeaders = nextHeaders, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun toggleMagneticSnap() {
+        val proj = historyStore?.currentProject ?: return
+        commitProjectMutation(proj.copy(magneticSnapEnabled = !proj.magneticSnapEnabled, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun toggleRippleDelete() {
+        val proj = historyStore?.currentProject ?: return
+        commitProjectMutation(proj.copy(rippleDeleteEnabled = !proj.rippleDeleteEnabled, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun toggleProxyMode() {
+        val proj = historyStore?.currentProject ?: return
+        commitProjectMutation(proj.copy(proxyModeEnabled = !proj.proxyModeEnabled, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun generateProxyForClip(clipId: String, targetHeightPx: Int = 720) {
+        val port = proxyGeneratorPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        val clip = proj.clips.firstOrNull { it.id == clipId } ?: return
+
+        viewModelScope.launch {
+            val generating = proj.clips.map { if (it.id == clipId) it.copy(proxyState = ProxyState.GENERATING) else it }
+            commitProjectMutation(proj.copy(clips = generating, updatedAtEpochMs = nowEpochMs()))
+            port.generateProxy(clip.sourceUri, clip.id, targetHeightPx).collect { prog ->
+                val latest = historyStore?.currentProject ?: return@collect
+                when (prog) {
+                    is ProxyProgress.Running -> {
+                        _uiState.update { it.copy(proxyProgressByClipId = it.proxyProgressByClipId + (clipId to prog.progress)) }
+                    }
+                    is ProxyProgress.Completed -> {
+                        val ready = latest.clips.map {
+                            if (it.id == clipId) it.copy(proxyUri = prog.proxyUri, proxyState = ProxyState.READY) else it
+                        }
+                        commitProjectMutation(latest.copy(clips = ready, proxyModeEnabled = true, updatedAtEpochMs = nowEpochMs()))
+                        _uiState.update {
+                            it.copy(
+                                proxyProgressByClipId = it.proxyProgressByClipId - clipId,
+                                statusMessage = "${targetHeightPx}p Proxy ready (original used on export)"
+                            )
+                        }
+                    }
+                    is ProxyProgress.Failed -> {
+                        val failed = latest.clips.map { if (it.id == clipId) it.copy(proxyState = ProxyState.FAILED) else it }
+                        commitProjectMutation(latest.copy(clips = failed, updatedAtEpochMs = nowEpochMs()))
+                        _uiState.update {
+                            it.copy(
+                                proxyProgressByClipId = it.proxyProgressByClipId - clipId,
+                                errorMessage = prog.reason
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateProColorGrade(clipId: String, grade: ProColorGrade) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { if (it.id == clipId) it.copy(colorGrade = grade) else it }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun setBeforeAfterSplit(splitX: Float) {
+        _uiState.update { it.copy(beforeAfterSplitX = splitX.coerceIn(0f, 1f)) }
+    }
+
+    fun saveCustomColorPreset(name: String, grade: ProColorGrade) {
+        val proj = historyStore?.currentProject ?: return
+        val preset = CustomColorPreset(id = "cpreset_${nowEpochMs()}", name = name.ifBlank { "Custom Grade" }, grade = grade)
+        commitProjectMutation(proj.copy(customColorPresets = proj.customColorPresets + preset, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun addVideoEffect(clipId: String, type: VideoEffectType) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { clip ->
+            if (clip.id != clipId) clip
+            else {
+                val nextFx = clip.effects + VideoEffectInstance(id = "fx_${nowEpochMs()}", type = type)
+                clip.copy(effects = nextFx)
+            }
+        }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun updateVideoEffect(clipId: String, effectId: String, intensity: Float) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { clip ->
+            if (clip.id != clipId) clip
+            else clip.copy(effects = clip.effects.map { if (it.id == effectId) it.copy(intensity = intensity.coerceIn(0f, 1f)) else it })
+        }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun removeVideoEffect(clipId: String, effectId: String) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { clip ->
+            if (clip.id != clipId) clip
+            else clip.copy(effects = clip.effects.filterNot { it.id == effectId })
+        }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun updateChromaKey(clipId: String, config: ChromaKeyConfig) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { if (it.id == clipId) it.copy(chromaKey = config) else it }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun updateStabilization(clipId: String, config: StabilizationConfig) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.clips.map { if (it.id == clipId) it.copy(stabilization = config) else it }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun applySmartReframe(targetRatio: AspectRatio) {
+        val proj = historyStore?.currentProject ?: return
+        val updatedClips = proj.clips.map { clip ->
+            clip.copy(offsetXNorm = 0.5f, offsetYNorm = 0.45f, scale = 1.08f)
+        }
+        commitProjectMutation(proj.copy(aspectRatio = targetRatio, clips = updatedClips, updatedAtEpochMs = nowEpochMs()))
+        _uiState.update { it.copy(statusMessage = "Smart Reframe applied for ${targetRatio.label}") }
+    }
+
+    fun startVoiceoverRecording() {
+        val recorder = voiceoverRecorderPort ?: return
+        viewModelScope.launch {
+            recorder.startRecording("vo_${nowEpochMs()}").onSuccess {
+                _uiState.update { it.copy(isRecordingVoiceover = true, errorMessage = null) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Could not start voiceover") }
+            }
+        }
+    }
+
+    fun stopVoiceoverRecording() {
+        val recorder = voiceoverRecorderPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        viewModelScope.launch {
+            recorder.stopRecording().onSuccess { res ->
+                val startMs = playbackState.value.positionMs.coerceAtLeast(0L)
+                val now = nowEpochMs()
+                val clip = AudioClip(
+                    id = "vo_$now",
+                    assetPath = res.audioUri,
+                    title = "Voiceover",
+                    category = AudioCategory.EXTRACTED,
+                    startMs = startMs,
+                    endMs = startMs + res.durationMs,
+                    sourceDurationMs = res.durationMs,
+                    isVoiceover = true,
+                    duckingTarget = false
+                )
+                commitProjectMutation(proj.copy(audioClips = proj.audioClips + clip, updatedAtEpochMs = now), persistImmediately = true)
+                _uiState.update { it.copy(isRecordingVoiceover = false, selectedAudioClipId = clip.id, statusMessage = "Voiceover added (${res.durationMs}ms)") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isRecordingVoiceover = false, errorMessage = err.message ?: "Failed to save voiceover") }
+            }
+        }
+    }
+
+    fun detectBeatsOnAudio(audioId: String) {
+        val detector = beatDetectorPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        val audio = proj.audioClips.firstOrNull { it.id == audioId } ?: return
+        viewModelScope.launch {
+            runBusyTask("Detecting beats...") {
+                val beats = detector.detectBeats(audio.assetPath, audio.startMs, audio.sourceStartMs, audio.durationMs).getOrThrow()
+                commitProjectMutation(proj.copy(beatMarkers = beats, updatedAtEpochMs = nowEpochMs()))
+                _uiState.update { it.copy(statusMessage = "Detected ${beats.size} beat markers") }
+            }
+        }
+    }
+
+    fun updateAudioDucking(config: AudioDuckingConfig) {
+        val proj = historyStore?.currentProject ?: return
+        commitProjectMutation(proj.copy(audioDucking = config, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun updateAudioFx(audioId: String, fx: AudioFxConfig) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.audioClips.map { if (it.id == audioId) it.copy(fxConfig = fx) else it }
+        commitProjectMutation(proj.copy(audioClips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun addAudioVolumeKeyframe(audioId: String, timeOffsetMs: Long, volume: Float) {
+        val proj = historyStore?.currentProject ?: return
+        val updated = proj.audioClips.map { clip ->
+            if (clip.id != audioId) clip
+            else {
+                val kf = AudioVolumeKeyframe(timeOffsetMs.coerceAtLeast(0L), volume.coerceIn(0f, 1f))
+                val next = (clip.volumeKeyframes.filterNot { kotlin.math.abs(it.timeOffsetMs - kf.timeOffsetMs) < 100L } + kf)
+                    .sortedBy { it.timeOffsetMs }
+                clip.copy(volumeKeyframes = next)
+            }
+        }
+        commitProjectMutation(proj.copy(audioClips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun addStickerLayer(assetId: String, label: String, kind: StickerKind) {
+        val proj = historyStore?.currentProject ?: return
+        val now = nowEpochMs()
+        val startMs = playbackState.value.positionMs.coerceAtLeast(0L)
+        val sticker = StickerLayer(
+            id = "stk_$now",
+            assetId = assetId,
+            label = label,
+            kind = kind,
+            startMs = startMs,
+            endMs = startMs + 3_000L
+        )
+        commitProjectMutation(proj.copy(stickerLayers = proj.stickerLayers + sticker, updatedAtEpochMs = now))
+        _uiState.update { it.copy(statusMessage = "Added $label") }
+    }
+
+    fun generateTtsAudio(text: String, pitch: Float = 1.0f, rate: Float = 1.0f) {
+        val tts = textToSpeechPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        viewModelScope.launch {
+            runBusyTask("Synthesizing TTS...") {
+                val now = nowEpochMs()
+                val res = tts.synthesizeToAudioFile(text, "tts_$now", pitch, rate).getOrThrow()
+                val startMs = playbackState.value.positionMs.coerceAtLeast(0L)
+                val clip = AudioClip(
+                    id = "tts_$now",
+                    assetPath = res.audioUri,
+                    title = res.title,
+                    category = AudioCategory.EXTRACTED,
+                    startMs = startMs,
+                    endMs = startMs + res.durationMs,
+                    sourceDurationMs = res.durationMs,
+                    isVoiceover = true,
+                    duckingTarget = false
+                )
+                commitProjectMutation(proj.copy(audioClips = proj.audioClips + clip, updatedAtEpochMs = now), persistImmediately = true)
+                _uiState.update { it.copy(statusMessage = "TTS audio added to timeline") }
+            }
+        }
+    }
+
+    fun scanSilenceAndFillers(thresholdDb: Float = -35f, minSilenceMs: Long = 700L) {
+        val detector = silenceDetectorPort ?: return
+        val proj = historyStore?.currentProject ?: return
+        viewModelScope.launch {
+            runBusyTask("Scanning silence & filler words...") {
+                val candidates = detector.detectSilenceAndFillers(proj, thresholdDb, minSilenceMs).getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        silenceCandidates = candidates,
+                        statusMessage = if (candidates.isEmpty()) "No silence or fillers detected" else "Found ${candidates.size} cut candidates"
+                    )
+                }
+            }
+        }
+    }
+
+    fun applySilenceCuts(selectedIds: Set<String>) {
+        val proj = historyStore?.currentProject ?: return
+        val candidates = _uiState.value.silenceCandidates.filter { it.id in selectedIds }.sortedByDescending { it.startMs }
+        if (candidates.isEmpty()) return
+        var currentClips = proj.clips
+        for (cand in candidates) {
+            // Trim/split out candidate window from overlapping clip
+            currentClips = currentClips.flatMap { clip ->
+                val clipEnd = clip.timelineStartMs + clip.sourceTrimmedDurationMs
+                if (cand.endMs <= clip.timelineStartMs || cand.startMs >= clipEnd) {
+                    listOf(clip)
+                } else {
+                    val relStart = (cand.startMs - clip.timelineStartMs).coerceAtLeast(0L)
+                    val relEnd = (cand.endMs - clip.timelineStartMs).coerceAtMost(clip.sourceTrimmedDurationMs)
+                    val parts = mutableListOf<VideoClip>()
+                    if (relStart >= VideoClip.MIN_CLIP_DURATION_MS) {
+                        parts += clip.copy(id = "${clip.id}_a_${cand.id}", trimEndMs = clip.trimStartMs + relStart)
+                    }
+                    if (clip.sourceTrimmedDurationMs - relEnd >= VideoClip.MIN_CLIP_DURATION_MS) {
+                        parts += clip.copy(id = "${clip.id}_b_${cand.id}", trimStartMs = clip.trimStartMs + relEnd)
+                    }
+                    parts
+                }
+            }
+        }
+        val synced = evaluateSpeedCurve.recalculateTimelineOffsets(currentClips)
+        commitProjectMutation(proj.copy(clips = synced, updatedAtEpochMs = nowEpochMs()), persistImmediately = true)
+        _uiState.update { it.copy(silenceCandidates = emptyList(), statusMessage = "Applied ${candidates.size} AI smart cuts") }
+    }
+
+    fun saveNamedSnapshot(label: String) {
+        val repo = snapshotRepository ?: return
+        val proj = historyStore?.currentProject ?: return
+        viewModelScope.launch {
+            val now = nowEpochMs()
+            repo.saveSnapshot(
+                ProjectSnapshot(
+                    id = "snap_${proj.id}_$now",
+                    projectId = proj.id,
+                    label = label.ifBlank { "Manual Snapshot" },
+                    createdAtEpochMs = now,
+                    isAutoSave = false,
+                    projectJson = ProjectCodec.encode(proj)
+                )
+            )
+            _uiState.update { it.copy(statusMessage = "Saved snapshot '$label'") }
+        }
+    }
+
+    fun restoreSnapshot(snapshot: ProjectSnapshot) {
+        val proj = runCatching { ProjectCodec.decode(snapshot.projectJson) }.getOrNull() ?: return
+        commitProjectMutation(proj.copy(updatedAtEpochMs = nowEpochMs()), persistImmediately = true)
+        _uiState.update { it.copy(statusMessage = "Restored snapshot '${snapshot.label}'") }
+    }
+
+    fun saveAsTemplate(name: String, description: String = "Reusable VakEdit template") {
+        val repo = snapshotRepository ?: return
+        val proj = historyStore?.currentProject ?: return
+        viewModelScope.launch {
+            val now = nowEpochMs()
+            repo.saveTemplate(
+                VakProjectTemplate(
+                    id = "tpl_$now",
+                    name = name.ifBlank { "${proj.title} Template" },
+                    description = description,
+                    createdAtEpochMs = now,
+                    aspectRatio = proj.aspectRatio,
+                    clipSlots = proj.clips.size.coerceAtLeast(1),
+                    serializedProjectJson = ProjectCodec.encode(proj)
+                )
+            )
+            _uiState.update { it.copy(statusMessage = "Saved template '$name'") }
+        }
+    }
+
+    fun startBatchExport(items: List<BatchExportItem>) {
+        val proj = historyStore?.currentProject ?: return
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            for ((idx, item) in items.withIndex()) {
+                _uiState.update { it.copy(batchExportStatus = "Rendering ${idx + 1}/${items.size}: ${item.aspectRatio.label} (${item.format.displayName})") }
+                val targetProj = proj.copy(aspectRatio = item.aspectRatio)
+                val cfg = ExportConfig(
+                    resolution = item.resolution,
+                    fps = item.fps,
+                    outputFileName = "${proj.title}_${item.aspectRatio.name}_${idx + 1}"
+                )
+                videoExporter.exportProject(targetProj, cfg).collect { prog ->
+                    _uiState.update { it.copy(exportProgress = prog) }
+                }
+            }
+            _uiState.update { it.copy(batchExportStatus = "Completed ${items.size} batch exports") }
         }
     }
 

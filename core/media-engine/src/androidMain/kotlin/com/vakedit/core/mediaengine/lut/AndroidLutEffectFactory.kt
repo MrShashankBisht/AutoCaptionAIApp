@@ -8,6 +8,8 @@ import androidx.media3.effect.SingleColorLut
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.VideoClip
+import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import kotlin.math.roundToInt
 
@@ -26,6 +28,37 @@ class AndroidLutEffectFactory(
         val baseLut = loadLut(filter)
         val adjusted = baseLut.withIntensity(intensity)
         return SingleColorLut.createFromCube(adjusted.toArgbCube())
+    }
+
+    suspend fun createClipEffects(
+        clip: VideoClip,
+        beforeAfterSplitX: Float = 1.0f,
+        includeTransition: Boolean = true
+    ): List<Effect> = buildList {
+        createLutEffect(clip.lutFilter, clip.lutIntensity)?.let(::add)
+        val pro = AndroidProVideoGlEffect(
+            colorGrade = clip.colorGrade,
+            effects = clip.effects,
+            mask = clip.mask,
+            chromaKey = clip.chromaKey,
+            transitionOut = if (includeTransition) clip.transitionOut else com.vakedit.core.domain.model.ClipTransition(),
+            clipDurationUs = clip.sourceTrimmedDurationMs * 1_000L,
+            opacity = if (clip.isHidden) 0f else clip.opacity,
+            beforeAfterSplitX = beforeAfterSplitX
+        )
+        if (!pro.isNoOp()) add(pro)
+    }
+
+    suspend fun createOverlayEffects(overlay: VideoOverlay): List<Effect> = buildList {
+        createLutEffect(overlay.lutFilter, overlay.lutIntensity)?.let(::add)
+        val pro = AndroidProVideoGlEffect(
+            colorGrade = overlay.colorGrade,
+            effects = overlay.effects,
+            mask = overlay.mask,
+            chromaKey = overlay.chromaKey,
+            opacity = if (overlay.isHidden) 0f else overlay.opacity
+        )
+        if (!pro.isNoOp()) add(pro)
     }
 
     fun createAspectRatioEffect(aspectRatio: AspectRatio, cropMode: CropMode): Effect? {

@@ -50,6 +50,9 @@ interface CloudAuthPort {
     ): Result<CloudUserProfile>
 
     suspend fun logout(): Result<Unit>
+
+    suspend fun deleteAccount(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Account deletion unavailable"))
 }
 
 enum class AutoSyncStatus {

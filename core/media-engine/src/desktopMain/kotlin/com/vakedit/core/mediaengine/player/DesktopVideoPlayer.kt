@@ -57,6 +57,7 @@ class DesktopVideoPlayer(
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+    override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
     private val _currentFrameFlow = MutableStateFlow<ImageBitmap?>(null)
     internal val currentFrameFlow: StateFlow<ImageBitmap?> = _currentFrameFlow.asStateFlow()

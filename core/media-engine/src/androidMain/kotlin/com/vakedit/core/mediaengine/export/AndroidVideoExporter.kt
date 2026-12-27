@@ -180,36 +180,43 @@ class AndroidVideoExporter(
         )
 
         val videoEditedItems = syncedClips.map { clip ->
-            val uri = assetResolver.resolveLocalFileUri(clip.sourceUri) ?: clip.sourceUri
-            val mediaItem = MediaItem.Builder()
-                .setUri(uri)
+            val effectiveSource = when {
+                clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
+                clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
+                else -> clip.sourceUri
+            }
+            val uri = assetResolver.resolveLocalFileUri(effectiveSource) ?: effectiveSource
+            val mediaItemBuilder = MediaItem.Builder().setUri(uri)
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(clip.trimStartMs)
                         .setEndPositionMs(clip.trimEndMs)
                         .build()
                 )
-                .build()
+            val mediaItem = mediaItemBuilder.build()
 
             val videoEffects = buildList<Effect> {
-                if (hasNonDefaultSpeed(clip.speedCurve)) {
+                if (!clip.isFreezeFrame && hasNonDefaultSpeed(clip.speedCurve)) {
                     add(SpeedChangeEffect(CurveSpeedProvider(clip.sourceTrimmedDurationMs, clip.speedCurve)))
                 }
-                lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)?.let(::add)
+                addAll(lutEffectFactory.createClipEffects(clip))
                 add(presentationEffect)
             }
 
             val audioProcessors = buildList<AudioProcessor> {
-                val vol = if (clip.isMuted) 0f else clip.volume
+                val vol = if (clip.isMuted || clip.isFreezeFrame) 0f else clip.volume
                 if (vol < 0.999f) {
                     add(GainAndFadeAudioProcessor(baseVolume = vol, durationMs = clip.sourceTrimmedDurationMs))
                 }
             }
 
-            EditedMediaItem.Builder(mediaItem)
+            val itemBuilder = EditedMediaItem.Builder(mediaItem)
                 .setFrameRate(config.fps.value)
                 .setEffects(Effects(audioProcessors, videoEffects))
-                .build()
+            if (clip.isFreezeFrame || clip.isReversed) {
+                itemBuilder.setRemoveAudio(true)
+            }
+            itemBuilder.build()
         }
 
         val sequences = ArrayList<EditedMediaItemSequence>()
@@ -230,12 +237,21 @@ class AndroidVideoExporter(
                 )
                 .build()
 
-            val effectiveVol = if (audioClip.isMuted) 0f else audioClip.volume
+            val effectiveVol = if (audioClip.isMuted || audioClip.isHidden) 0f else audioClip.volume
+            val duckFactor = if (project.audioDucking.enabled && audioClip.duckingTarget && !audioClip.isVoiceover) {
+                // Convert dB attenuation (e.g. -12dB) to linear gain when voiceover is present
+                val hasVoice = project.audioClips.any { it.isVoiceover && !it.isMuted }
+                if (hasVoice) Math.pow(10.0, project.audioDucking.strengthDb / 20.0).toFloat().coerceIn(0.05f, 1f) else 1f
+            } else {
+                1f
+            }
             val audioProcessor = GainAndFadeAudioProcessor(
-                baseVolume = effectiveVol,
+                baseVolume = effectiveVol * duckFactor,
                 durationMs = audioClip.durationMs,
                 fadeInMs = audioClip.fadeInMs,
-                fadeOutMs = audioClip.fadeOutMs
+                fadeOutMs = audioClip.fadeOutMs,
+                fxConfig = audioClip.fxConfig,
+                volumeKeyframes = audioClip.volumeKeyframes
             )
 
             val editedAudio = EditedMediaItem.Builder(audioItem)
@@ -386,10 +402,15 @@ class AndroidVideoExporter(
         private val baseVolume: Float,
         private val durationMs: Long,
         private val fadeInMs: Long = 0L,
-        private val fadeOutMs: Long = 0L
+        private val fadeOutMs: Long = 0L,
+        private val fxConfig: com.vakedit.core.domain.model.AudioFxConfig = com.vakedit.core.domain.model.AudioFxConfig(),
+        private val volumeKeyframes: List<com.vakedit.core.domain.model.AudioVolumeKeyframe> = emptyList()
     ) : BaseAudioProcessor() {
 
         private var processedFrames = 0L
+        private val delayRing = FloatArray(16_384)
+        private var delayIdx = 0
+        private var lpState = 0f
 
         override fun onConfigure(
             inputAudioFormat: AudioProcessor.AudioFormat
@@ -402,10 +423,33 @@ class AndroidVideoExporter(
 
         override fun onFlush() {
             processedFrames = 0L
+            delayRing.fill(0f)
+            delayIdx = 0
+            lpState = 0f
         }
 
         override fun onReset() {
             processedFrames = 0L
+            delayRing.fill(0f)
+            delayIdx = 0
+            lpState = 0f
+        }
+
+        private fun evaluateKeyframeVolume(timeMs: Long): Float {
+            if (volumeKeyframes.isEmpty()) return 1f
+            val sorted = volumeKeyframes.sortedBy { it.timeOffsetMs }
+            if (timeMs <= sorted.first().timeOffsetMs) return sorted.first().volume
+            if (timeMs >= sorted.last().timeOffsetMs) return sorted.last().volume
+            for (i in 0 until sorted.lastIndex) {
+                val a = sorted[i]
+                val b = sorted[i + 1]
+                if (timeMs in a.timeOffsetMs..b.timeOffsetMs) {
+                    val span = (b.timeOffsetMs - a.timeOffsetMs).coerceAtLeast(1L)
+                    val t = (timeMs - a.timeOffsetMs).toFloat() / span.toFloat()
+                    return a.volume + (b.volume - a.volume) * t
+                }
+            }
+            return 1f
         }
 
         override fun queueInput(inputBuffer: ByteBuffer) {
@@ -421,9 +465,17 @@ class AndroidVideoExporter(
             val sampleCount = remaining / 2
             val frameCount = sampleCount / channels
 
+            // 5-band EQ average shelf / presence boost
+            val avgEqDb = if (fxConfig.eqBandsDb.isNotEmpty()) fxConfig.eqBandsDb.average().toFloat() else 0f
+            val eqGain = Math.pow(10.0, (avgEqDb / 20.0)).toFloat().coerceIn(0.25f, 3.0f)
+            val normGain = if (fxConfig.normalizeLufs) 1.35f else 1.0f
+            val echoMix = maxOf(fxConfig.echoMix, fxConfig.reverbMix * 0.6f).coerceIn(0f, 0.7f)
+            val delayOffset = ((fxConfig.echoDelayMs * sampleRate) / 1000L).toInt().coerceIn(256, delayRing.size - 1)
+            val gateThreshold = fxConfig.denoiseStrength * 0.035f
+
             for (frame in 0 until frameCount) {
                 val timeMs = ((processedFrames + frame) * 1000L) / sampleRate
-                var gain = baseVolume
+                var gain = baseVolume * evaluateKeyframeVolume(timeMs) * eqGain * normGain
                 if (fadeInMs > 0L && timeMs < fadeInMs) {
                     gain *= (timeMs.toFloat() / fadeInMs.toFloat()).coerceIn(0f, 1f)
                 }
@@ -431,11 +483,31 @@ class AndroidVideoExporter(
                 if (fadeOutMs > 0L && fromEnd < fadeOutMs) {
                     gain *= (fromEnd.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
                 }
-                gain = gain.coerceIn(0f, 1f)
+                gain = gain.coerceIn(0f, 2.5f)
 
                 for (ch in 0 until channels) {
-                    val sample = shortIn.get()
-                    val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    var sampleF = shortIn.get() / 32768f
+                    // Soft noise-gate denoise
+                    if (gateThreshold > 0.0005f && abs(sampleF) < gateThreshold) {
+                        sampleF *= 0.15f
+                    }
+                    // Voice preset tonal shaping
+                    if (fxConfig.voicePreset == com.vakedit.core.domain.model.VoiceEffectPreset.RADIO) {
+                        lpState = lpState + 0.35f * (sampleF - lpState)
+                        sampleF = (sampleF - lpState * 0.5f) * 1.25f
+                    } else if (fxConfig.voicePreset == com.vakedit.core.domain.model.VoiceEffectPreset.DEEP) {
+                        lpState = lpState + 0.18f * (sampleF - lpState)
+                        sampleF = lpState * 1.3f
+                    }
+                    // Echo / reverb feedback
+                    if (echoMix > 0.005f && ch == 0) {
+                        val readIdx = (delayIdx - delayOffset + delayRing.size) % delayRing.size
+                        val delayed = delayRing[readIdx]
+                        delayRing[delayIdx] = (sampleF + delayed * 0.35f).coerceIn(-1f, 1f)
+                        delayIdx = (delayIdx + 1) % delayRing.size
+                        sampleF = (sampleF + delayed * echoMix).coerceIn(-1f, 1f)
+                    }
+                    val scaled = (sampleF * gain * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     shortOut.put(scaled.toShort())
                 }
             }

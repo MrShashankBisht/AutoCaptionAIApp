@@ -31,7 +31,13 @@ data class VideoOverlay(
     val trackLane: Int = 0,
     val speedCurve: List<SpeedPoint> = SpeedPoint.defaultCurve(),
     val keyframes: List<LayerKeyframe> = emptyList(),
-    val isLocked: Boolean = false
+    val isLocked: Boolean = false,
+    val isHidden: Boolean = false,
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    val mask: LayerMask = LayerMask(),
+    val colorGrade: ProColorGrade = ProColorGrade(),
+    val effects: List<VideoEffectInstance> = emptyList(),
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig()
 ) {
     init {
         require(id.isNotBlank()) { "VideoOverlay id must not be blank" }

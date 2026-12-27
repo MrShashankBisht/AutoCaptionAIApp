@@ -93,6 +93,9 @@ class IosVideoPlayer(
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
+    private val _isApplyingVideoEffects = MutableStateFlow(false)
+    override val isApplyingVideoEffects: StateFlow<Boolean> = _isApplyingVideoEffects.asStateFlow()
+
     private var currentProject: VideoProject? = null
     private var normalizedClips: List<VideoClip> = emptyList()
     private var clipSourceRangesMs: List<Pair<Long, Long>> = emptyList()

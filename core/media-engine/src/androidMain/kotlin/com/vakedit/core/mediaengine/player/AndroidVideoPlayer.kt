@@ -82,12 +82,16 @@ class AndroidVideoPlayer(
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
+    private val _isApplyingVideoEffects = MutableStateFlow(false)
+    override val isApplyingVideoEffects: StateFlow<Boolean> = _isApplyingVideoEffects.asStateFlow()
+
     private var currentProject: VideoProject? = null
     private var normalizedClips: List<VideoClip> = emptyList()
     private var resolvedOverlayUris: Map<String, String> = emptyMap()
     private var isGloballyMuted: Boolean = false
     private var tickerJob: Job? = null
     private var mainEffectsJob: Job? = null
+    private var effectsGeneration: Long = 0L
     private var lastAppliedFilterKey: String? = null
     private var mainPlayerHasVideoSink: Boolean = false
 
@@ -153,7 +157,15 @@ class AndroidVideoPlayer(
     private suspend fun loadProjectInternal(project: VideoProject) {
         val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
         val resolvedUris = syncedClips.map { clip ->
-            assetResolver.resolveLocalFileUri(clip.sourceUri) ?: clip.sourceUri
+            val effectiveSource = when {
+                clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
+                clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
+                project.proxyModeEnabled &&
+                    clip.proxyState == com.vakedit.core.domain.model.ProxyState.READY &&
+                    !clip.proxyUri.isNullOrBlank() -> clip.proxyUri!!
+                else -> clip.sourceUri
+            }
+            assetResolver.resolveLocalFileUri(effectiveSource) ?: effectiveSource
         }
         val audioUris = project.audioClips.associate { audio ->
             audio.id to (assetResolver.resolveLocalFileUri(audio.assetPath) ?: audio.assetPath)
@@ -171,30 +183,34 @@ class AndroidVideoPlayer(
 
             mainEffectsJob?.cancel()
             val firstClip = syncedClips.firstOrNull()
-            val initialLut = if (firstClip != null && firstClip.lutFilter != LutFilter.NONE && firstClip.lutIntensity > 0.001f) {
-                lutEffectFactory.createLutEffect(firstClip.lutFilter, firstClip.lutIntensity)
+            val initialEffects = if (firstClip != null) {
+                lutEffectFactory.createClipEffects(firstClip)
             } else {
-                null
+                emptyList()
             }
             lastAppliedFilterKey = filterKeyFor(firstClip)
-            if (initialLut != null) {
+            if (initialEffects.isNotEmpty()) {
                 mainPlayerHasVideoSink = true
-                exoPlayer.setVideoEffects(listOf(initialLut))
+                exoPlayer.setVideoEffects(initialEffects)
             } else if (mainPlayerHasVideoSink) {
                 exoPlayer.setVideoEffects(emptyList())
             }
 
             val mediaItems = syncedClips.mapIndexed { index, clip ->
-                MediaItem.Builder()
+                val builder = MediaItem.Builder()
                     .setMediaId(clip.id)
                     .setUri(resolvedUris[index])
-                    .setClippingConfiguration(
+                if (clip.isFreezeFrame) {
+                    builder.setImageDurationMs(clip.sourceTrimmedDurationMs)
+                } else {
+                    builder.setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
                             .setStartPositionMs(clip.trimStartMs)
                             .setEndPositionMs(clip.trimEndMs)
                             .build()
                     )
-                    .build()
+                }
+                builder.build()
             }
 
             if (mediaItems.isEmpty()) {
@@ -387,7 +403,14 @@ class AndroidVideoPlayer(
     }
 
     private fun filterKeyFor(clip: VideoClip?): String =
-        "${clip?.lutFilter?.name}_${((clip?.lutIntensity ?: 0f) * 100f).toInt()}"
+        if (clip == null) {
+            "NONE"
+        } else {
+            "${clip.id}_${clip.lutFilter.name}_${(clip.lutIntensity * 100f).toInt()}_" +
+                "${clip.colorGrade.hashCode()}_${clip.effects.hashCode()}_" +
+                "${clip.mask.hashCode()}_${clip.chromaKey.hashCode()}_" +
+                "${clip.transitionOut.hashCode()}_${(clip.opacity * 100f).toInt()}_${clip.isHidden}"
+        }
 
     private fun applyEffectsForCurrentClip(force: Boolean = false, debounceIntensity: Boolean = false) {
         if (isReleased) return
@@ -398,37 +421,35 @@ class AndroidVideoPlayer(
         lastAppliedFilterKey = filterKey
 
         mainEffectsJob?.cancel()
+        val generation = ++effectsGeneration
+        _isApplyingVideoEffects.value = true
         mainEffectsJob = scope.launch {
-            if (debounceIntensity) {
-                delay(LUT_SLIDER_DEBOUNCE_MS)
+            try {
+                if (debounceIntensity) {
+                    delay(LUT_SLIDER_DEBOUNCE_MS)
+                }
+                if (isReleased) return@launch
+
+                // LUT parsing and effect-stack construction can be CPU/asset-heavy.
+                // Keep that work off the main looper so playback and the timeline ticker
+                // continue to receive frames while a filter is being prepared.
+                val targetEffects: List<Effect> = withContext(Dispatchers.Default) {
+                    if (clip != null) lutEffectFactory.createClipEffects(clip) else emptyList()
+                }
+                if (isReleased) return@launch
+                if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
+                    return@launch
+                }
+
+                // Media3 supports updating video effects after the player is prepared.
+                // Do not stop, prepare, or seek the player for a live filter change.
+                mainPlayerHasVideoSink = true
+                exoPlayer.setVideoEffects(targetEffects)
+            } finally {
+                if (generation == effectsGeneration) {
+                    _isApplyingVideoEffects.value = false
+                }
             }
-            if (isReleased) return@launch
-
-            val lutEffect = if (clip != null && clip.lutFilter != LutFilter.NONE && clip.lutIntensity > 0.001f) {
-                lutEffectFactory.createLutEffect(clip.lutFilter, clip.lutIntensity)
-            } else {
-                null
-            }
-            if (isReleased) return@launch
-
-            val targetEffects: List<Effect> = listOfNotNull(lutEffect)
-            if (targetEffects.isEmpty() && !mainPlayerHasVideoSink) {
-                return@launch
-            }
-
-            // Media3 MediaCodecVideoRenderer only enables VideoSink when videoEffects != null before prepare(),
-            // and re-registering VideoEffects while paused leaves VideoFrameProcessor without a fresh frame.
-            // Cleanly re-preparing at the saved position guarantees both instant LUT switching and zero black frames.
-            val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
-            val savedItemIndex = exoPlayer.currentMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: 0
-            val savedSourcePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-
-            mainPlayerHasVideoSink = true
-            exoPlayer.stop()
-            exoPlayer.setVideoEffects(targetEffects)
-            exoPlayer.prepare()
-            exoPlayer.seekTo(savedItemIndex, savedSourcePos)
-            if (wasPlaying) exoPlayer.play()
         }
     }
 
@@ -578,19 +599,20 @@ class AndroidVideoPlayer(
                         )
                         .build()
 
-                    val needsLut = overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.001f
+                    val needsSink = (overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.001f) ||
+                        !overlay.colorGrade.isIdentity() ||
+                        overlay.effects.isNotEmpty() ||
+                        overlay.mask.shape != com.vakedit.core.domain.model.MaskShape.NONE ||
+                        overlay.chromaKey.enabled ||
+                        overlay.opacity < 0.999f ||
+                        overlay.isHidden
                     val hadSink = overlayHasVideoSink[overlay.id] == true
-                    if (needsLut || hadSink) {
+                    if (needsSink || hadSink) {
                         scope.launch {
                             if (isReleased) return@launch
-                            val effect = if (needsLut) {
-                                lutEffectFactory.createLutEffect(overlay.lutFilter, overlay.lutIntensity)
-                            } else {
-                                null
-                            }
+                            val effectsList = lutEffectFactory.createOverlayEffects(overlay)
                             if (isReleased) return@launch
                             val activePlayer = overlayVideoPlayers[overlay.id] ?: return@launch
-                            val effectsList = listOfNotNull(effect)
                             if (mediaChanged || !hadSink) {
                                 overlayHasVideoSink[overlay.id] = true
                                 activePlayer.stop()

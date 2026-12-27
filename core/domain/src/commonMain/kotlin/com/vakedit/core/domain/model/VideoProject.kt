@@ -17,7 +17,16 @@ data class VideoProject(
     val clips: List<VideoClip> = emptyList(),
     val videoOverlays: List<VideoOverlay> = emptyList(),
     val textLayers: List<TextLayer> = emptyList(),
-    val audioClips: List<AudioClip> = emptyList()
+    val audioClips: List<AudioClip> = emptyList(),
+    val stickerLayers: List<StickerLayer> = emptyList(),
+    val trackHeaders: List<TrackHeaderState> = emptyList(),
+    val compoundGroups: List<CompoundClipGroup> = emptyList(),
+    val beatMarkers: List<BeatMarker> = emptyList(),
+    val audioDucking: AudioDuckingConfig = AudioDuckingConfig(),
+    val customColorPresets: List<CustomColorPreset> = emptyList(),
+    val magneticSnapEnabled: Boolean = true,
+    val rippleDeleteEnabled: Boolean = true,
+    val proxyModeEnabled: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "VideoProject id must not be blank" }

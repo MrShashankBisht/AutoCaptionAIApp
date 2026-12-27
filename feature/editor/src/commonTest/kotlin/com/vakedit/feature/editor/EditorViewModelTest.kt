@@ -784,6 +784,7 @@ class EditorViewModelTest {
     private class FakePlayerPort : VideoPlayerPort {
         private val _state = MutableStateFlow(PlaybackState(totalDurationMs = 10_000L))
         override val playbackState: StateFlow<PlaybackState> = _state.asStateFlow()
+        override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
         var loaded = false
         var released = false
 
