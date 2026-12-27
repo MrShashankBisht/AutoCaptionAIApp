@@ -6,13 +6,13 @@ The `:server` module provides an optional stateless cloud-sync REST API built wi
 
 ## 1. Environment Base URLs
 
-| Environment | Branch | Direct Loopback | Public HTTPS Base URL | Swagger UI |
+| Environment | Branch | Origin / Runtime | Public HTTPS Base URL | Swagger UI |
 | :--- | :--- | :--- | :--- | :--- |
-| **Development** | `development` | `http://127.0.0.1:8301` | `https://www.shashankbisht.com/vakedit-dev` | `https://www.shashankbisht.com/vakedit-dev/swagger-ui.html` |
-| **Staging** | `staging` | `http://127.0.0.1:8302` | `https://www.shashankbisht.com/vakedit-staging` | `https://www.shashankbisht.com/vakedit-staging/swagger-ui.html` |
-| **Production** | `main` | `http://127.0.0.1:8303` | `https://www.shashankbisht.com/vakedit` | `https://www.shashankbisht.com/vakedit/swagger-ui.html` |
+| **Development** | `development` | VPS `127.0.0.1:8301` | `https://dev.vakedit.com` | `https://dev.vakedit.com/swagger-ui.html` |
+| **Staging** | `staging` | VPS `127.0.0.1:8302` | `https://staging.vakedit.com` | `https://staging.vakedit.com/swagger-ui.html` |
+| **Production** | `main` | AWS ECS Fargate + ALB (`ap-south-1`, behind CloudFront) | `https://vakedit.com` | `https://vakedit.com/swagger-ui.html` |
 
-*(Shortcut `/docs` redirects to `/swagger-ui.html` in every environment, e.g., `https://www.shashankbisht.com/vakedit/docs`.)*
+*(Shortcut `/docs` redirects to `/swagger-ui.html` in every environment, e.g., `https://vakedit.com/docs`, and legacy `https://shashankbisht.com/vakedit*` paths `301`/`308` redirect to `vakedit.com`.)*
 
 ---
 
@@ -90,16 +90,16 @@ All error responses use `Content-Type: application/problem+json` with `status`, 
 
 ```bash
 # Public health & metadata
-curl -fsS https://www.shashankbisht.com/vakedit/
-curl -fsS https://www.shashankbisht.com/vakedit/actuator/health/readiness
+curl -fsS https://vakedit.com/api/
+curl -fsS https://vakedit.com/actuator/health/readiness
 
 # Google OAuth2 login
-curl -X POST https://www.shashankbisht.com/vakedit/api/v1/auth/oauth/google \
+curl -X POST https://vakedit.com/api/v1/auth/oauth/google \
   -H "Content-Type: application/json" \
   -d '{"token":"<GOOGLE_ID_OR_ACCESS_TOKEN>"}'
 
 # Create project snapshot
-curl -X POST https://www.shashankbisht.com/vakedit/api/v1/projects \
+curl -X POST https://vakedit.com/api/v1/projects \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"title":"Demo","projectJson":"{\"id\":\"p1\",\"clips\":[]}","assets":[{"assetType":"VIDEO","localStoragePath":"/Movies/demo.mp4"}]}'
