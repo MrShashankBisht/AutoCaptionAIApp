@@ -47,6 +47,7 @@ data class ProjectsUiState(
     val pendingSyncCount: Int = 0,
     val isAuthBusy: Boolean = false,
     val showAccountDialog: Boolean = false,
+    val showDeleteAccountConfirm: Boolean = false,
     val syncStatusMessage: String? = null
 )
 
@@ -317,10 +318,59 @@ class ProjectsViewModel(
                     isAuthBusy = false,
                     session = null,
                     showAccountDialog = false,
+                    showDeleteAccountConfirm = false,
                     errorMessage = null,
                     syncStatusMessage = "Signed out (offline editing remains active)"
                 )
             }
+        }
+    }
+
+    fun requestDeleteAccount() {
+        if (_uiState.value.session == null) return
+        _uiState.update { it.copy(showDeleteAccountConfirm = true, errorMessage = null) }
+    }
+
+    fun dismissDeleteAccount() {
+        _uiState.update { it.copy(showDeleteAccountConfirm = false) }
+    }
+
+    fun confirmDeleteAccount() {
+        val auth = cloudAuthPort ?: return
+        if (_uiState.value.session == null) {
+            _uiState.update { it.copy(showDeleteAccountConfirm = false) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAuthBusy = true,
+                    showDeleteAccountConfirm = false,
+                    errorMessage = null
+                )
+            }
+            auth.deleteAccount()
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            session = null,
+                            showAccountDialog = false,
+                            showDeleteAccountConfirm = false,
+                            errorMessage = null,
+                            syncStatusMessage = "VakEdit Cloud account permanently deleted"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthBusy = false,
+                            showDeleteAccountConfirm = false,
+                            errorMessage = err.message ?: "Unable to delete account"
+                        )
+                    }
+                }
         }
     }
 

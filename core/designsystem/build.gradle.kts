@@ -28,6 +28,9 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
+        androidMain.dependencies {
+            implementation(compose.uiTooling)
+        }
         commonMain.dependencies {
             implementation(projects.core.domain)
             implementation(compose.runtime)

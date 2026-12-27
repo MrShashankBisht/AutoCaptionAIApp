@@ -27,6 +27,7 @@ class FakeVideoPlayerPort(
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+    override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
     private var currentProject: VideoProject? = null
     private var tickerJob: Job? = null

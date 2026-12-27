@@ -63,6 +63,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.koin.android)
+            implementation(compose.uiTooling)
         }
         val desktopMain by getting {
             dependencies {

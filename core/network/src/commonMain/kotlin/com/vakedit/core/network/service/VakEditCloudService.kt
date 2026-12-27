@@ -223,6 +223,19 @@ class VakEditCloudService(
         if (!refreshToken.isNullOrBlank()) {
             runCatching { apiClient.logout(refreshToken) }
         }
+        clearLocalSessionState()
+    }
+
+    override suspend fun deleteAccount(): Result<Unit> = runCatching {
+        if (tokenStore.currentSession() == null) {
+            error("Sign in to delete your VakEdit Cloud account")
+        }
+        autoSyncJob?.cancel()
+        apiClient.deleteMyAccount()
+        clearLocalSessionState()
+    }
+
+    private suspend fun clearLocalSessionState() {
         tokenStore.clearAll()
         val pending = countPendingLocalChanges()
         _syncState.update {

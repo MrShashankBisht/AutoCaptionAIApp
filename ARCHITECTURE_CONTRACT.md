@@ -494,3 +494,61 @@ All protected routes require `Authorization: Bearer <jwt>` (stateless `HS256` JW
 | **Transcriptions** | `POST /api/v1/transcriptions/audio` | Bearer JWT | Multipart audio upload (`202 Accepted`), asynchronously uploads & polls Whisper Studio and maps segments/words into multi-layer `EngineTimelineResponse` JSON (`trackLane = 0, 1, 2`) |
 | **Transcriptions** | `GET /api/v1/transcriptions/{id}`, `GET /api/v1/transcriptions` | Bearer JWT | Poll transcription status/result JSON (`403` for non-owner) or list paginated jobs |
 | **Ops** | `GET /`, `GET /actuator/health/**`, `GET /actuator/info`, `GET /swagger-ui.html`, `GET /v3/api-docs` | Public | Service discovery JSON, liveness/readiness probes, and OpenAPI Swagger UI (`X-Forwarded-Prefix` aware) |
+
+
+---
+
+## 10. Android-First Advanced Preview Engine (Phase 12)
+
+### 10.1 Non-negotiable boundaries
+
+1. `:core:domain` remains platform-neutral. It owns project models, speed-curve math, and editor-facing ports only.
+2. `:core:media-engine/commonMain` owns pure timeline scheduling and engine contracts. It must not import Android, Media3, EGL, OpenGL, or Compose platform APIs.
+3. `:core:media-engine/androidMain` owns MediaCodec, SurfaceTexture, EGL/OpenGL ES, Android Surface lifecycle, PCM decode, AudioTrack, and Android preview DI.
+4. `:feature:editor` continues to depend on `VideoPlayerPort`; it must not reference `AndroidPreviewEngine`, `AndroidEglPreviewRenderer`, or decoder implementation classes.
+5. `:composeApp` assembles the Android implementation through Koin. The advanced preview remains feature-flagged and disabled by default until device validation passes.
+6. The existing `VideoExporterPort` and Media3 Transformer exporter remain the export path. The preview renderer is not an export encoder.
+
+### 10.2 Runtime pipeline
+
+```mermaid
+flowchart TD
+    A[VideoProject] --> B[TimelineScheduler - commonMain]
+    B --> C[TimelineFramePlan]
+    C --> D[AndroidPreviewEngine]
+    D --> E[Bounded Decoder Manager]
+    E --> F[MediaCodec]
+    F --> G[SurfaceTexture / OES]
+    G --> H[AndroidEglPreviewRenderer]
+    C --> H
+    H --> I[EGL / OpenGL ES]
+    I --> J[Preview Surface]
+    C --> K[AndroidPreviewAudioMixer]
+    K --> L[PCM mix and DSP]
+    L --> M[AudioTrack]
+    N[VideoPlayerPort] --> O[AndroidAdvancedVideoPlayer]
+    O --> D
+```
+
+### 10.3 Thread ownership
+
+- Main thread: Compose and Android lifecycle callbacks.
+- Preview engine coroutine scope: project updates, playback commands, timeline evaluation, decoder orchestration.
+- Dedicated GL dispatcher: EGL context, textures, shader programs, SurfaceTexture updates, and output presentation.
+- MediaCodec callback thread: decoder output and codec lifecycle callbacks.
+- Audio mixer IO scope: PCM mixing and blocking AudioTrack writes.
+- IO/Default dispatchers: local asset reads, LUT parsing, and text/sticker rasterization.
+
+Do not move GL calls to the main thread. Do not release the preview session merely because a Compose output surface is recreated; detach and attach the output independently.
+
+### 10.4 Rollout and verification gates
+
+- Keep `AndroidPreviewFeatureFlags.useAdvancedPreview` false by default.
+- Require KMP/Android CI success before treating a code milestone as build-verified.
+- Require Android instrumentation on emulator and physical devices for decoder, EGL, surface recreation, multi-layer composition, and audio playback.
+- Measure dropped frames, memory, thermal behavior, decoder allocation, seek latency, and audio/video drift on representative devices.
+- Keep the Media3 Transformer export path until a separately tested custom export pipeline is approved.
+
+### 10.5 Known implementation gaps
+
+See [`docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md`](docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md) for the implementation inventory and limitations. In particular, freeze-frame image decoding, motion stabilization, overlapping multi-clip transitions, full HSL/curve grading, animated sticker playback/tracking, complete audio DSP, EGL context-loss recovery, and a custom export encoder remain future work. Do not claim these features are complete until they have implementations and tests.

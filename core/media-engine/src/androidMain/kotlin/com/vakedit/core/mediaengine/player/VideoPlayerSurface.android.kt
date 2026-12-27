@@ -21,6 +21,12 @@ actual fun VideoPlayerSurface(
     player: VideoPlayerPort,
     modifier: Modifier
 ) {
+    val advancedPlayer = player as? AndroidAdvancedVideoPlayer
+    if (advancedPlayer != null) {
+        AdvancedPreviewSurface(advancedPlayer.previewEngine, modifier)
+        return
+    }
+
     val androidPlayer = player as? AndroidVideoPlayer
     if (androidPlayer == null) {
         Box(modifier = modifier)
