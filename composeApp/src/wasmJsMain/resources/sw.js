@@ -30,6 +30,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (/^\/(api|actuator|oauth2|login\/oauth2|swagger-ui|v3\/api-docs|privacy(-policy)?|whisper)(\/|$)/.test(url.pathname)) {
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
