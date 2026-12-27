@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
 
+permissions:
+  id-token: write
+  contents: read
+
 concurrency:
   group: pipeline-production-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -16,12 +20,22 @@ jobs:
     with:
       target_env: production
 
-  deploy:
+  deploy-vps:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET != 'aws' && vars.DEPLOY_TARGET_PROD != 'aws'
     uses: ./.github/workflows/_reusable-deploy.yml
     with:
       deploy_env: prod
       github_env: production
       public_url: https://vakedit.com
+    secrets: inherit
+
+  deploy-aws:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.DEPLOY_TARGET == 'aws' || vars.DEPLOY_TARGET_PROD == 'aws')
+    uses: ./.github/workflows/_reusable-aws-deploy.yml
+    with:
+      deploy_env: prod
+      github_env: production
+      public_url: ${{ vars.AWS_PUBLIC_URL || 'https://vakedit.com' }}
     secrets: inherit
