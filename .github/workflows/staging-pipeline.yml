@@ -6,6 +6,10 @@ on:
   push:
     branches: [staging]
 
+permissions:
+  id-token: write
+  contents: read
+
 concurrency:
   group: pipeline-staging-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -16,12 +20,22 @@ jobs:
     with:
       target_env: staging
 
-  deploy:
+  deploy-vps:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && vars.DEPLOY_TARGET != 'aws'
     uses: ./.github/workflows/_reusable-deploy.yml
     with:
       deploy_env: staging
       github_env: staging
       public_url: https://staging.vakedit.com
+    secrets: inherit
+
+  deploy-aws:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && vars.DEPLOY_TARGET == 'aws'
+    uses: ./.github/workflows/_reusable-aws-deploy.yml
+    with:
+      deploy_env: staging
+      github_env: staging
+      public_url: ${{ vars.AWS_PUBLIC_URL || '' }}
     secrets: inherit
