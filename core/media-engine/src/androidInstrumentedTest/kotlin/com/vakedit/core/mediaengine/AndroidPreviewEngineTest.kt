@@ -30,9 +30,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import kotlin.test.assertTrue
+import android.graphics.Bitmap
+import android.graphics.Color
+import java.io.FileOutputStream
+
+val context = InstrumentationRegistry.getInstrumentation().targetContext
 
 @RunWith(AndroidJUnit4::class)
 class AndroidPreviewEngineTest {
+
+    val stickerFile = File(context.cacheDir, "vakedit-test-sticker.png")
 
     @Test
     fun opensPlaysAndPausesAProjectOnTheEglPreviewPipeline() = runBlocking {
