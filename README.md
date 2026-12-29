@@ -22,7 +22,7 @@ VakEdit is a Kotlin Multiplatform (`Android`, `iOS`, `Desktop JVM`, `Web wasmJs`
 | [docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md](docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md) | Android-first MediaCodec, EGL/GLES, timeline, GPU effects, audio mixer, rollout gates, and known limitations |
 | [docs/SERVER_DEPLOYMENT_AND_CICD.md](docs/SERVER_DEPLOYMENT_AND_CICD.md) | Hybrid AWS (`prod`) + VPS (`dev`/`staging`) deployment & GitFlow CI/CD guide |
 | [docs/NGINX_AND_VAKEDIT_DOMAIN_GUIDE.md](docs/NGINX_AND_VAKEDIT_DOMAIN_GUIDE.md) | Route 53 DNS, CloudFront + S3 edge, and VPS Nginx domain/port routing matrix |
-| [docs/SERVER_API_GUIDE.md](docs/SERVER_API_GUIDE.md) | `:server` REST API endpoints, Swagger UI links, `curl` examples, and RFC 7807 errors |
+| [docs/SERVER_API_GUIDE.md](docs/SERVER_API_GUIDE.md) | `vakedit-server` REST API endpoints, Swagger UI links, `curl` examples, and RFC 7807 errors |
 | [doc/vakedit_app_workflow.md](doc/vakedit_app_workflow.md) | End-to-end client code workflow & sequence diagrams |
 
 ---

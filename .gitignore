@@ -4,8 +4,6 @@
 build/
 **/build/
 *.hprof
-infrastructure/docker/web-dist/*
-!infrastructure/docker/web-dist/.gitkeep
 
 # Local machine configuration & signing secrets
 local.properties
@@ -14,7 +12,6 @@ local.properties
 .env
 .env.*
 !.env.example
-!.env.server.example
 
 # JetBrains IDEs / Android Studio / VS Code
 .idea/

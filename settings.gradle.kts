@@ -28,24 +28,15 @@ dependencyResolutionManagement {
     }
 }
 
-val serverOnly = providers.gradleProperty("serverOnly").orNull?.toBoolean() == true
+rootProject.name = "VakEdit"
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-if (serverOnly) {
-    rootProject.name = "VakEdit-Server"
-    rootProject.buildFileName = "infrastructure/docker/build.server.gradle.kts"
-    include(":server")
-} else {
-    rootProject.name = "VakEdit"
-    enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
-
-    include(":core:domain")
-    include(":core:designsystem")
-    include(":core:database")
-    include(":core:network")
-    include(":core:media-engine")
-    include(":feature:projects")
-    include(":feature:editor")
-    include(":preview-catalog")
-    include(":composeApp")
-    include(":server")
-}
+include(":core:domain")
+include(":core:designsystem")
+include(":core:database")
+include(":core:network")
+include(":core:media-engine")
+include(":feature:projects")
+include(":feature:editor")
+include(":preview-catalog")
+include(":composeApp")
