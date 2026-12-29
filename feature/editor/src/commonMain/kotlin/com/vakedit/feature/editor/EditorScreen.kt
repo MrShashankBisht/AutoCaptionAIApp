@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -674,177 +676,174 @@ fun EditorScreenContent(
                             )
                         }
 
-                        // 4. Multi-track Timeline OR Active Sub-Panel
-                        Box(
+                        // 4. Multi-track Timeline (always in background) + Wrap-Content Overlay Sub-Panel
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(0.56f)
                         ) {
-                            when (val tool = state.activeTool) {
-                                EditorTool.None -> {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        ProTimelineQuickBar(
-                                            project = project,
-                                            onToggleSnap = { viewModel?.toggleMagneticSnap() },
-                                            onToggleRipple = { viewModel?.toggleRippleDelete() },
-                                            onToggleProxy = { viewModel?.toggleProxyMode() },
-                                            onGroupCompound = { viewModel?.groupSelectedIntoCompound() },
-                                            onToggleTrackLock = { t ->
-                                                viewModel?.toggleTrackHeader(t, toggleLock = true)
-                                            },
-                                            onToggleTrackMute = { t ->
-                                                viewModel?.toggleTrackHeader(t, toggleMute = true)
-                                            }
-                                        )
-                                        timelineSection(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f)
-                                        )
+                            val overlayMaxHeight = maxHeight
 
-                                        MainEditorToolBar(
-                                            canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
-                                            canAutoCaption = state.selectedAudioClip != null ||
-                                                state.selectedOverlay != null ||
-                                                state.selectedClip != null,
-                                            isAutoCaptionRunning = state.isAutoCaptionRunning,
-                                            isSelectedLocked = state.isSelectedItemLocked,
-                                            hasSelectedItem = state.hasSelectedTimelineItem,
-                                            canDeleteSelected = state.canDeleteSelectedItem,
-                                            onSplitClick = { viewModel?.splitSelectedOrPlayheadClip() },
-                                            onFiltersClick = { viewModel?.openTool(EditorTool.Filter) },
-                                            onAudioClick = { viewModel?.openTool(EditorTool.Audio()) },
-                                            onExtractAudioClick = { viewModel?.extractAudioFromSelectedVideo() },
-                                            onAutoCaptionClick = { viewModel?.generateAutoCaptions() },
-                                            onOverlayClick = { viewModel?.openTool(EditorTool.Overlay()) },
-                                            onCanvasClick = { viewModel?.openTool(EditorTool.Canvas) },
-                                            onSpeedClick = { viewModel?.openTool(EditorTool.Speed) },
-                                            onTextClick = { viewModel?.openTool(EditorTool.Text()) },
-                                            onKeyframeClick = { viewModel?.openTool(EditorTool.Keyframe) },
-                                            onToggleLockClick = { viewModel?.toggleLockSelectedItem() },
-                                            onDuplicateClick = { viewModel?.duplicateSelectedItem() },
-                                            onDeleteClick = { viewModel?.deleteSelectedItem() },
-                                            onTransitionClick = { viewModel?.openTool(EditorTool.Transition) },
-                                            onMaskClick = { viewModel?.openTool(EditorTool.Mask) },
-                                            onBlendClick = { viewModel?.openTool(EditorTool.Blend) },
-                                            onProColorClick = { viewModel?.openTool(EditorTool.ProColor) },
-                                            onEffectsClick = { viewModel?.openTool(EditorTool.Effects) },
-                                            onChromaKeyClick = { viewModel?.openTool(EditorTool.ChromaKey) },
-                                            onReframeClick = { viewModel?.openTool(EditorTool.Reframe) },
-                                            onProAudioClick = { viewModel?.openTool(EditorTool.ProAudio) },
-                                            onStickersClick = { viewModel?.openTool(EditorTool.Stickers) },
-                                            onAiCutClick = { viewModel?.openTool(EditorTool.AiTools) },
-                                            onFreezeClick = { viewModel?.insertFreezeFrame() },
-                                            onReverseClick = { state.selectedClip?.let { viewModel?.toggleReverseClip(it.id) } },
-                                            onProxyClick = { state.selectedClip?.let { viewModel?.generateProxyForClip(it.id) } },
-                                            onHistoryClick = { viewModel?.openTool(EditorTool.VersionHistory) },
-                                            onBatchExportClick = { viewModel?.openTool(EditorTool.BatchExport) }
-                                        )
+                            // Background: Multi-track Timeline + Main Toolbar always stay visible behind menus
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                ProTimelineQuickBar(
+                                    project = project,
+                                    onToggleSnap = { viewModel?.toggleMagneticSnap() },
+                                    onToggleRipple = { viewModel?.toggleRippleDelete() },
+                                    onToggleProxy = { viewModel?.toggleProxyMode() },
+                                    onGroupCompound = { viewModel?.groupSelectedIntoCompound() },
+                                    onToggleTrackLock = { t ->
+                                        viewModel?.toggleTrackHeader(t, toggleLock = true)
+                                    },
+                                    onToggleTrackMute = { t ->
+                                        viewModel?.toggleTrackHeader(t, toggleMute = true)
                                     }
-                                }
-                                EditorTool.Canvas -> {
-                                    Column(
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        CanvasPanel(
-                                            aspectRatio = project.aspectRatio,
-                                            cropMode = project.cropMode,
-                                            onSelectAspectRatio = { viewModel?.updateAspectRatio(it) },
-                                            onSelectCropMode = { viewModel?.updateCropMode(it) }
+                                )
+                                timelineSection(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                )
+
+                                MainEditorToolBar(
+                                    canExtractAudio = state.selectedOverlay != null || state.selectedClip != null,
+                                    canAutoCaption = state.selectedAudioClip != null ||
+                                        state.selectedOverlay != null ||
+                                        state.selectedClip != null,
+                                    isAutoCaptionRunning = state.isAutoCaptionRunning,
+                                    isSelectedLocked = state.isSelectedItemLocked,
+                                    hasSelectedItem = state.hasSelectedTimelineItem,
+                                    canDeleteSelected = state.canDeleteSelectedItem,
+                                    onSplitClick = { viewModel?.splitSelectedOrPlayheadClip() },
+                                    onFiltersClick = { viewModel?.openTool(EditorTool.Filter) },
+                                    onAudioClick = { viewModel?.openTool(EditorTool.Audio()) },
+                                    onExtractAudioClick = { viewModel?.extractAudioFromSelectedVideo() },
+                                    onAutoCaptionClick = { viewModel?.generateAutoCaptions() },
+                                    onOverlayClick = { viewModel?.openTool(EditorTool.Overlay()) },
+                                    onCanvasClick = { viewModel?.openTool(EditorTool.Canvas) },
+                                    onSpeedClick = { viewModel?.openTool(EditorTool.Speed) },
+                                    onTextClick = { viewModel?.openTool(EditorTool.Text()) },
+                                    onKeyframeClick = { viewModel?.openTool(EditorTool.Keyframe) },
+                                    onToggleLockClick = { viewModel?.toggleLockSelectedItem() },
+                                    onDuplicateClick = { viewModel?.duplicateSelectedItem() },
+                                    onDeleteClick = { viewModel?.deleteSelectedItem() },
+                                    onTransitionClick = { viewModel?.openTool(EditorTool.Transition) },
+                                    onMaskClick = { viewModel?.openTool(EditorTool.Mask) },
+                                    onBlendClick = { viewModel?.openTool(EditorTool.Blend) },
+                                    onProColorClick = { viewModel?.openTool(EditorTool.ProColor) },
+                                    onEffectsClick = { viewModel?.openTool(EditorTool.Effects) },
+                                    onChromaKeyClick = { viewModel?.openTool(EditorTool.ChromaKey) },
+                                    onReframeClick = { viewModel?.openTool(EditorTool.Reframe) },
+                                    onProAudioClick = { viewModel?.openTool(EditorTool.ProAudio) },
+                                    onStickersClick = { viewModel?.openTool(EditorTool.Stickers) },
+                                    onAiCutClick = { viewModel?.openTool(EditorTool.AiTools) },
+                                    onFreezeClick = { viewModel?.insertFreezeFrame() },
+                                    onReverseClick = { state.selectedClip?.let { viewModel?.toggleReverseClip(it.id) } },
+                                    onProxyClick = { state.selectedClip?.let { viewModel?.generateProxyForClip(it.id) } },
+                                    onHistoryClick = { viewModel?.openTool(EditorTool.VersionHistory) },
+                                    onBatchExportClick = { viewModel?.openTool(EditorTool.BatchExport) }
+                                )
+                            }
+
+                            // Foreground Overlay Menu: wraps content height, capped at overlayMaxHeight so it never crosses previewViewport
+                            if (state.activeTool != EditorTool.None) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .wrapContentHeight()
+                                        .heightIn(max = overlayMaxHeight)
+                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                        .background(colors.backgroundPrimary)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {}
                                         )
-                                        SubPanelModeSwitcherDock(
-                                            activeTool = tool,
-                                            onSelectTool = { viewModel?.openTool(it) }
-                                        )
-                                    }
-                                }
-                                EditorTool.Filter -> {
-                                    val activeOverlay = state.selectedOverlay
-                                    val activeClip = state.selectedClip
-                                    Column(
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        when {
-                                            activeOverlay != null -> {
-                                                FilterPanel(
-                                                    selectedFilter = activeOverlay.lutFilter,
-                                                    intensity = activeOverlay.lutIntensity,
-                                                    onSelectFilter = { viewModel?.selectLutFilter(it) },
-                                                    onIntensityPreview = { viewModel?.previewLutIntensity(it) },
-                                                    onIntensityCommit = { viewModel?.commitLutIntensity() }
+                                ) {
+                                    when (val tool = state.activeTool) {
+                                        EditorTool.None -> Unit
+                                        EditorTool.Canvas -> {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                CanvasPanel(
+                                                    aspectRatio = project.aspectRatio,
+                                                    cropMode = project.cropMode,
+                                                    onSelectAspectRatio = { viewModel?.updateAspectRatio(it) },
+                                                    onSelectCropMode = { viewModel?.updateCropMode(it) }
                                                 )
-                                            }
-                                            activeClip != null -> {
-                                                FilterPanel(
-                                                    selectedFilter = activeClip.lutFilter,
-                                                    intensity = activeClip.lutIntensity,
-                                                    onSelectFilter = { viewModel?.selectLutFilter(it) },
-                                                    onIntensityPreview = { viewModel?.previewLutIntensity(it) },
-                                                    onIntensityCommit = { viewModel?.commitLutIntensity() }
+                                                SubPanelModeSwitcherDock(
+                                                    activeTool = tool,
+                                                    onSelectTool = { viewModel?.openTool(it) }
                                                 )
                                             }
                                         }
-                                        SubPanelModeSwitcherDock(
-                                            activeTool = tool,
-                                            onSelectTool = { viewModel?.openTool(it) }
-                                        )
-                                    }
-                                }
-                                EditorTool.Speed -> {
-                                    val activeOverlay = state.selectedOverlay
-                                    val activeClip = state.selectedClip
-                                    Column(
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        when {
-                                            activeOverlay != null -> {
-                                                SpeedPanel(
-                                                    overlay = activeOverlay,
-                                                    timelinePositionMs = playback.positionMs,
-                                                    onCurvePreview = { curve -> viewModel?.previewOverlaySpeedCurve(activeOverlay.id, curve) },
-                                                    onCurveCommit = { curve -> viewModel?.commitOverlaySpeedCurve(activeOverlay.id, curve) },
-                                                    onApplyQuickSpeed = { factor -> viewModel?.applyOverlayQuickSpeed(activeOverlay.id, factor) },
-                                                    onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
-                                                    evaluateSpeedCurve = evaluateSpeedCurve,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                            }
-                                            activeClip != null -> {
-                                                SpeedPanel(
-                                                    clip = activeClip,
-                                                    timelinePositionMs = playback.positionMs,
-                                                    onCurvePreview = { curve -> viewModel?.previewSpeedCurve(curve) },
-                                                    onCurveCommit = { curve -> viewModel?.commitSpeedCurve(curve) },
-                                                    onApplyQuickSpeed = { factor -> viewModel?.applyQuickSpeed(factor) },
-                                                    onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
-                                                    evaluateSpeedCurve = evaluateSpeedCurve,
-                                                    modifier = Modifier.weight(1f, fill = false)
+                                        EditorTool.Filter -> {
+                                            val activeOverlay = state.selectedOverlay
+                                            val activeClip = state.selectedClip
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                when {
+                                                    activeOverlay != null -> {
+                                                        FilterPanel(
+                                                            selectedFilter = activeOverlay.lutFilter,
+                                                            intensity = activeOverlay.lutIntensity,
+                                                            onSelectFilter = { viewModel?.selectLutFilter(it) },
+                                                            onIntensityPreview = { viewModel?.previewLutIntensity(it) },
+                                                            onIntensityCommit = { viewModel?.commitLutIntensity() }
+                                                        )
+                                                    }
+                                                    activeClip != null -> {
+                                                        FilterPanel(
+                                                            selectedFilter = activeClip.lutFilter,
+                                                            intensity = activeClip.lutIntensity,
+                                                            onSelectFilter = { viewModel?.selectLutFilter(it) },
+                                                            onIntensityPreview = { viewModel?.previewLutIntensity(it) },
+                                                            onIntensityCommit = { viewModel?.commitLutIntensity() }
+                                                        )
+                                                    }
+                                                }
+                                                SubPanelModeSwitcherDock(
+                                                    activeTool = tool,
+                                                    onSelectTool = { viewModel?.openTool(it) }
                                                 )
                                             }
                                         }
-                                        SubPanelModeSwitcherDock(
-                                            activeTool = tool,
-                                            onSelectTool = { viewModel?.openTool(it) }
-                                        )
-                                    }
-                                }
-                                is EditorTool.Text -> {
-                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                        val showInlineTimeline = maxHeight >= 320.dp
-                                        Column(
-                                            verticalArrangement = if (showInlineTimeline) Arrangement.Top else Arrangement.Bottom,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            if (showInlineTimeline) {
-                                                timelineSection(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .weight(1f)
+                                        EditorTool.Speed -> {
+                                            val activeOverlay = state.selectedOverlay
+                                            val activeClip = state.selectedClip
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                when {
+                                                    activeOverlay != null -> {
+                                                        SpeedPanel(
+                                                            overlay = activeOverlay,
+                                                            timelinePositionMs = playback.positionMs,
+                                                            onCurvePreview = { curve -> viewModel?.previewOverlaySpeedCurve(activeOverlay.id, curve) },
+                                                            onCurveCommit = { curve -> viewModel?.commitOverlaySpeedCurve(activeOverlay.id, curve) },
+                                                            onApplyQuickSpeed = { factor -> viewModel?.applyOverlayQuickSpeed(activeOverlay.id, factor) },
+                                                            onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
+                                                            evaluateSpeedCurve = evaluateSpeedCurve,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                    }
+                                                    activeClip != null -> {
+                                                        SpeedPanel(
+                                                            clip = activeClip,
+                                                            timelinePositionMs = playback.positionMs,
+                                                            onCurvePreview = { curve -> viewModel?.previewSpeedCurve(curve) },
+                                                            onCurveCommit = { curve -> viewModel?.commitSpeedCurve(curve) },
+                                                            onApplyQuickSpeed = { factor -> viewModel?.applyQuickSpeed(factor) },
+                                                            onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
+                                                            evaluateSpeedCurve = evaluateSpeedCurve,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                    }
+                                                }
+                                                SubPanelModeSwitcherDock(
+                                                    activeTool = tool,
+                                                    onSelectTool = { viewModel?.openTool(it) }
                                                 )
                                             }
+                                        }
+                                        is EditorTool.Text -> {
                                             TextPanel(
                                                 selectedLayer = state.selectedTextLayer,
                                                 activeSubTab = tool.activeSubTab,
@@ -895,251 +894,245 @@ fun EditorScreenContent(
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
-                                    }
-                                }
-                                is EditorTool.Audio -> {
-                                    Column(
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        AudioPanel(
-                                            audioClips = project.audioClips,
-                                            selectedAudioClip = state.selectedAudioClip,
-                                            activeTab = tool.activeTab,
-                                            currentPositionMs = playback.positionMs,
-                                            totalDurationMs = playback.totalDurationMs,
-                                            hasMediaPermission = state.hasMediaPermission,
-                                            deviceAudioItems = state.deviceAudioItems,
-                                            onTabChange = { viewModel?.setAudioPanelTab(it) },
-                                            onSelectAudioClip = { id -> viewModel?.selectAudioClip(id) },
-                                            onAddAudio = { audio -> viewModel?.addBundledAudio(audio) },
-                                            onAddDeviceAudio = { audio -> viewModel?.addDeviceAudioItem(audio) },
-                                            onBrowseAudioFile = launchAudioPicker,
-                                            onRequestMediaPermission = launchMediaPermission,
-                                            onPreviewVolume = { id, vol -> viewModel?.previewAudioVolume(id, vol) },
-                                            onPreviewAudioProperties = { id, xform -> viewModel?.previewAudioProperties(id, xform) },
-                                            onCommitAudioProperties = { id, xform -> viewModel?.commitAudioProperties(id, xform) },
-                                            onCommitAudioChange = { viewModel?.commitAudioClipChange() },
-                                            onToggleMute = { id -> viewModel?.toggleAudioMute(id) },
-                                            onDuplicateAudio = { id -> viewModel?.duplicateAudioClip(id) },
-                                            onDeleteAudio = { id -> viewModel?.deleteAudioClip(id) },
-                                            selectedVideoClip = state.selectedClip,
-                                            onPreviewVideoVolume = { clipId, vol -> viewModel?.previewClipVolume(clipId, vol) },
-                                            onCommitVideoVolume = { viewModel?.commitClipVolume() },
-                                            onToggleVideoMute = { clipId -> viewModel?.toggleClipMute(clipId) },
-                                            onExtractVideoAudio = { viewModel?.extractAudioFromSelectedVideo() },
-                                            onToggleAudioLock = { id -> viewModel?.toggleAudioLock(id) },
-                                            isAutoCaptionRunning = state.isAutoCaptionRunning,
-                                            autoCaptionStatus = state.autoCaptionStatus,
-                                            onTranscribeAudioToText = { audioId ->
-                                                viewModel?.startAudioToTextTranscription(audioId)
-                                                viewModel?.openTool(EditorTool.Text(TextSubTab.TEXT))
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        SubPanelModeSwitcherDock(
-                                            activeTool = tool,
-                                            onSelectTool = { viewModel?.openTool(it) }
-                                        )
-                                    }
-                                }
-                                is EditorTool.Overlay -> {
-                                    VideoOverlayPanel(
-                                        overlays = project.videoOverlays,
-                                        selectedOverlay = state.selectedOverlay,
-                                        activeSubTab = tool.activeSubTab,
-                                        currentPositionMs = playback.positionMs,
-                                        totalDurationMs = playback.totalDurationMs,
-                                        selectedEasing = state.selectedKeyframeEasing,
-                                        evaluateKeyframes = evaluateKeyframes,
-                                        onSelectSubTab = { viewModel?.selectOverlaySubTab(it) },
-                                        onSelectOverlay = { id -> viewModel?.selectOverlay(id) },
-                                        onAddOverlayClick = { viewModel?.openOverlayPickerModal() },
-                                        onPreviewOverlay = { transform -> viewModel?.previewSelectedOverlayProperties(transform) },
-                                        onCommitOverlay = { label, xform -> viewModel?.commitSelectedOverlayProperties(label, xform) },
-                                        onCommitSliderChange = { viewModel?.commitOverlaySliderChange() },
-                                        onSelectOverlayFilter = { id, filter -> viewModel?.selectOverlayLutFilter(id, filter) },
-                                        onDuplicateOverlay = { id -> viewModel?.duplicateVideoOverlay(id) },
-                                        onDeleteOverlay = { id -> viewModel?.deleteVideoOverlay(id) },
-                                        onBringToFront = { id -> viewModel?.bringOverlayToFront(id) },
-                                        onSendToBack = { id -> viewModel?.sendOverlayToBack(id) },
-                                        onSelectEasing = { easing -> viewModel?.setKeyframeEasing(easing) },
-                                        onToggleKeyframe = { viewModel?.toggleOrUpsertKeyframeAtPlayhead() },
-                                        onPreviousKeyframe = { viewModel?.jumpToPreviousKeyframe() },
-                                        onNextKeyframe = { viewModel?.jumpToNextKeyframe() },
-                                        onUpdateKeyframeTransform = { transform ->
-                                            viewModel?.updateKeyframePropertyAtPlayhead(transform)
-                                        },
-                                        onApplyKeyframePreset = { preset -> viewModel?.applyKeyframePreset(preset) },
-                                        onToggleLock = { id -> viewModel?.toggleOverlayLock(id) },
-                                        onOpenMask = { viewModel?.openTool(EditorTool.Mask) },
-                                        onExtractOverlayAudio = { viewModel?.extractAudioFromSelectedVideo() },
-                                        onPreviewSpeedCurve = { id, curve -> viewModel?.previewOverlaySpeedCurve(id, curve) },
-                                        onCommitSpeedCurve = { id, curve -> viewModel?.commitOverlaySpeedCurve(id, curve) },
-                                        onApplyQuickSpeed = { id, factor -> viewModel?.applyOverlayQuickSpeed(id, factor) },
-                                        onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
-                                        evaluateSpeedCurve = evaluateSpeedCurve,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                EditorTool.Keyframe -> {
-                                    val targetType = state.keyframeTargetType
-                                    val (hasTarget, targetLabel, kfs, offsetMs, evalTransform) = when (targetType) {
-                                        KeyframeTargetType.TEXT -> {
-                                            val layer = state.selectedTextLayer
-                                            if (layer == null) {
-                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
-                                            } else {
-                                                val rel = (playback.positionMs - layer.startMs).coerceIn(0L, layer.durationMs)
-                                                val ev = evaluateKeyframes.evaluate(layer.keyframes, rel, layer.baseTransform())
-                                                KeyframeUiBundle(true, layer.text, layer.keyframes, rel, ev)
+                                        is EditorTool.Audio -> {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                AudioPanel(
+                                                    audioClips = project.audioClips,
+                                                    selectedAudioClip = state.selectedAudioClip,
+                                                    activeTab = tool.activeTab,
+                                                    currentPositionMs = playback.positionMs,
+                                                    totalDurationMs = playback.totalDurationMs,
+                                                    hasMediaPermission = state.hasMediaPermission,
+                                                    deviceAudioItems = state.deviceAudioItems,
+                                                    onTabChange = { viewModel?.setAudioPanelTab(it) },
+                                                    onSelectAudioClip = { id -> viewModel?.selectAudioClip(id) },
+                                                    onAddAudio = { audio -> viewModel?.addBundledAudio(audio) },
+                                                    onAddDeviceAudio = { audio -> viewModel?.addDeviceAudioItem(audio) },
+                                                    onBrowseAudioFile = launchAudioPicker,
+                                                    onRequestMediaPermission = launchMediaPermission,
+                                                    onPreviewVolume = { id, vol -> viewModel?.previewAudioVolume(id, vol) },
+                                                    onPreviewAudioProperties = { id, xform -> viewModel?.previewAudioProperties(id, xform) },
+                                                    onCommitAudioProperties = { id, xform -> viewModel?.commitAudioProperties(id, xform) },
+                                                    onCommitAudioChange = { viewModel?.commitAudioClipChange() },
+                                                    onToggleMute = { id -> viewModel?.toggleAudioMute(id) },
+                                                    onDuplicateAudio = { id -> viewModel?.duplicateAudioClip(id) },
+                                                    onDeleteAudio = { id -> viewModel?.deleteAudioClip(id) },
+                                                    selectedVideoClip = state.selectedClip,
+                                                    onPreviewVideoVolume = { clipId, vol -> viewModel?.previewClipVolume(clipId, vol) },
+                                                    onCommitVideoVolume = { viewModel?.commitClipVolume() },
+                                                    onToggleVideoMute = { clipId -> viewModel?.toggleClipMute(clipId) },
+                                                    onExtractVideoAudio = { viewModel?.extractAudioFromSelectedVideo() },
+                                                    onToggleAudioLock = { id -> viewModel?.toggleAudioLock(id) },
+                                                    isAutoCaptionRunning = state.isAutoCaptionRunning,
+                                                    autoCaptionStatus = state.autoCaptionStatus,
+                                                    onTranscribeAudioToText = { audioId ->
+                                                        viewModel?.startAudioToTextTranscription(audioId)
+                                                        viewModel?.openTool(EditorTool.Text(TextSubTab.TEXT))
+                                                    },
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                SubPanelModeSwitcherDock(
+                                                    activeTool = tool,
+                                                    onSelectTool = { viewModel?.openTool(it) }
+                                                )
                                             }
                                         }
-                                        KeyframeTargetType.VIDEO_OVERLAY -> {
-                                            val ov = state.selectedOverlay
-                                            if (ov == null) {
-                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
-                                            } else {
-                                                val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(ov)
-                                                val rel = (playback.positionMs - ov.timelineStartMs).coerceIn(0L, effDur)
-                                                val ev = evaluateKeyframes.evaluate(ov.keyframes, rel, ov.baseTransform())
-                                                KeyframeUiBundle(true, ov.title, ov.keyframes, rel, ev)
-                                            }
+                                        is EditorTool.Overlay -> {
+                                            VideoOverlayPanel(
+                                                overlays = project.videoOverlays,
+                                                selectedOverlay = state.selectedOverlay,
+                                                activeSubTab = tool.activeSubTab,
+                                                currentPositionMs = playback.positionMs,
+                                                totalDurationMs = playback.totalDurationMs,
+                                                selectedEasing = state.selectedKeyframeEasing,
+                                                evaluateKeyframes = evaluateKeyframes,
+                                                onSelectSubTab = { viewModel?.selectOverlaySubTab(it) },
+                                                onSelectOverlay = { id -> viewModel?.selectOverlay(id) },
+                                                onAddOverlayClick = { viewModel?.openOverlayPickerModal() },
+                                                onPreviewOverlay = { transform -> viewModel?.previewSelectedOverlayProperties(transform) },
+                                                onCommitOverlay = { label, xform -> viewModel?.commitSelectedOverlayProperties(label, xform) },
+                                                onCommitSliderChange = { viewModel?.commitOverlaySliderChange() },
+                                                onSelectOverlayFilter = { id, filter -> viewModel?.selectOverlayLutFilter(id, filter) },
+                                                onDuplicateOverlay = { id -> viewModel?.duplicateVideoOverlay(id) },
+                                                onDeleteOverlay = { id -> viewModel?.deleteVideoOverlay(id) },
+                                                onBringToFront = { id -> viewModel?.bringOverlayToFront(id) },
+                                                onSendToBack = { id -> viewModel?.sendOverlayToBack(id) },
+                                                onSelectEasing = { easing -> viewModel?.setKeyframeEasing(easing) },
+                                                onToggleKeyframe = { viewModel?.toggleOrUpsertKeyframeAtPlayhead() },
+                                                onPreviousKeyframe = { viewModel?.jumpToPreviousKeyframe() },
+                                                onNextKeyframe = { viewModel?.jumpToNextKeyframe() },
+                                                onUpdateKeyframeTransform = { transform ->
+                                                    viewModel?.updateKeyframePropertyAtPlayhead(transform)
+                                                },
+                                                onApplyKeyframePreset = { preset -> viewModel?.applyKeyframePreset(preset) },
+                                                onToggleLock = { id -> viewModel?.toggleOverlayLock(id) },
+                                                onOpenMask = { viewModel?.openTool(EditorTool.Mask) },
+                                                onExtractOverlayAudio = { viewModel?.extractAudioFromSelectedVideo() },
+                                                onPreviewSpeedCurve = { id, curve -> viewModel?.previewOverlaySpeedCurve(id, curve) },
+                                                onCommitSpeedCurve = { id, curve -> viewModel?.commitOverlaySpeedCurve(id, curve) },
+                                                onApplyQuickSpeed = { id, factor -> viewModel?.applyOverlayQuickSpeed(id, factor) },
+                                                onPlayheadScrub = { pos -> viewModel?.seekTo(pos) },
+                                                evaluateSpeedCurve = evaluateSpeedCurve,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
-                                        KeyframeTargetType.MAIN_CLIP -> {
-                                            val clip = state.selectedClip
-                                            if (clip == null) {
-                                                KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
-                                            } else {
-                                                val dur = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
-                                                val rel = (playback.positionMs - clip.timelineStartMs).coerceIn(0L, dur)
-                                                val ev = evaluateKeyframes.evaluate(clip.keyframes, rel, clip.baseTransform())
-                                                KeyframeUiBundle(true, "Main Clip", clip.keyframes, rel, ev)
+                                        EditorTool.Keyframe -> {
+                                            val targetType = state.keyframeTargetType
+                                            val (hasTarget, targetLabel, kfs, offsetMs, evalTransform) = when (targetType) {
+                                                KeyframeTargetType.TEXT -> {
+                                                    val layer = state.selectedTextLayer
+                                                    if (layer == null) {
+                                                        KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                                    } else {
+                                                        val rel = (playback.positionMs - layer.startMs).coerceIn(0L, layer.durationMs)
+                                                        val ev = evaluateKeyframes.evaluate(layer.keyframes, rel, layer.baseTransform())
+                                                        KeyframeUiBundle(true, layer.text, layer.keyframes, rel, ev)
+                                                    }
+                                                }
+                                                KeyframeTargetType.VIDEO_OVERLAY -> {
+                                                    val ov = state.selectedOverlay
+                                                    if (ov == null) {
+                                                        KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                                    } else {
+                                                        val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(ov)
+                                                        val rel = (playback.positionMs - ov.timelineStartMs).coerceIn(0L, effDur)
+                                                        val ev = evaluateKeyframes.evaluate(ov.keyframes, rel, ov.baseTransform())
+                                                        KeyframeUiBundle(true, ov.title, ov.keyframes, rel, ev)
+                                                    }
+                                                }
+                                                KeyframeTargetType.MAIN_CLIP -> {
+                                                    val clip = state.selectedClip
+                                                    if (clip == null) {
+                                                        KeyframeUiBundle(false, "", emptyList(), 0L, EvaluatedTransform())
+                                                    } else {
+                                                        val dur = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+                                                        val rel = (playback.positionMs - clip.timelineStartMs).coerceIn(0L, dur)
+                                                        val ev = evaluateKeyframes.evaluate(clip.keyframes, rel, clip.baseTransform())
+                                                        KeyframeUiBundle(true, "Main Clip", clip.keyframes, rel, ev)
+                                                    }
+                                                }
                                             }
-                                        }
-                                    }
 
-                                    Column(
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        KeyframePanel(
-                                            targetType = targetType,
-                                            hasTarget = hasTarget,
-                                            targetLabel = targetLabel,
-                                            keyframes = kfs,
-                                            currentOffsetMs = offsetMs,
-                                            evaluatedTransform = evalTransform,
-                                            selectedEasing = state.selectedKeyframeEasing,
-                                            evaluateKeyframes = evaluateKeyframes,
-                                            onSelectTargetType = { target -> viewModel?.selectKeyframeTarget(target) },
-                                            onSelectEasing = { easing -> viewModel?.setKeyframeEasing(easing) },
-                                            onToggleKeyframe = { viewModel?.toggleOrUpsertKeyframeAtPlayhead() },
-                                            onPreviousKeyframe = { viewModel?.jumpToPreviousKeyframe() },
-                                            onNextKeyframe = { viewModel?.jumpToNextKeyframe() },
-                                            onUpdateTransformAtPlayhead = { transform ->
-                                                viewModel?.updateKeyframePropertyAtPlayhead(transform)
-                                            },
-                                            onApplyPreset = { preset -> viewModel?.applyKeyframePreset(preset) },
-                                            modifier = Modifier.weight(1f)
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                KeyframePanel(
+                                                    targetType = targetType,
+                                                    hasTarget = hasTarget,
+                                                    targetLabel = targetLabel,
+                                                    keyframes = kfs,
+                                                    currentOffsetMs = offsetMs,
+                                                    evaluatedTransform = evalTransform,
+                                                    selectedEasing = state.selectedKeyframeEasing,
+                                                    evaluateKeyframes = evaluateKeyframes,
+                                                    onSelectTargetType = { target -> viewModel?.selectKeyframeTarget(target) },
+                                                    onSelectEasing = { easing -> viewModel?.setKeyframeEasing(easing) },
+                                                    onToggleKeyframe = { viewModel?.toggleOrUpsertKeyframeAtPlayhead() },
+                                                    onPreviousKeyframe = { viewModel?.jumpToPreviousKeyframe() },
+                                                    onNextKeyframe = { viewModel?.jumpToNextKeyframe() },
+                                                    onUpdateTransformAtPlayhead = { transform ->
+                                                        viewModel?.updateKeyframePropertyAtPlayhead(transform)
+                                                    },
+                                                    onApplyPreset = { preset -> viewModel?.applyKeyframePreset(preset) },
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                SubPanelModeSwitcherDock(
+                                                    activeTool = tool,
+                                                    onSelectTool = { viewModel?.openTool(it) }
+                                                )
+                                            }
+                                        }
+                                        EditorTool.Transition -> TransitionsPanel(
+                                            clip = state.selectedClip,
+                                            onSetTransition = { clipId, trans, applyToAll -> viewModel?.setClipTransition(clipId, trans, applyToAll) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
                                         )
-                                        SubPanelModeSwitcherDock(
-                                            activeTool = tool,
-                                            onSelectTool = { viewModel?.openTool(it) }
+                                        EditorTool.Mask -> MaskingPanel(
+                                            targetLabel = activeMaskLabel,
+                                            hasTarget = hasMaskTarget,
+                                            mask = activeMask,
+                                            currentOffsetMs = activeMaskOffsetMs,
+                                            selectedCustomPointIndex = selectedCustomMaskPointIndex,
+                                            onSelectCustomPoint = { selectedCustomMaskPointIndex = it },
+                                            onPreviewMask = { updated -> viewModel?.previewActiveMask(updated) },
+                                            onCommitDragMask = { viewModel?.commitActiveMask() },
+                                            onSetMask = { updated -> viewModel?.setActiveMask(updated) },
+                                            onToggleKeyframe = { viewModel?.toggleMaskKeyframeAtPlayhead() },
+                                            onPreviousKeyframe = { viewModel?.jumpToPreviousMaskKeyframe() },
+                                            onNextKeyframe = { viewModel?.jumpToNextMaskKeyframe() },
+                                            onCancel = { viewModel?.cancelSubPanel() },
+                                            onCommit = { viewModel?.commitSubPanel() },
+                                            evaluateMask = evaluateMask,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        EditorTool.Blend -> BlendOpacityPanel(
+                                            clip = state.selectedClip,
+                                            onUpdateBlend = { clipId, mode, opac -> viewModel?.setClipBlendAndOpacity(clipId, mode, opac) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.ProColor -> ProColorPanel(
+                                            clip = state.selectedClip,
+                                            beforeAfterSplitX = state.beforeAfterSplitX,
+                                            onUpdateColor = { clipId, grade -> viewModel?.updateProColorGrade(clipId, grade) },
+                                            onUpdateStabilization = { clipId, stab -> viewModel?.updateStabilization(clipId, stab) },
+                                            onSplitChange = { split -> viewModel?.setBeforeAfterSplit(split) },
+                                            onSavePreset = { name, grade -> viewModel?.saveCustomColorPreset(name, grade) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.Effects -> VideoEffectsPanel(
+                                            clip = state.selectedClip,
+                                            onAddEffect = { clipId, eff -> viewModel?.addVideoEffect(clipId, eff) },
+                                            onUpdateEffect = { clipId, effId, intensity -> viewModel?.updateVideoEffect(clipId, effId, intensity) },
+                                            onRemoveEffect = { clipId, effId -> viewModel?.removeVideoEffect(clipId, effId) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.ChromaKey -> ChromaKeyPanel(
+                                            clip = state.selectedClip,
+                                            onUpdateChromaKey = { clipId, ck -> viewModel?.updateChromaKey(clipId, ck) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.Reframe -> SmartReframePanel(
+                                            currentRatio = project.aspectRatio,
+                                            onApplyReframe = { ratio -> viewModel?.applySmartReframe(ratio) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.ProAudio -> ProAudioPanel(
+                                            selectedAudio = state.selectedAudioClip,
+                                            audioDucking = project.audioDucking,
+                                            isRecordingVoiceover = state.isRecordingVoiceover,
+                                            currentPositionMs = playback.positionMs,
+                                            onStartVoiceover = { viewModel?.startVoiceoverRecording() },
+                                            onStopVoiceover = { viewModel?.stopVoiceoverRecording() },
+                                            onDetectBeats = { id -> viewModel?.detectBeatsOnAudio(id) },
+                                            onUpdateDucking = { duck -> viewModel?.updateAudioDucking(duck) },
+                                            onUpdateFx = { id, fx -> viewModel?.updateAudioFx(id, fx) },
+                                            onAddVolumeKeyframe = { id, pos, vol -> viewModel?.addAudioVolumeKeyframe(id, pos, vol) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.Stickers -> StickersAndTtsPanel(
+                                            onAddSticker = { assetPath, label, kind -> viewModel?.addStickerLayer(assetPath, label, kind) },
+                                            onGenerateTts = { text -> viewModel?.generateTtsAudio(text) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.AiTools -> AiSmartToolsPanel(
+                                            candidates = state.silenceCandidates,
+                                            onScanSilence = { viewModel?.scanSilenceAndFillers() },
+                                            onApplyCuts = { candidateIds -> viewModel?.applySilenceCuts(candidateIds) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.VersionHistory -> VersionHistoryAndTemplatesPanel(
+                                            snapshots = state.snapshots,
+                                            templates = state.templates,
+                                            onSaveSnapshot = { name -> viewModel?.saveNamedSnapshot(name) },
+                                            onRestoreSnapshot = { snap -> viewModel?.restoreSnapshot(snap) },
+                                            onSaveTemplate = { name -> viewModel?.saveAsTemplate(name) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                        )
+                                        EditorTool.BatchExport -> BatchExportPanel(
+                                            batchStatus = state.batchExportStatus,
+                                            onStartBatchExport = { items -> viewModel?.startBatchExport(items) },
+                                            onDone = { viewModel?.openTool(EditorTool.None) }
                                         )
                                     }
                                 }
-                                EditorTool.Transition -> TransitionsPanel(
-                                    clip = state.selectedClip,
-                                    onSetTransition = { clipId, trans, applyToAll -> viewModel?.setClipTransition(clipId, trans, applyToAll) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.Mask -> MaskingPanel(
-                                    targetLabel = activeMaskLabel,
-                                    hasTarget = hasMaskTarget,
-                                    mask = activeMask,
-                                    currentOffsetMs = activeMaskOffsetMs,
-                                    selectedCustomPointIndex = selectedCustomMaskPointIndex,
-                                    onSelectCustomPoint = { selectedCustomMaskPointIndex = it },
-                                    onPreviewMask = { updated -> viewModel?.previewActiveMask(updated) },
-                                    onCommitDragMask = { viewModel?.commitActiveMask() },
-                                    onSetMask = { updated -> viewModel?.setActiveMask(updated) },
-                                    onToggleKeyframe = { viewModel?.toggleMaskKeyframeAtPlayhead() },
-                                    onPreviousKeyframe = { viewModel?.jumpToPreviousMaskKeyframe() },
-                                    onNextKeyframe = { viewModel?.jumpToNextMaskKeyframe() },
-                                    onCancel = { viewModel?.cancelSubPanel() },
-                                    onCommit = { viewModel?.commitSubPanel() },
-                                    evaluateMask = evaluateMask,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                EditorTool.Blend -> BlendOpacityPanel(
-                                    clip = state.selectedClip,
-                                    onUpdateBlend = { clipId, mode, opac -> viewModel?.setClipBlendAndOpacity(clipId, mode, opac) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.ProColor -> ProColorPanel(
-                                    clip = state.selectedClip,
-                                    beforeAfterSplitX = state.beforeAfterSplitX,
-                                    onUpdateColor = { clipId, grade -> viewModel?.updateProColorGrade(clipId, grade) },
-                                    onUpdateStabilization = { clipId, stab -> viewModel?.updateStabilization(clipId, stab) },
-                                    onSplitChange = { split -> viewModel?.setBeforeAfterSplit(split) },
-                                    onSavePreset = { name, grade -> viewModel?.saveCustomColorPreset(name, grade) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.Effects -> VideoEffectsPanel(
-                                    clip = state.selectedClip,
-                                    onAddEffect = { clipId, eff -> viewModel?.addVideoEffect(clipId, eff) },
-                                    onUpdateEffect = { clipId, effId, intensity -> viewModel?.updateVideoEffect(clipId, effId, intensity) },
-                                    onRemoveEffect = { clipId, effId -> viewModel?.removeVideoEffect(clipId, effId) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.ChromaKey -> ChromaKeyPanel(
-                                    clip = state.selectedClip,
-                                    onUpdateChromaKey = { clipId, ck -> viewModel?.updateChromaKey(clipId, ck) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.Reframe -> SmartReframePanel(
-                                    currentRatio = project.aspectRatio,
-                                    onApplyReframe = { ratio -> viewModel?.applySmartReframe(ratio) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.ProAudio -> ProAudioPanel(
-                                    selectedAudio = state.selectedAudioClip,
-                                    audioDucking = project.audioDucking,
-                                    isRecordingVoiceover = state.isRecordingVoiceover,
-                                    currentPositionMs = playback.positionMs,
-                                    onStartVoiceover = { viewModel?.startVoiceoverRecording() },
-                                    onStopVoiceover = { viewModel?.stopVoiceoverRecording() },
-                                    onDetectBeats = { id -> viewModel?.detectBeatsOnAudio(id) },
-                                    onUpdateDucking = { duck -> viewModel?.updateAudioDucking(duck) },
-                                    onUpdateFx = { id, fx -> viewModel?.updateAudioFx(id, fx) },
-                                    onAddVolumeKeyframe = { id, pos, vol -> viewModel?.addAudioVolumeKeyframe(id, pos, vol) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.Stickers -> StickersAndTtsPanel(
-                                    onAddSticker = { assetPath, label, kind -> viewModel?.addStickerLayer(assetPath, label, kind) },
-                                    onGenerateTts = { text -> viewModel?.generateTtsAudio(text) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.AiTools -> AiSmartToolsPanel(
-                                    candidates = state.silenceCandidates,
-                                    onScanSilence = { viewModel?.scanSilenceAndFillers() },
-                                    onApplyCuts = { candidateIds -> viewModel?.applySilenceCuts(candidateIds) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.VersionHistory -> VersionHistoryAndTemplatesPanel(
-                                    snapshots = state.snapshots,
-                                    templates = state.templates,
-                                    onSaveSnapshot = { name -> viewModel?.saveNamedSnapshot(name) },
-                                    onRestoreSnapshot = { snap -> viewModel?.restoreSnapshot(snap) },
-                                    onSaveTemplate = { name -> viewModel?.saveAsTemplate(name) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
-                                EditorTool.BatchExport -> BatchExportPanel(
-                                    batchStatus = state.batchExportStatus,
-                                    onStartBatchExport = { items -> viewModel?.startBatchExport(items) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
-                                )
                             }
                         }
                     }

@@ -290,7 +290,7 @@ fun MaskingPanel(
                     .fillMaxWidth()
                     .then(
                         if (enableVerticalScroll) {
-                            Modifier.weight(1f).verticalScroll(rememberScrollState())
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         } else {
                             Modifier
                         }
