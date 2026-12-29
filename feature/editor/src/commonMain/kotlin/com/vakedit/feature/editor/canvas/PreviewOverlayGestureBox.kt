@@ -87,16 +87,18 @@ fun PreviewOverlayGestureBox(
     val haptic = LocalHapticFeedback.current
 
     val showAllText = activeTool is EditorTool.Text
-    val allowOverlayGestures = activeTool !is EditorTool.Text
-    val allowTextGestures = activeTool !is EditorTool.Overlay
+    val allowOverlayGestures = activeTool !is EditorTool.Text && activeTool != EditorTool.Mask
+    val allowTextGestures = activeTool !is EditorTool.Overlay && activeTool != EditorTool.Mask
 
     val showOverlaySelection = when {
+        activeTool == EditorTool.Mask -> false
         activeTool is EditorTool.Text -> false
         activeTool is EditorTool.Overlay -> true
         selectedOverlayId != null && (focusedTargetType == KeyframeTargetType.VIDEO_OVERLAY || selectedTextLayerId == null) -> true
         else -> false
     }
     val showTextSelection = when {
+        activeTool == EditorTool.Mask -> false
         activeTool is EditorTool.Overlay -> false
         activeTool is EditorTool.Text -> true
         selectedTextLayerId != null && !showOverlaySelection -> true

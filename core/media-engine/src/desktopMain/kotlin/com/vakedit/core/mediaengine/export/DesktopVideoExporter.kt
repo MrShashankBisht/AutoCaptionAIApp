@@ -2,6 +2,7 @@ package com.vakedit.core.mediaengine.export
 
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.EvaluatedTransform
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.VideoClip
@@ -158,7 +159,7 @@ class DesktopVideoExporter(
                                 val srcMs = (activeClip.trimStartMs + evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(activeClip, offsetMs))
                                     .coerceIn(activeClip.trimStartMs, activeClip.trimEndMs)
                                 val lut = lutProcessor.getLut(activeClip.lutFilter, activeClip.lutIntensity)
-                                val clipImg = grabImageAtTimestamp(grabber, srcMs, lut)
+                                val clipImg = grabImageAtTimestamp(grabber, srcMs, lut, activeClip.mask, offsetMs)
                                 if (clipImg != null) {
                                     val transform = if (activeClip.keyframes.isEmpty()) {
                                         activeClip.baseTransform()
@@ -197,7 +198,7 @@ class DesktopVideoExporter(
                             val srcMs = (ov.trimStartMs + evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(ov, relMs))
                                 .coerceIn(ov.trimStartMs, ov.trimEndMs)
                             val lut = lutProcessor.getLut(ov.lutFilter, ov.lutIntensity)
-                            val ovImg = grabImageAtTimestamp(grabber, srcMs, lut) ?: continue
+                            val ovImg = grabImageAtTimestamp(grabber, srcMs, lut, ov.mask, relMs) ?: continue
                             val transform = if (ov.keyframes.isEmpty()) {
                                 ov.baseTransform()
                             } else {
@@ -368,7 +369,9 @@ class DesktopVideoExporter(
     private fun grabImageAtTimestamp(
         grabber: FFmpegFrameGrabber,
         targetMs: Long,
-        lut: CubeLutData?
+        lut: CubeLutData?,
+        mask: LayerMask? = null,
+        maskTimeOffsetMs: Long = 0L
     ): Image? {
         val targetUs = targetMs.coerceAtLeast(0L) * 1_000L
         if (abs(grabber.timestamp - targetUs) > 45_000L || grabber.timestamp > targetUs) {
@@ -387,7 +390,7 @@ class DesktopVideoExporter(
         if (w <= 0 || h <= 0) return null
         val raw = ByteArray(buf.remaining())
         buf.duplicate().get(raw)
-        return lutProcessor.bgrToBgraImage(raw, w, h, f.imageStride, lut)
+        return lutProcessor.bgrToBgraImage(raw, w, h, f.imageStride, lut, mask, maskTimeOffsetMs)
     }
 
     private fun drawVideoImage(

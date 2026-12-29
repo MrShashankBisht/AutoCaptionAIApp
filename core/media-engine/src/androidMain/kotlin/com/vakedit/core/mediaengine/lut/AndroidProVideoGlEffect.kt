@@ -19,6 +19,7 @@ import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoEffectInstance
 import com.vakedit.core.domain.model.VideoEffectType
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -78,8 +79,13 @@ private class ProVideoShaderProgram(
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private var glProgram: GlProgram? = null
+    private var inputWidth: Int = 1
+    private var inputHeight: Int = 1
+    private val evaluateMask = EvaluateMaskUseCase()
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        this.inputWidth = inputWidth.coerceAtLeast(1)
+        this.inputHeight = inputHeight.coerceAtLeast(1)
         return Size(inputWidth, inputHeight)
     }
 
@@ -143,14 +149,27 @@ private class ProVideoShaderProgram(
             program.setFloatUniform("uGlow", maxOf(fxIntensity(VideoEffectType.GLOW), fxIntensity(VideoEffectType.EDGE_FLASH)))
             program.setFloatUniform("uGlitch", fxIntensity(VideoEffectType.GLITCH))
 
-            // Mask uniforms
-            program.setIntUniform("uMaskShape", mask.shape.ordinal)
-            program.setFloatUniform("uMaskFeather", mask.feather.coerceIn(0.005f, 0.5f))
-            program.setFloatUniform("uMaskScale", mask.scale.coerceIn(0.1f, 3.0f))
-            val rad = Math.toRadians(mask.rotationDeg.toDouble())
+            // Mask uniforms (evaluated at current clip-relative time for MaskKeyframe animation)
+            val evalMask = evaluateMask.evaluate(mask, (presentationTimeUs / 1_000L).coerceAtLeast(0L))
+            program.setIntUniform("uMaskShape", evalMask.shape.shaderId)
+            program.setFloatUniform("uMaskFeather", evalMask.feather.coerceIn(0.002f, 0.5f))
+            program.setFloatUniform("uMaskScale", evalMask.scale.coerceIn(0.1f, 3.0f))
+            program.setFloatsUniform(
+                "uMaskScaleXY",
+                floatArrayOf(evalMask.scaleX.coerceIn(0.1f, 3.0f), evalMask.scaleY.coerceIn(0.1f, 3.0f))
+            )
+            val rad = Math.toRadians(evalMask.rotationDeg.toDouble())
             program.setFloatsUniform("uMaskRot", floatArrayOf(cos(rad).toFloat(), sin(rad).toFloat()))
-            program.setFloatsUniform("uMaskPos", floatArrayOf(mask.positionXNorm, mask.positionYNorm))
-            program.setIntUniform("uMaskInvert", if (mask.invert) 1 else 0)
+            program.setFloatsUniform("uMaskPos", floatArrayOf(evalMask.positionXNorm, evalMask.positionYNorm))
+            program.setFloatUniform("uMaskCornerRadius", evalMask.cornerRadius.coerceIn(0f, 0.5f))
+            program.setFloatsUniform("uAspectScale", AndroidMaskGlsl.aspectScaleFor(inputWidth, inputHeight))
+            program.setIntUniform("uMaskInvert", if (evalMask.invert) 1 else 0)
+            val customCount = evalMask.customPoints.size.coerceAtMost(LayerMask.MAX_CUSTOM_POINTS)
+            program.setIntUniform("uCustomCount", customCount)
+            val packed = AndroidMaskGlsl.packCustomPoints(evalMask.customPoints)
+            for (i in 0 until 8) {
+                program.setFloatsUniform("uCustomPack$i", packed[i])
+            }
 
             // Chroma key uniforms
             program.setIntUniform("uChromaEnabled", if (chromaKey.enabled) 1 else 0)
@@ -184,16 +203,19 @@ private class ProVideoShaderProgram(
         private const val VERTEX_SHADER = """
             attribute vec4 aFramePosition;
             varying vec2 vTexSamplingCoord;
+            varying vec2 vMaskUv;
             void main() {
                 gl_Position = aFramePosition;
                 vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+                vMaskUv = vec2(aFramePosition.x * 0.5 + 0.5, 0.5 - aFramePosition.y * 0.5);
             }
         """
 
-        private const val FRAGMENT_SHADER = """
+        private val FRAGMENT_SHADER = """
             precision mediump float;
             uniform sampler2D uTexSampler;
             varying vec2 vTexSamplingCoord;
+            varying vec2 vMaskUv;
 
             uniform float uTime;
             uniform float uOpacity;
@@ -222,12 +244,7 @@ private class ProVideoShaderProgram(
             uniform float uGlow;
             uniform float uGlitch;
 
-            uniform int uMaskShape;
-            uniform float uMaskFeather;
-            uniform float uMaskScale;
-            uniform vec2 uMaskRot;
-            uniform vec2 uMaskPos;
-            uniform int uMaskInvert;
+            ${AndroidMaskGlsl.UNIFORMS_GLSL}
 
             uniform int uChromaEnabled;
             uniform vec3 uChromaColor;
@@ -242,33 +259,7 @@ private class ProVideoShaderProgram(
                 return fract(sin(dot(co.xy, vec2(12.9898, 78.233))) * 43758.5453);
             }
 
-            float evalMask(vec2 uv) {
-                if (uMaskShape == 0) return 1.0;
-                vec2 p = (uv - uMaskPos) / uMaskScale;
-                vec2 r = vec2(p.x * uMaskRot.x - p.y * uMaskRot.y, p.x * uMaskRot.y + p.y * uMaskRot.x);
-                float d = 0.0;
-                if (uMaskShape == 1) {
-                    // Circle
-                    d = length(r) - 0.35;
-                } else if (uMaskShape == 2) {
-                    // Rectangle
-                    vec2 b = abs(r) - vec2(0.35, 0.25);
-                    d = length(max(b, 0.0)) + min(max(b.x, b.y), 0.0);
-                } else if (uMaskShape == 3) {
-                    // Linear
-                    d = r.y;
-                } else if (uMaskShape == 4) {
-                    // Mirror
-                    d = abs(r.y) - 0.22;
-                } else {
-                    // Star
-                    float a = atan(r.y, r.x);
-                    float starR = 0.28 + 0.10 * cos(5.0 * a);
-                    d = length(r) - starR;
-                }
-                float m = 1.0 - smoothstep(-uMaskFeather, uMaskFeather, d);
-                return (uMaskInvert == 1) ? (1.0 - m) : m;
-            }
+            ${AndroidMaskGlsl.EVAL_MASK_GLSL}
 
             void main() {
                 vec2 uv = vTexSamplingCoord;
@@ -391,7 +382,11 @@ private class ProVideoShaderProgram(
                 }
 
                 // SDF Mask
-                alpha *= evalMask(clampedUv);
+                if (uMaskShape > 0) {
+                    float maskAlpha = evalMask(vMaskUv);
+                    col *= maskAlpha;
+                    alpha *= maskAlpha;
+                }
 
                 // Transition fade/wipe/dissolve at end of clip
                 if (uTransProgress > 0.001) {

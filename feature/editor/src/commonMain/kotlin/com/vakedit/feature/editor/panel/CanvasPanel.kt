@@ -32,6 +32,7 @@ import com.vakedit.core.designsystem.component.VakEditSegmentedControl
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.CropMode
+import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
  * Rule-of-thirds crop frame & thick white corner L-brackets rendered over the video
@@ -182,5 +183,32 @@ fun CanvasPanel(
                 }
             }
         }
+    }
+}
+
+@Preview
+@Composable
+fun CanvasCropOverlayPreview() {
+    VakEditTheme {
+        Box(
+            modifier = Modifier
+                .size(300.dp, 400.dp)
+                .background(Color.Black)
+        ) {
+            CanvasCropOverlay(modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Preview
+@Composable
+fun CanvasPanelPreview() {
+    VakEditTheme {
+        CanvasPanel(
+            aspectRatio = AspectRatio.RATIO_9_16,
+            cropMode = CropMode.CROP,
+            onSelectAspectRatio = {},
+            onSelectCropMode = {}
+        )
     }
 }

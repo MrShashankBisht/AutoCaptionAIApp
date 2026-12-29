@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
@@ -309,7 +310,7 @@ class DesktopVideoPlayer(
                 val handle = getOrOpenGrabber(mainGrabbers, activeClip.id, file) ?: return@withLock null
                 val rawFrame = grabFrameNearTimestamp(handle, sourceMs) ?: return@withLock null
                 val lut = lutProcessor.getLut(activeClip.lutFilter, activeClip.lutIntensity)
-                val img = frameToImage(rawFrame, lut) ?: return@withLock null
+                val img = frameToImage(rawFrame, lut, activeClip.mask, offsetInClip) ?: return@withLock null
                 _videoSizeFlow.value = img.width to img.height
                 img.toComposeImageBitmap()
             }
@@ -335,7 +336,7 @@ class DesktopVideoPlayer(
                 val handle = getOrOpenGrabber(overlayGrabbers, ov.id, file) ?: return@withLock null
                 val rawFrame = grabFrameNearTimestamp(handle, sourceMs) ?: return@withLock null
                 val lut = lutProcessor.getLut(ov.lutFilter, ov.lutIntensity)
-                frameToImage(rawFrame, lut)?.toComposeImageBitmap()
+                frameToImage(rawFrame, lut, ov.mask, offsetMs)?.toComposeImageBitmap()
             }
             if (ovBitmap != null) {
                 flow.value = ovBitmap
@@ -398,7 +399,12 @@ class DesktopVideoPlayer(
         return frame
     }
 
-    private fun frameToImage(frame: Frame, lut: com.vakedit.core.mediaengine.lut.CubeLutData?): Image? {
+    private fun frameToImage(
+        frame: Frame,
+        lut: com.vakedit.core.mediaengine.lut.CubeLutData?,
+        mask: LayerMask? = null,
+        maskTimeOffsetMs: Long = 0L
+    ): Image? {
         val buf = frame.image?.firstOrNull() as? ByteBuffer ?: return null
         val w = frame.imageWidth
         val h = frame.imageHeight
@@ -410,7 +416,9 @@ class DesktopVideoPlayer(
             width = w,
             height = h,
             srcStride = frame.imageStride,
-            lut = lut
+            lut = lut,
+            mask = mask,
+            maskTimeOffsetMs = maskTimeOffsetMs
         )
     }
 

@@ -7,7 +7,9 @@ import com.vakedit.core.domain.model.CloudTranscriptionJob
 import com.vakedit.core.domain.model.EditorTool
 import com.vakedit.core.domain.model.KeyframeAnimationPreset
 import com.vakedit.core.domain.model.KeyframeTargetType
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.SpeedPoint
 import com.vakedit.core.domain.model.TextAlignment
@@ -736,6 +738,68 @@ class EditorViewModelTest {
         assertEquals(2_000L, ovSentence.startMs)
         assertEquals(3_500L, ovSentence.endMs)
         assertEquals(setOf(0, 1, 2), allTexts.map { it.trackLane }.toSet())
+    }
+
+    @Test
+    fun maskTool_targetsSelectedOverlayOrMainClip_andSupportsCancelAndKeyframes() = runTest(testDispatcher) {
+        val repo = FakeProjectRepository()
+        val player = FakePlayerPort()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = player,
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort()
+        )
+        advanceUntilIdle()
+
+        // 1. Mask main clip with preview -> commit -> cancel rollback
+        vm.openTool(EditorTool.Mask)
+        vm.previewActiveMask(LayerMask(shape = MaskShape.HEART, feather = 0.15f))
+        assertEquals(MaskShape.HEART, vm.uiState.value.selectedClip?.mask?.shape)
+        vm.commitActiveMask()
+        vm.cancelSubPanel()
+        assertEquals(MaskShape.NONE, vm.uiState.value.selectedClip?.mask?.shape)
+
+        // 2. Commit mask & keyframes on main clip
+        vm.openTool(EditorTool.Mask)
+        vm.setActiveMask(LayerMask(shape = MaskShape.LINEAR, positionYNorm = 0.4f))
+        vm.toggleMaskKeyframeAtPlayhead()
+        vm.seekTo(2_000L)
+        vm.previewActiveMask(vm.uiState.value.selectedClip!!.mask.copy(positionYNorm = 0.7f))
+        vm.commitActiveMask()
+        vm.commitSubPanel()
+
+        val clipMask = vm.uiState.value.selectedClip!!.mask
+        assertEquals(MaskShape.LINEAR, clipMask.shape)
+        assertEquals(2, clipMask.keyframes.size)
+        assertEquals(0.4f, clipMask.keyframes[0].positionYNorm, 0.001f)
+        assertEquals(0.7f, clipMask.keyframes[1].positionYNorm, 0.001f)
+
+        // 3. When a video overlay is selected, mask edits target the overlay instead of main clip
+        vm.addVideoOverlayFromMedia(
+            LocalMediaItem(
+                id = "ov_item",
+                uri = "file:///overlay.mp4",
+                type = MediaType.VIDEO,
+                durationMs = 4_000L,
+                width = 1080,
+                height = 1920,
+                dateAddedEpochSec = 1L,
+                albumId = "a1",
+                albumName = "Camera"
+            )
+        )
+        advanceUntilIdle()
+        val overlayId = vm.uiState.value.selectedOverlayId!!
+        vm.openTool(EditorTool.Mask)
+        vm.setActiveMask(LayerMask(shape = MaskShape.CUSTOM, invert = true))
+        vm.commitSubPanel()
+
+        val updatedOverlay = vm.uiState.value.project!!.videoOverlays.first { it.id == overlayId }
+        assertEquals(MaskShape.CUSTOM, updatedOverlay.mask.shape)
+        assertEquals(true, updatedOverlay.mask.invert)
+        assertEquals(MaskShape.LINEAR, vm.uiState.value.selectedClip!!.mask.shape)
     }
 
     private class FakeTextStyleRepository : TextStyleRepository {

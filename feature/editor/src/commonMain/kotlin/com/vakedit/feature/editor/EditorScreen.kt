@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -129,6 +131,7 @@ import com.vakedit.core.domain.model.EditorTool
 import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeTargetType
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
@@ -140,7 +143,9 @@ import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.PlaybackState
 import com.vakedit.core.domain.port.VideoPlayerPort
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
+import com.vakedit.feature.editor.canvas.MaskCanvasOverlay
 import com.vakedit.feature.editor.canvas.PreviewOverlayGestureBox
 import com.vakedit.feature.editor.canvas.TimelineCanvas
 import com.vakedit.feature.editor.panel.AiSmartToolsPanel
@@ -292,7 +297,9 @@ fun EditorScreenContent(
     }
 
     val evaluateKeyframes = viewModel?.evaluateKeyframes ?: remember { EvaluateKeyframesUseCase() }
+    val evaluateMask = viewModel?.evaluateMask ?: remember { EvaluateMaskUseCase() }
     val evaluateSpeedCurve = viewModel?.evaluateSpeedCurve ?: remember { EvaluateSpeedCurveUseCase() }
+    var selectedCustomMaskPointIndex by remember { mutableStateOf(0) }
     val videoPlayer = viewModel?.videoPlayer ?: remember { DummyVideoPlayerPort }
     val frameExtractor = viewModel?.frameExtractor
 
@@ -420,6 +427,31 @@ fun EditorScreenContent(
                         else evaluateKeyframes.evaluate(clip.keyframes, mainClipOffsetMs, clip.baseTransform())
                     } ?: EvaluatedTransform()
 
+                    val maskTargetOverlay = state.selectedOverlay
+                    val maskTargetClip = if (maskTargetOverlay == null) (activeMainClip ?: state.selectedClip) else null
+                    val hasMaskTarget = maskTargetOverlay != null || maskTargetClip != null
+                    val activeMask = maskTargetOverlay?.mask ?: maskTargetClip?.mask ?: LayerMask()
+                    val activeMaskOffsetMs = when {
+                        maskTargetOverlay != null -> (playback.positionMs - maskTargetOverlay.timelineStartMs)
+                            .coerceIn(0L, evaluateSpeedCurve.calculateEffectiveDurationMs(maskTargetOverlay))
+                        maskTargetClip != null -> (playback.positionMs - maskTargetClip.timelineStartMs)
+                            .coerceIn(0L, evaluateSpeedCurve.calculateEffectiveDurationMs(maskTargetClip))
+                        else -> 0L
+                    }
+                    val activeMaskTransform = when {
+                        maskTargetOverlay != null -> evaluateKeyframes.evaluate(
+                            maskTargetOverlay.keyframes,
+                            activeMaskOffsetMs,
+                            maskTargetOverlay.baseTransform()
+                        )
+                        else -> mainClipTransform
+                    }
+                    val activeMaskLabel = when {
+                        maskTargetOverlay != null -> "Overlay • ${maskTargetOverlay.title}"
+                        maskTargetClip != null -> "Main Clip"
+                        else -> "Mask"
+                    }
+
                     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
                     val previewViewport: @Composable (Modifier) -> Unit = { viewportContainerModifier ->
@@ -512,6 +544,21 @@ fun EditorScreenContent(
                                     }
                                 }
 
+                                if (state.activeTool == EditorTool.Mask && hasMaskTarget && viewModel != null) {
+                                    MaskCanvasOverlay(
+                                        mask = activeMask,
+                                        timeOffsetMs = activeMaskOffsetMs,
+                                        isOverlayTarget = maskTargetOverlay != null,
+                                        targetTransform = activeMaskTransform,
+                                        selectedCustomPointIndex = selectedCustomMaskPointIndex,
+                                        onSelectCustomPoint = { selectedCustomMaskPointIndex = it },
+                                        onPreviewMask = { updated -> viewModel.previewActiveMask(updated) },
+                                        onCommitMask = { viewModel.commitActiveMask() },
+                                        evaluateMask = evaluateMask,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
                                 if (state.activeTool == EditorTool.Canvas) {
                                     CanvasCropOverlay(modifier = Modifier.fillMaxSize())
                                 }
@@ -550,6 +597,8 @@ fun EditorScreenContent(
                             onAddClipFromPicker = onAddClipFromPicker,
                             previewViewport = previewViewport,
                             transportBar = transportBar,
+                            selectedCustomMaskPointIndex = selectedCustomMaskPointIndex,
+                            onSelectCustomMaskPoint = { selectedCustomMaskPointIndex = it },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
@@ -923,6 +972,7 @@ fun EditorScreenContent(
                                         },
                                         onApplyKeyframePreset = { preset -> viewModel?.applyKeyframePreset(preset) },
                                         onToggleLock = { id -> viewModel?.toggleOverlayLock(id) },
+                                        onOpenMask = { viewModel?.openTool(EditorTool.Mask) },
                                         onExtractOverlayAudio = { viewModel?.extractAudioFromSelectedVideo() },
                                         onPreviewSpeedCurve = { id, curve -> viewModel?.previewOverlaySpeedCurve(id, curve) },
                                         onCommitSpeedCurve = { id, curve -> viewModel?.commitOverlaySpeedCurve(id, curve) },
@@ -1005,9 +1055,22 @@ fun EditorScreenContent(
                                     onDone = { viewModel?.openTool(EditorTool.None) }
                                 )
                                 EditorTool.Mask -> MaskingPanel(
-                                    clip = state.selectedClip,
-                                    onUpdateMask = { clipId, mask -> viewModel?.setClipMask(clipId, mask) },
-                                    onDone = { viewModel?.openTool(EditorTool.None) }
+                                    targetLabel = activeMaskLabel,
+                                    hasTarget = hasMaskTarget,
+                                    mask = activeMask,
+                                    currentOffsetMs = activeMaskOffsetMs,
+                                    selectedCustomPointIndex = selectedCustomMaskPointIndex,
+                                    onSelectCustomPoint = { selectedCustomMaskPointIndex = it },
+                                    onPreviewMask = { updated -> viewModel?.previewActiveMask(updated) },
+                                    onCommitDragMask = { viewModel?.commitActiveMask() },
+                                    onSetMask = { updated -> viewModel?.setActiveMask(updated) },
+                                    onToggleKeyframe = { viewModel?.toggleMaskKeyframeAtPlayhead() },
+                                    onPreviousKeyframe = { viewModel?.jumpToPreviousMaskKeyframe() },
+                                    onNextKeyframe = { viewModel?.jumpToNextMaskKeyframe() },
+                                    onCancel = { viewModel?.cancelSubPanel() },
+                                    onCommit = { viewModel?.commitSubPanel() },
+                                    evaluateMask = evaluateMask,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                                 EditorTool.Blend -> BlendOpacityPanel(
                                     clip = state.selectedClip,
@@ -1520,7 +1583,7 @@ private fun SubPanelModeSwitcherDock(
         )
         VakEditToolItem(
             icon = Lucide.Crop,
-            label = "Canvas",
+            label = "Crop",
             isSelected = activeTool == EditorTool.Canvas,
             showActiveDot = true,
             onClick = { onSelectTool(EditorTool.Canvas) }

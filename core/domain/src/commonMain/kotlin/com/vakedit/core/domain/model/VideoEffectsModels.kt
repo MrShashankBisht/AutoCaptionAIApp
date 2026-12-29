@@ -54,14 +54,24 @@ enum class BlendMode(val displayName: String) {
  * SDF Mask shapes for video clips and overlays (Screen 31).
  */
 @Serializable
-enum class MaskShape(val displayName: String) {
-    NONE("None"),
-    CIRCLE("Circle"),
-    RECTANGLE("Rectangle"),
-    LINEAR("Linear"),
-    MIRROR("Mirror"),
-    STAR("Star")
+enum class MaskShape(val displayName: String, val shaderId: Int) {
+    NONE("None", 0),
+    CUSTOM("Custom", 6),
+    LINEAR("Linear", 3),
+    MIRROR("Mirror", 4),
+    CIRCLE("Radial", 1),
+    RECTANGLE("Rectangle", 2),
+    HEART("Heart", 7),
+    STAR("Star", 5),
+    DIAMOND("Diamond", 8),
+    TRIANGLE("Triangle", 9)
 }
+
+@Serializable
+data class MaskPoint(
+    val xNorm: Float,
+    val yNorm: Float
+)
 
 @Serializable
 data class MaskKeyframe(
@@ -69,21 +79,44 @@ data class MaskKeyframe(
     val positionXNorm: Float = 0.5f,
     val positionYNorm: Float = 0.5f,
     val scale: Float = 1.0f,
+    val scaleX: Float = 1.0f,
+    val scaleY: Float = 1.0f,
     val rotationDeg: Float = 0f,
-    val feather: Float = 0.1f
+    val feather: Float = 0.08f,
+    val cornerRadius: Float = 0.08f,
+    val customPoints: List<MaskPoint> = emptyList()
 )
 
 @Serializable
 data class LayerMask(
     val shape: MaskShape = MaskShape.NONE,
-    val feather: Float = 0.1f,
+    val feather: Float = 0.08f,
     val scale: Float = 1.0f,
+    val scaleX: Float = 1.0f,
+    val scaleY: Float = 1.0f,
     val rotationDeg: Float = 0f,
     val positionXNorm: Float = 0.5f,
     val positionYNorm: Float = 0.5f,
+    val cornerRadius: Float = 0.08f,
     val invert: Boolean = false,
+    val customPoints: List<MaskPoint> = defaultCustomPoints(),
     val keyframes: List<MaskKeyframe> = emptyList()
-)
+) {
+    val isActive: Boolean
+        get() = shape != MaskShape.NONE
+
+    companion object {
+        const val MAX_CUSTOM_POINTS = 16
+        const val MIN_CUSTOM_POINTS = 3
+
+        fun defaultCustomPoints(): List<MaskPoint> = listOf(
+            MaskPoint(0.25f, 0.25f),
+            MaskPoint(0.75f, 0.25f),
+            MaskPoint(0.75f, 0.75f),
+            MaskPoint(0.25f, 0.75f)
+        )
+    }
+}
 
 @Serializable
 enum class ReverseAudioMode(val displayName: String) {

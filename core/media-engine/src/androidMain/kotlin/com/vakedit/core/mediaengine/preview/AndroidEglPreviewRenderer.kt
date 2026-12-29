@@ -27,8 +27,10 @@ import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.CaptionAnimationStyle
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.mediaengine.export.AndroidTextOverlayRenderer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.lut.AndroidMaskGlsl
 import com.vakedit.core.mediaengine.lut.CubeLutData
 import com.vakedit.core.mediaengine.lut.CubeLutParser
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
@@ -93,6 +95,7 @@ class AndroidEglPreviewRenderer(
     private var textProgram = 0
     private val textOverlayRenderer = context?.let { AndroidTextOverlayRenderer(it) }
     private val evaluateKeyframes = EvaluateKeyframesUseCase()
+    private val evaluateMaskUseCase = EvaluateMaskUseCase()
     private val overlayBitmaps = mutableMapOf<BitmapOverlayKey, Bitmap>()
     private val overlayTextures = mutableMapOf<BitmapOverlayKey, BitmapTexture>()
     private val parsedLuts = mutableMapOf<LutFilter, CubeLutData>()
@@ -543,47 +546,8 @@ class AndroidEglPreviewRenderer(
         return minOf(fadeIn, fadeOut)
     }
 
-    private fun evaluateMask(mask: LayerMask, timeMs: Long): LayerMask {
-        val keyframes = mask.keyframes.sortedBy { it.timeOffsetMs }
-        if (keyframes.isEmpty()) return mask
-        val first = keyframes.first()
-        val last = keyframes.last()
-        if (timeMs <= first.timeOffsetMs) {
-            return mask.copy(
-                positionXNorm = first.positionXNorm,
-                positionYNorm = first.positionYNorm,
-                scale = first.scale,
-                rotationDeg = first.rotationDeg,
-                feather = first.feather
-            )
-        }
-        if (timeMs >= last.timeOffsetMs) {
-            return mask.copy(
-                positionXNorm = last.positionXNorm,
-                positionYNorm = last.positionYNorm,
-                scale = last.scale,
-                rotationDeg = last.rotationDeg,
-                feather = last.feather
-            )
-        }
-        for (index in 0 until keyframes.lastIndex) {
-            val left = keyframes[index]
-            val right = keyframes[index + 1]
-            if (timeMs <= right.timeOffsetMs) {
-                val span = (right.timeOffsetMs - left.timeOffsetMs).coerceAtLeast(1L)
-                val fraction = ((timeMs - left.timeOffsetMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-                fun interpolate(a: Float, b: Float) = a + (b - a) * fraction
-                return mask.copy(
-                    positionXNorm = interpolate(left.positionXNorm, right.positionXNorm),
-                    positionYNorm = interpolate(left.positionYNorm, right.positionYNorm),
-                    scale = interpolate(left.scale, right.scale),
-                    rotationDeg = interpolate(left.rotationDeg, right.rotationDeg),
-                    feather = interpolate(left.feather, right.feather)
-                )
-            }
-        }
-        return mask
-    }
+    private fun evaluateMask(mask: LayerMask, timeMs: Long): LayerMask =
+        evaluateMaskUseCase.evaluate(mask, timeMs)
 
     private fun resolveEffectSettings(effects: List<VideoEffectInstance>): EffectSettings {
         fun intensity(type: VideoEffectType): Float =
@@ -705,9 +669,16 @@ class AndroidEglPreviewRenderer(
         val maskShapeLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskShape")
         val maskFeatherLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskFeather")
         val maskScaleLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskScale")
-        val maskPositionLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskPosition")
-        val maskRotationLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskRotation")
+        val maskScaleXyLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskScaleXY")
+        val maskPositionLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskPos")
+        val maskRotationLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskRot")
+        val maskCornerRadiusLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskCornerRadius")
+        val aspectScaleLocation = GLES20.glGetUniformLocation(textureProgram, "uAspectScale")
         val maskInvertLocation = GLES20.glGetUniformLocation(textureProgram, "uMaskInvert")
+        val customCountLocation = GLES20.glGetUniformLocation(textureProgram, "uCustomCount")
+        val customPackLocations = IntArray(8) { idx ->
+            GLES20.glGetUniformLocation(textureProgram, "uCustomPack$idx")
+        }
 
         vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(positionLocation)
@@ -823,16 +794,38 @@ class AndroidEglPreviewRenderer(
         GLES20.glUniform1f(spillSuppressionLocation, chromaKey.spillSuppression.coerceIn(0f, 1f))
         GLES20.glUniform1f(cornerRadiusLocation, cornerRadiusNorm.coerceIn(0f, 0.5f))
         val evaluatedMask = evaluateMask(mask, effectTimeMs)
-        GLES20.glUniform1f(maskShapeLocation, evaluatedMask.shape.ordinal.toFloat())
-        GLES20.glUniform1f(maskFeatherLocation, evaluatedMask.feather.coerceIn(0.0001f, 0.5f))
-        GLES20.glUniform1f(maskScaleLocation, evaluatedMask.scale.coerceIn(0.01f, 2f))
+        GLES20.glUniform1i(maskShapeLocation, evaluatedMask.shape.shaderId)
+        GLES20.glUniform1f(maskFeatherLocation, evaluatedMask.feather.coerceIn(0.002f, 0.5f))
+        GLES20.glUniform1f(maskScaleLocation, evaluatedMask.scale.coerceIn(0.1f, 3.0f))
+        GLES20.glUniform2f(
+            maskScaleXyLocation,
+            evaluatedMask.scaleX.coerceIn(0.1f, 3.0f),
+            evaluatedMask.scaleY.coerceIn(0.1f, 3.0f)
+        )
         GLES20.glUniform2f(
             maskPositionLocation,
             evaluatedMask.positionXNorm.coerceIn(0f, 1f),
             evaluatedMask.positionYNorm.coerceIn(0f, 1f)
         )
-        GLES20.glUniform1f(maskRotationLocation, evaluatedMask.rotationDeg)
-        GLES20.glUniform1f(maskInvertLocation, if (evaluatedMask.invert) 1f else 0f)
+        val maskRad = Math.toRadians(evaluatedMask.rotationDeg.toDouble())
+        GLES20.glUniform2f(maskRotationLocation, kotlin.math.cos(maskRad).toFloat(), kotlin.math.sin(maskRad).toFloat())
+        GLES20.glUniform1f(maskCornerRadiusLocation, evaluatedMask.cornerRadius.coerceIn(0f, 0.5f))
+        val quadAspect = AndroidMaskGlsl.aspectScaleFor(
+            (outputWidth * geometryScaleX).toInt().coerceAtLeast(1),
+            (outputHeight * geometryScaleY).toInt().coerceAtLeast(1)
+        )
+        GLES20.glUniform2f(aspectScaleLocation, quadAspect[0], quadAspect[1])
+        GLES20.glUniform1i(maskInvertLocation, if (evaluatedMask.invert) 1 else 0)
+        val customPts = evaluatedMask.customPoints.take(LayerMask.MAX_CUSTOM_POINTS)
+        GLES20.glUniform1i(customCountLocation, customPts.size)
+        val packedCustom = AndroidMaskGlsl.packCustomPoints(customPts)
+        for (i in 0 until 8) {
+            val loc = customPackLocations[i]
+            if (loc >= 0) {
+                val p = packedCustom[i]
+                GLES20.glUniform4f(loc, p[0], p[1], p[2], p[3])
+            }
+        }
         val shouldApplyLut = lutFilter != LutFilter.NONE && lutData != null && lutIntensity > 0.001f
         if (shouldApplyLut) {
             val lutTexture = getOrCreateLutTexture(lutFilter, checkNotNull(lutData))
@@ -1159,9 +1152,11 @@ class AndroidEglPreviewRenderer(
             uniform mat4 uTexMatrix;
             uniform mat4 uTransform;
             varying vec2 vTexCoord;
+            varying vec2 vScreenUv;
             void main() {
                 gl_Position = uTransform * aPosition;
                 vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
+                vScreenUv = vec2(aPosition.x * 0.5 + 0.5, 0.5 - aPosition.y * 0.5);
             }
             """.trimIndent()
         )
@@ -1207,13 +1202,9 @@ class AndroidEglPreviewRenderer(
             uniform float uLutSize;
             uniform float uLutIntensity;
             uniform float uUseLut;
-            uniform float uMaskShape;
-            uniform float uMaskFeather;
-            uniform float uMaskScale;
-            uniform vec2 uMaskPosition;
-            uniform float uMaskRotation;
-            uniform float uMaskInvert;
+            ${AndroidMaskGlsl.UNIFORMS_GLSL}
             varying vec2 vTexCoord;
+            varying vec2 vScreenUv;
             vec3 sampleLutAt(float r, float g, float b) {
                 vec2 uv = vec2(
                     (g * uLutSize + r + 0.5) / (uLutSize * uLutSize),
@@ -1238,31 +1229,7 @@ class AndroidEglPreviewRenderer(
                 vec3 upper = mix(mix(c001, c101, fraction.r), mix(c011, c111, fraction.r), fraction.g);
                 return mix(lower, upper, fraction.b);
             }
-            float evaluateMask(vec2 uv) {
-                if (uMaskShape < 0.5) return 1.0;
-                vec2 point = uv - uMaskPosition;
-                float angle = radians(uMaskRotation);
-                float cosine = cos(angle);
-                float sine = sin(angle);
-                point = mat2(cosine, -sine, sine, cosine) * point;
-                float radius = 0.5 * uMaskScale;
-                float alpha = 1.0;
-                if (uMaskShape < 1.5) {
-                    alpha = 1.0 - smoothstep(radius - uMaskFeather, radius + uMaskFeather, length(point));
-                } else if (uMaskShape < 2.5) {
-                    float edge = max(abs(point.x), abs(point.y));
-                    alpha = 1.0 - smoothstep(radius - uMaskFeather, radius + uMaskFeather, edge);
-                } else if (uMaskShape < 3.5) {
-                    alpha = 1.0 - smoothstep(-uMaskFeather, uMaskFeather, point.x);
-                } else if (uMaskShape < 4.5) {
-                    alpha = 1.0 - smoothstep(0.5 - uMaskFeather, 0.5 + uMaskFeather, abs(point.x));
-                } else {
-                    float radial = length(point);
-                    float starRadius = radius * (0.68 + 0.32 * cos(5.0 * atan(point.y, point.x)));
-                    alpha = 1.0 - smoothstep(starRadius - uMaskFeather, starRadius + uMaskFeather, radial);
-                }
-                return uMaskInvert > 0.5 ? 1.0 - alpha : alpha;
-            }
+            ${AndroidMaskGlsl.EVAL_MASK_GLSL}
             void main() {
                 vec2 sampleUv = vTexCoord;
                 if (uGlitch > 0.001) {
@@ -1347,7 +1314,7 @@ class AndroidEglPreviewRenderer(
                 if (uUseLut > 0.5) {
                     color = mix(color, applyLut(color), uLutIntensity);
                 }
-                float maskAlpha = evaluateMask(vTexCoord);
+                float maskAlpha = evalMask(vScreenUv);
                 float cornerAlpha = 1.0;
                 if (uCornerRadius > 0.001) {
                     vec2 roundedPoint = abs(vTexCoord - 0.5) - vec2(0.5 - uCornerRadius);

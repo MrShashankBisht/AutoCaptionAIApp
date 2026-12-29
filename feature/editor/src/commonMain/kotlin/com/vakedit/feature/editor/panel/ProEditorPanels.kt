@@ -47,8 +47,6 @@ import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.EffectCategory
 import com.vakedit.core.domain.model.HslBand
 import com.vakedit.core.domain.model.HslBandAdjustment
-import com.vakedit.core.domain.model.LayerMask
-import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.ProjectSnapshot
 import com.vakedit.core.domain.model.StabilizationConfig
@@ -194,59 +192,6 @@ fun TransitionsPanel(
                 size = VakEditPillSize.Compact,
                 onClick = { onSetTransition(clip.id, ClipTransition(), false) }
             )
-        }
-    }
-}
-
-@Composable
-fun MaskingPanel(
-    clip: VideoClip?,
-    onUpdateMask: (String, LayerMask) -> Unit,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    ProPanelContainer(title = "Masking & Feathering", onDone = onDone, modifier = modifier) {
-        if (clip == null) {
-            Text("Select a video clip", color = VakEditTheme.colors.textSecondary)
-            return@ProPanelContainer
-        }
-        val mask = clip.mask
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.horizontalScroll(rememberScrollState())
-        ) {
-            MaskShape.entries.forEach { shape ->
-                FilterChipPill(
-                    label = shape.displayName,
-                    selected = mask.shape == shape,
-                    onClick = { onUpdateMask(clip.id, mask.copy(shape = shape)) }
-                )
-            }
-        }
-        ProSlider(
-            label = "Feather",
-            value = mask.feather,
-            valueRange = 0.01f..0.45f,
-            valueLabel = "${(mask.feather * 100).roundToInt()}%",
-            onValueChange = { onUpdateMask(clip.id, mask.copy(feather = it)) }
-        )
-        ProSlider(
-            label = "Scale",
-            value = mask.scale,
-            valueRange = 0.25f..2.5f,
-            valueLabel = "${(mask.scale * 100).roundToInt()}%",
-            onValueChange = { onUpdateMask(clip.id, mask.copy(scale = it)) }
-        )
-        ProSlider(
-            label = "Rotation",
-            value = mask.rotationDeg,
-            valueRange = -180f..180f,
-            valueLabel = "${mask.rotationDeg.roundToInt()}°",
-            onValueChange = { onUpdateMask(clip.id, mask.copy(rotationDeg = it)) }
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Invert Mask", color = VakEditTheme.colors.textPrimary, style = VakEditTheme.typography.labelMedium)
-            Switch(checked = mask.invert, onCheckedChange = { onUpdateMask(clip.id, mask.copy(invert = it)) })
         }
     }
 }

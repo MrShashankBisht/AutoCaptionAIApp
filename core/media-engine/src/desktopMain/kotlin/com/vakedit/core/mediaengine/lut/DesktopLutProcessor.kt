@@ -1,6 +1,9 @@
 package com.vakedit.core.mediaengine.lut
 
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.MaskShape
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +19,8 @@ import kotlin.math.roundToInt
  */
 class DesktopLutProcessor(
     private val assetResolver: OfflineAssetResolver,
-    private val cubeLutParser: CubeLutParser = CubeLutParser()
+    private val cubeLutParser: CubeLutParser = CubeLutParser(),
+    private val evaluateMask: EvaluateMaskUseCase = EvaluateMaskUseCase()
 ) {
     private val mutex = Mutex()
     private val baseLutCache = mutableMapOf<LutFilter, CubeLutData>()
@@ -117,7 +121,9 @@ class DesktopLutProcessor(
         width: Int,
         height: Int,
         srcStride: Int,
-        lut: CubeLutData?
+        lut: CubeLutData?,
+        mask: LayerMask? = null,
+        maskTimeOffsetMs: Long = 0L
     ): Image {
         val bgra = ByteArray(width * height * 4)
         var dst = 0
@@ -135,8 +141,50 @@ class DesktopLutProcessor(
         if (lut != null) {
             applyLutInPlaceBgra(bgra, lut)
         }
-        val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val activeMask = mask?.takeIf { it.shape != MaskShape.NONE }?.let {
+            evaluateMask.evaluate(it, maskTimeOffsetMs)
+        }
+        if (activeMask != null) {
+            applyMaskInPlaceBgra(bgra, width, height, activeMask)
+        }
+        val alphaType = if (activeMask != null) ColorAlphaType.PREMUL else ColorAlphaType.OPAQUE
+        val info = ImageInfo(width, height, ColorType.BGRA_8888, alphaType)
         return Image.makeRaster(info, bgra, width * 4)
+    }
+
+    private fun applyMaskInPlaceBgra(
+        bgra: ByteArray,
+        width: Int,
+        height: Int,
+        mask: LayerMask
+    ) {
+        val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
+        val invW = 1f / width.coerceAtLeast(1).toFloat()
+        val invH = 1f / height.coerceAtLeast(1).toFloat()
+        var dst = 0
+        for (y in 0 until height) {
+            val v = (y + 0.5f) * invH
+            for (x in 0 until width) {
+                val u = (x + 0.5f) * invW
+                val ma = evaluateMask.evaluateMaskAlpha(mask, u, v, aspect)
+                if (ma <= 0.001f) {
+                    bgra[dst] = 0
+                    bgra[dst + 1] = 0
+                    bgra[dst + 2] = 0
+                    bgra[dst + 3] = 0
+                } else if (ma < 0.999f) {
+                    val b = ((bgra[dst].toInt() and 0xFF) * ma).roundToInt().coerceIn(0, 255)
+                    val g = ((bgra[dst + 1].toInt() and 0xFF) * ma).roundToInt().coerceIn(0, 255)
+                    val r = ((bgra[dst + 2].toInt() and 0xFF) * ma).roundToInt().coerceIn(0, 255)
+                    val a = (255f * ma).roundToInt().coerceIn(0, 255)
+                    bgra[dst] = b.toByte()
+                    bgra[dst + 1] = g.toByte()
+                    bgra[dst + 2] = r.toByte()
+                    bgra[dst + 3] = a.toByte()
+                }
+                dst += 4
+            }
+        }
     }
 
     private fun trilinear(

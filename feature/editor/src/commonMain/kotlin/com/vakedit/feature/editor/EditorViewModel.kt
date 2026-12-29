@@ -32,6 +32,7 @@ import com.vakedit.core.domain.model.KeyframeEasing
 import com.vakedit.core.domain.model.KeyframeTargetType
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.ProjectSnapshot
 import com.vakedit.core.domain.model.ProxyState
@@ -90,6 +91,7 @@ import com.vakedit.core.domain.repository.ProjectSnapshotRepository
 import com.vakedit.core.domain.repository.TextStyleRepository
 import com.vakedit.core.domain.usecase.BuildTextLayersFromTranscriptionUseCase
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.domain.usecase.ReorderClipsUseCase
 import com.vakedit.core.domain.usecase.SplitVideoClipUseCase
@@ -222,6 +224,7 @@ class EditorViewModel(
     private val updateTextLayer: UpdateTextLayerUseCase = UpdateTextLayerUseCase(),
     private val reorderClips: ReorderClipsUseCase = ReorderClipsUseCase(),
     val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase(),
+    val evaluateMask: EvaluateMaskUseCase = EvaluateMaskUseCase(),
     private val updateVideoOverlay: UpdateVideoOverlayUseCase = UpdateVideoOverlayUseCase(),
     private val applyEngineTimeline: ApplyEngineTimelineUseCase = ApplyEngineTimelineUseCase(),
     private val textStyleRepository: TextStyleRepository? = null,
@@ -3972,6 +3975,148 @@ class EditorViewModel(
         val proj = historyStore?.currentProject ?: return
         val updated = proj.videoOverlays.map { if (it.id == overlayId) it.copy(mask = mask) else it }
         commitProjectMutation(proj.copy(videoOverlays = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun previewActiveMask(mask: LayerMask) {
+        val store = historyStore ?: return
+        val proj = store.currentProject
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            if (overlay.isLocked) return
+            val synced = syncMaskKeyframeIfActive(
+                previous = overlay.mask,
+                next = mask,
+                offsetMs = activeMaskOffsetMsForOverlay(overlay)
+            )
+            val updated = proj.videoOverlays.map { if (it.id == overlay.id) it.copy(mask = synced) else it }
+            previewAndSync(proj.copy(videoOverlays = updated, updatedAtEpochMs = nowEpochMs()))
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) return
+        val synced = syncMaskKeyframeIfActive(
+            previous = clip.mask,
+            next = mask,
+            offsetMs = activeMaskOffsetMsForClip(clip)
+        )
+        val updated = proj.clips.map { if (it.id == clip.id) it.copy(mask = synced) else it }
+        previewAndSync(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun commitActiveMask() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        store.commit(current)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(current, busyLabel = null)
+    }
+
+    fun setActiveMask(mask: LayerMask) {
+        val proj = historyStore?.currentProject ?: return
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            if (overlay.isLocked) {
+                _uiState.update { it.copy(errorMessage = "Overlay is locked. Unlock it to edit.") }
+                return
+            }
+            val synced = syncMaskKeyframeIfActive(
+                previous = overlay.mask,
+                next = mask,
+                offsetMs = activeMaskOffsetMsForOverlay(overlay)
+            )
+            setOverlayMask(overlay.id, synced)
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Clip is locked. Unlock it to edit.") }
+            return
+        }
+        val synced = syncMaskKeyframeIfActive(
+            previous = clip.mask,
+            next = mask,
+            offsetMs = activeMaskOffsetMsForClip(clip)
+        )
+        setClipMask(clip.id, synced)
+    }
+
+    fun toggleMaskKeyframeAtPlayhead() {
+        val proj = historyStore?.currentProject ?: return
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            if (overlay.isLocked) return
+            val offsetMs = activeMaskOffsetMsForOverlay(overlay)
+            val evaluated = evaluateMask.evaluate(overlay.mask, offsetMs)
+            val hasAtPlayhead = evaluateMask.findNearestKeyframe(overlay.mask.keyframes, offsetMs) != null
+            val nextMask = if (hasAtPlayhead) {
+                evaluateMask.removeKeyframeAt(overlay.mask, offsetMs)
+            } else {
+                evaluateMask.upsertKeyframe(evaluated, offsetMs)
+            }
+            val updated = proj.videoOverlays.map { if (it.id == overlay.id) it.copy(mask = nextMask) else it }
+            commitProjectMutation(proj.copy(videoOverlays = updated, updatedAtEpochMs = nowEpochMs()))
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        if (clip.isLocked) return
+        val offsetMs = activeMaskOffsetMsForClip(clip)
+        val evaluated = evaluateMask.evaluate(clip.mask, offsetMs)
+        val hasAtPlayhead = evaluateMask.findNearestKeyframe(clip.mask.keyframes, offsetMs) != null
+        val nextMask = if (hasAtPlayhead) {
+            evaluateMask.removeKeyframeAt(clip.mask, offsetMs)
+        } else {
+            evaluateMask.upsertKeyframe(evaluated, offsetMs)
+        }
+        val updated = proj.clips.map { if (it.id == clip.id) it.copy(mask = nextMask) else it }
+        commitProjectMutation(proj.copy(clips = updated, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    fun jumpToPreviousMaskKeyframe() {
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            val offsetMs = activeMaskOffsetMsForOverlay(overlay)
+            val prev = evaluateMask.previousKeyframeTimeMs(overlay.mask.keyframes, offsetMs) ?: return
+            seekTo(overlay.timelineStartMs + prev)
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        val offsetMs = activeMaskOffsetMsForClip(clip)
+        val prev = evaluateMask.previousKeyframeTimeMs(clip.mask.keyframes, offsetMs) ?: return
+        seekTo(clip.timelineStartMs + prev)
+    }
+
+    fun jumpToNextMaskKeyframe() {
+        val overlay = _uiState.value.selectedOverlay
+        if (overlay != null) {
+            val offsetMs = activeMaskOffsetMsForOverlay(overlay)
+            val next = evaluateMask.nextKeyframeTimeMs(overlay.mask.keyframes, offsetMs) ?: return
+            seekTo(overlay.timelineStartMs + next)
+            return
+        }
+        val clip = _uiState.value.selectedClip ?: return
+        val offsetMs = activeMaskOffsetMsForClip(clip)
+        val next = evaluateMask.nextKeyframeTimeMs(clip.mask.keyframes, offsetMs) ?: return
+        seekTo(clip.timelineStartMs + next)
+    }
+
+    private fun activeMaskOffsetMsForClip(clip: VideoClip): Long {
+        val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+        return (playbackState.value.positionMs - clip.timelineStartMs).coerceIn(0L, effDur)
+    }
+
+    private fun activeMaskOffsetMsForOverlay(overlay: VideoOverlay): Long {
+        val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(overlay)
+        return (playbackState.value.positionMs - overlay.timelineStartMs).coerceIn(0L, effDur)
+    }
+
+    private fun syncMaskKeyframeIfActive(
+        previous: LayerMask,
+        next: LayerMask,
+        offsetMs: Long
+    ): LayerMask {
+        if (next.shape == MaskShape.NONE) return next.copy(keyframes = emptyList())
+        if (previous.keyframes.isEmpty() || next.keyframes != previous.keyframes) return next
+        return evaluateMask.upsertKeyframe(next, offsetMs)
     }
 
     fun insertFreezeFrame(durationMs: Long = 2_000L) {

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowDownToLine
 import com.composables.icons.lucide.ArrowUpToLine
 import com.composables.icons.lucide.AudioLines
+import com.composables.icons.lucide.CircleDot
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Diamond
 import com.composables.icons.lucide.Eye
@@ -96,6 +97,7 @@ fun VideoOverlayPanel(
     onApplyKeyframePreset: (KeyframeAnimationPreset) -> Unit,
     modifier: Modifier = Modifier,
     onToggleLock: ((String) -> Unit)? = null,
+    onOpenMask: (() -> Unit)? = null,
     onExtractOverlayAudio: (() -> Unit)? = null,
     onPreviewSpeedCurve: ((String, List<SpeedPoint>) -> Unit)? = null,
     onCommitSpeedCurve: ((String, List<SpeedPoint>) -> Unit)? = null,
@@ -222,6 +224,13 @@ fun VideoOverlayPanel(
                                         icon = if (selectedOverlay.isLocked) Lucide.Lock else Lucide.LockOpen,
                                         label = if (selectedOverlay.isLocked) "Unlock" else "Lock",
                                         onClick = { onToggleLock(selectedOverlay.id) }
+                                    )
+                                }
+                                if (onOpenMask != null) {
+                                    OverlayActionChip(
+                                        icon = Lucide.CircleDot,
+                                        label = "Mask",
+                                        onClick = onOpenMask
                                     )
                                 }
                             }
