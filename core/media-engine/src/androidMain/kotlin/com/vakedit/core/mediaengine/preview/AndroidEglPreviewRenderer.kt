@@ -13,7 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLUtils
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.view.Surface
 import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.TransitionType
@@ -82,6 +82,8 @@ class AndroidEglPreviewRenderer(
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "VakEdit-Preview-GL").apply { isDaemon = true }
         }.asCoroutineDispatcher()
+    private val frameCallbackThread = HandlerThread("VakEdit-SurfaceTexture-Callback").apply { start() }
+    private val frameCallbackHandler = Handler(frameCallbackThread.looper)
 
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -105,13 +107,16 @@ class AndroidEglPreviewRenderer(
         .asFloatBuffer()
         .apply {
             put(floatArrayOf(
-                -1f, -1f, 0f, 1f,
-                 1f, -1f, 1f, 1f,
-                -1f,  1f, 0f, 0f,
-                 1f,  1f, 1f, 0f
+                -1f, -1f, 0f, 0f,
+                 1f, -1f, 1f, 0f,
+                -1f,  1f, 0f, 1f,
+                 1f,  1f, 1f, 1f
             ))
             position(0)
         }
+    private val textVertexBuffer: FloatBuffer = ByteBuffer.allocateDirect(16 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
     private var initialized = false
     @Volatile
     private var released = false
@@ -222,8 +227,8 @@ class AndroidEglPreviewRenderer(
             surfaceTexture = surfaceTexture
         )
         surfaceTexture.setOnFrameAvailableListener(
-            { target.frameAvailable.set(true) },
-            Handler(Looper.getMainLooper())
+            { target.markFrameAvailable() },
+            frameCallbackHandler
         )
         decoderTargets[target.token] = target
         target
@@ -241,10 +246,13 @@ class AndroidEglPreviewRenderer(
 
     override suspend fun attachOutput(output: PreviewOutputHandle) = withContext(glDispatcher) {
         ensureInitialized()
-        check(output.id !in windowSurfaces) { "Output '${output.id}' is already attached" }
+        if (output.id in windowSurfaces) {
+            detachOutputInternal(output.id)
+        }
         val androidSurface = outputRegistry.find(output.id)
-            ?: error("No Android Surface registered for output '${output.id}'")
-        check(androidSurface.isValid) { "Output Surface '${output.id}' is no longer valid" }
+        if (androidSurface == null || !androidSurface.isValid) {
+            return@withContext
+        }
 
         val eglSurface = EGL14.eglCreateWindowSurface(
             display,
@@ -253,8 +261,8 @@ class AndroidEglPreviewRenderer(
             intArrayOf(EGL14.EGL_NONE),
             0
         )
-        check(eglSurface != EGL14.EGL_NO_SURFACE) {
-            "Unable to create EGL window surface for '${output.id}': ${eglError()}"
+        if (eglSurface == EGL14.EGL_NO_SURFACE) {
+            return@withContext
         }
         windowSurfaces[output.id] = eglSurface
         outputSizes[output.id] = output.widthPx to output.heightPx
@@ -262,13 +270,18 @@ class AndroidEglPreviewRenderer(
         GLES20.glViewport(0, 0, output.widthPx, output.heightPx)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        check(EGL14.eglSwapBuffers(display, eglSurface)) {
-            "Unable to present the initial EGL frame: ${eglError()}"
+        if (!EGL14.eglSwapBuffers(display, eglSurface)) {
+            detachOutputInternal(output.id)
+            return@withContext
         }
     }
 
     override suspend fun detachOutput(outputId: String) = withContext(glDispatcher) {
-        val eglSurface = windowSurfaces.remove(outputId) ?: return@withContext
+        detachOutputInternal(outputId)
+    }
+
+    private fun detachOutputInternal(outputId: String) {
+        val eglSurface = windowSurfaces.remove(outputId) ?: return
         outputSizes.remove(outputId)
         if (display != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(
@@ -526,6 +539,7 @@ class AndroidEglPreviewRenderer(
             initialized = false
             released = true
         }
+        frameCallbackThread.quitSafely()
         glDispatcher.close()
     }
 
@@ -836,6 +850,9 @@ class AndroidEglPreviewRenderer(
             GLES20.glUniform1f(lutIntensityLocation, lutIntensity.coerceIn(0f, 1f))
             GLES20.glUniform1f(useLutLocation, 1f)
         } else {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            GLES20.glUniform1i(lutSamplerLocation, 1)
             GLES20.glUniform1f(useLutLocation, 0f)
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -971,8 +988,8 @@ class AndroidEglPreviewRenderer(
         val texture = getOrCreateBitmapTexture(request.key, request.bitmap)
         val halfWidth = request.bitmap.width.toFloat() / outputWidth.coerceAtLeast(1)
         val halfHeight = request.bitmap.height.toFloat() / outputHeight.coerceAtLeast(1)
-        vertexBuffer.position(0)
-        vertexBuffer.put(
+        textVertexBuffer.position(0)
+        textVertexBuffer.put(
             floatArrayOf(
                 -halfWidth, -halfHeight, 0f, 1f,
                  halfWidth, -halfHeight, 1f, 1f,
@@ -980,7 +997,7 @@ class AndroidEglPreviewRenderer(
                  halfWidth,  halfHeight, 1f, 0f
             )
         )
-        vertexBuffer.position(0)
+        textVertexBuffer.position(0)
 
         GLES20.glUseProgram(textProgram)
         val positionLocation = GLES20.glGetAttribLocation(textProgram, "aPosition")
@@ -990,10 +1007,10 @@ class AndroidEglPreviewRenderer(
         val samplerLocation = GLES20.glGetUniformLocation(textProgram, "uTexture")
 
         GLES20.glEnableVertexAttribArray(positionLocation)
-        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
-        vertexBuffer.position(2)
+        GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, textVertexBuffer)
+        textVertexBuffer.position(2)
         GLES20.glEnableVertexAttribArray(texCoordLocation)
-        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+        GLES20.glVertexAttribPointer(texCoordLocation, 2, GLES20.GL_FLOAT, false, 16, textVertexBuffer)
 
         val transform = createTransformMatrix(
             request.transform.offsetXNorm,

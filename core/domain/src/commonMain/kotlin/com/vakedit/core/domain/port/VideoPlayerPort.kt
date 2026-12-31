@@ -17,6 +17,10 @@ interface VideoPlayerPort {
     /** True while a live video effect stack is being prepared and attached to the preview. */
     val isApplyingVideoEffects: StateFlow<Boolean>
 
+    /** True when the player's own renderer already applies main-clip transform/opacity. */
+    val handlesMainClipTransformInRenderer: Boolean
+        get() = false
+
     /** Binds or updates the playback timeline from the immutable [VideoProject] snapshot. */
     suspend fun loadProject(project: VideoProject)
 

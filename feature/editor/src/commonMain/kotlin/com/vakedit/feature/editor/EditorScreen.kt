@@ -1,6 +1,5 @@
 package com.vakedit.feature.editor
 
-import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -126,20 +124,16 @@ import com.vakedit.core.designsystem.component.VakEditToolItem
 import com.vakedit.core.designsystem.component.vakeditModalBlurBackdrop
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.domain.model.AspectRatio
-import com.vakedit.core.domain.model.AudioClip
-import com.vakedit.core.domain.model.AudioPanelTab
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.EditorTool
-import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeTargetType
 import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
-import com.vakedit.core.domain.model.TextStylePreset
+import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.VideoClip
-import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.PlaybackState
@@ -180,6 +174,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import androidx.compose.foundation.Image as ComposeImage
 
 /**
  * Full Video Editor Workspace.
@@ -466,25 +461,44 @@ fun EditorScreenContent(
                             val targetAspect = viewportAspect.coerceIn(0.45f, 1.85f)
                             val fittedWidth = minOf(maxWidth, maxHeight * targetAspect)
                             val fittedHeight = fittedWidth / targetAspect
+                            val hasCustomMainTransform =
+                                mainClipTransform.offsetXNorm != 0.5f ||
+                                    mainClipTransform.offsetYNorm != 0.5f ||
+                                    mainClipTransform.scale != 1f ||
+                                    mainClipTransform.rotationDeg != 0f ||
+                                    mainClipTransform.opacity != 1f
                             Box(
                                 modifier = Modifier
                                     .size(width = fittedWidth, height = fittedHeight)
-                                    .clip(shapes.md)
-                                    .background(colors.backgroundScrimDark)
+                                    .then(
+                                        if (project.clips.isEmpty()) {
+                                            Modifier
+                                                .clip(shapes.md)
+                                                .background(colors.backgroundScrimDark)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                     .onSizeChanged { viewportSize = it }
                             ) {
                                 playerSurface(
                                     videoPlayer,
                                     Modifier
                                         .fillMaxSize()
-                                        .graphicsLayer {
-                                            translationX = (mainClipTransform.offsetXNorm - 0.5f) * viewportSize.width
-                                            translationY = (mainClipTransform.offsetYNorm - 0.5f) * viewportSize.height
-                                            scaleX = mainClipTransform.scale
-                                            scaleY = mainClipTransform.scale
-                                            rotationZ = mainClipTransform.rotationDeg
-                                            alpha = mainClipTransform.opacity
-                                        }
+                                        .then(
+                                            if (hasCustomMainTransform && !videoPlayer.handlesMainClipTransformInRenderer) {
+                                                Modifier.graphicsLayer {
+                                                    translationX = (mainClipTransform.offsetXNorm - 0.5f) * viewportSize.width
+                                                    translationY = (mainClipTransform.offsetYNorm - 0.5f) * viewportSize.height
+                                                    scaleX = mainClipTransform.scale
+                                                    scaleY = mainClipTransform.scale
+                                                    rotationZ = mainClipTransform.rotationDeg
+                                                    alpha = mainClipTransform.opacity
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                 )
 
                                 PreviewOverlayGestureBox(

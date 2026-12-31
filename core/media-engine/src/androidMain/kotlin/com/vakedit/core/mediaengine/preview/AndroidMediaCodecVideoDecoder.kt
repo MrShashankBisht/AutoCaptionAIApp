@@ -15,12 +15,16 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -79,8 +83,18 @@ class AndroidMediaCodecVideoDecoderFactory(
                 selectedTrack to checkNotNull(selectedFormat)
             }
             val format = selected.second
-            val width = format.getInteger(MediaFormat.KEY_WIDTH).coerceAtLeast(1)
-            val height = format.getInteger(MediaFormat.KEY_HEIGHT).coerceAtLeast(1)
+            val rawWidth = format.getInteger(MediaFormat.KEY_WIDTH).coerceAtLeast(1)
+            val rawHeight = format.getInteger(MediaFormat.KEY_HEIGHT).coerceAtLeast(1)
+            val rotationDeg = if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                format.getInteger(MediaFormat.KEY_ROTATION)
+            } else {
+                0
+            }
+            val (width, height) = if (rotationDeg % 180 != 0) {
+                rawHeight to rawWidth
+            } else {
+                rawWidth to rawHeight
+            }
             val target = renderer.createDecoderTarget(width, height)
             return AndroidMediaCodecVideoDecoderSession(
                 extractor = extractor,
@@ -140,6 +154,11 @@ private class AndroidMediaCodecVideoDecoderSession(
     @Volatile
     private var released = false
     private var generation = 0L
+    private var targetSeekPositionUs = trimStartUs
+    private var lastDecodedPtsUs = Long.MIN_VALUE
+    private var lastRenderedWallNs = 0L
+    @Volatile
+    private var pauseAfterFirstFrame = false
     private val speedLock = Any()
     private var playbackSpeed = 1f
     private var speedAnchorPresentationTimeUs: Long? = null
@@ -176,8 +195,15 @@ private class AndroidMediaCodecVideoDecoderSession(
             check(prepared) { "Prepare the decoder before seeking" }
             val targetPositionUs = (trimStartUs + positionUs)
                 .coerceIn(trimStartUs, trimEndUs)
-            checkNotNull(codec).flush()
-            extractor.seekTo(targetPositionUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val isSmallForwardSeek = lastDecodedPtsUs != Long.MIN_VALUE &&
+                targetPositionUs >= lastDecodedPtsUs &&
+                (targetPositionUs - lastDecodedPtsUs) <= SMALL_FORWARD_SEEK_THRESHOLD_US
+            if (!isSmallForwardSeek) {
+                checkNotNull(codec).flush()
+                extractor.seekTo(targetPositionUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                lastDecodedPtsUs = Long.MIN_VALUE
+            }
+            targetSeekPositionUs = targetPositionUs
             synchronized(speedLock) {
                 speedAnchorPresentationTimeUs = null
                 speedAnchorTimeNs = 0L
@@ -186,6 +212,20 @@ private class AndroidMediaCodecVideoDecoderSession(
             }
             generation += 1L
             _latestFrame.value = null
+        }
+    }
+
+    override suspend fun primeFrame(timeoutMs: Long) {
+        if (released || !prepared) return
+        pauseAfterFirstFrame = true
+        try {
+            start()
+            withTimeoutOrNull(timeoutMs) {
+                latestFrame.filterNotNull().first()
+            }
+            stop()
+        } finally {
+            pauseAfterFirstFrame = false
         }
     }
 
@@ -266,37 +306,86 @@ private class AndroidMediaCodecVideoDecoderSession(
                 outputIndex >= 0 -> {
                     val isEndOfStream =
                         (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    val shouldRender = bufferInfo.size > 0 &&
-                        bufferInfo.presentationTimeUs >= trimStartUs &&
-                        bufferInfo.presentationTimeUs < trimEndUs
+                    val pts = bufferInfo.presentationTimeUs
+                    val isWithinClip = bufferInfo.size > 0 &&
+                        pts >= trimStartUs &&
+                        pts < trimEndUs
+                    val reachedTarget = pts >= targetSeekPositionUs ||
+                        (isEndOfStream && _latestFrame.value == null)
 
-                    if (shouldRender) {
-                        val presentationTimeNs = synchronized(speedLock) {
-                            if (speedAnchorPresentationTimeUs == null) {
-                                speedAnchorPresentationTimeUs = bufferInfo.presentationTimeUs
-                                speedAnchorTimeNs = System.nanoTime()
+                    if (isWithinClip && reachedTarget) {
+                        lastDecodedPtsUs = pts
+                        if (pauseAfterFirstFrame) {
+                            val seqBefore = target.frameSequence.value
+                            decoder.releaseOutputBuffer(outputIndex, true)
+                            withTimeoutOrNull(SURFACE_FRAME_TIMEOUT_MS) {
+                                target.frameSequence.first { it > seqBefore }
                             }
-                            val anchorPts = checkNotNull(speedAnchorPresentationTimeUs)
-                            val relativeUs =
-                                (bufferInfo.presentationTimeUs - anchorPts).coerceAtLeast(0L)
-                            val scheduledNs = speedAnchorTimeNs +
-                                (relativeUs * 1_000.0 / playbackSpeed).toLong()
-                            lastScheduledPresentationTimeUs = bufferInfo.presentationTimeUs
-                            lastScheduledTimeNs = scheduledNs
-                            scheduledNs
+                            _latestFrame.value = DecodedVideoFrame(
+                                token = target.token,
+                                presentationTimeUs = pts,
+                                width = width,
+                                height = height,
+                                generation = generation
+                            )
+                            outputEnded = true
+                        } else {
+                            synchronized(speedLock) {
+                                if (speedAnchorPresentationTimeUs == null) {
+                                    speedAnchorPresentationTimeUs = pts
+                                    speedAnchorTimeNs = System.nanoTime()
+                                }
+                            }
+                            var shouldRenderFrame = true
+                            while (currentCoroutineContext().isActive) {
+                                val scheduledNs = synchronized(speedLock) {
+                                    val anchorPts = checkNotNull(speedAnchorPresentationTimeUs)
+                                    val relativeUs = (pts - anchorPts).coerceAtLeast(0L)
+                                    val computedNs = speedAnchorTimeNs +
+                                        (relativeUs * 1_000.0 / playbackSpeed).toLong()
+                                    lastScheduledPresentationTimeUs = pts
+                                    lastScheduledTimeNs = computedNs
+                                    computedNs
+                                }
+                                val remainingNs = scheduledNs - System.nanoTime()
+                                if (remainingNs <= FRAME_PACING_TOLERANCE_NS) {
+                                    if (remainingNs < -MAX_FRAME_LAG_NS &&
+                                        !isEndOfStream &&
+                                        (System.nanoTime() - lastRenderedWallNs) < MAX_DROP_INTERVAL_NS
+                                    ) {
+                                        shouldRenderFrame = false
+                                    }
+                                    break
+                                }
+                                val sleepMs = (remainingNs / 1_000_000L).coerceIn(1L, MAX_PACING_SLEEP_MS)
+                                delay(sleepMs)
+                            }
+                            if (!currentCoroutineContext().isActive) {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                                break
+                            }
+                            if (shouldRenderFrame) {
+                                lastRenderedWallNs = System.nanoTime()
+                                // SurfaceTexture does not block on releaseOutputBuffer timestamps,
+                                // so decodeLoop paces frame release against the wall clock above.
+                                decoder.releaseOutputBuffer(outputIndex, true)
+                                _latestFrame.value = DecodedVideoFrame(
+                                    token = target.token,
+                                    presentationTimeUs = pts,
+                                    width = width,
+                                    height = height,
+                                    generation = generation
+                                )
+                            } else {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                            }
                         }
-                        decoder.releaseOutputBuffer(outputIndex, presentationTimeNs)
-                        _latestFrame.value = DecodedVideoFrame(
-                            token = target.token,
-                            presentationTimeUs = bufferInfo.presentationTimeUs,
-                            width = width,
-                            height = height,
-                            generation = generation
-                        )
                     } else {
                         decoder.releaseOutputBuffer(outputIndex, false)
                     }
-                    outputEnded = isEndOfStream
+                    if (!outputEnded) {
+                        outputEnded = isEndOfStream
+                    }
                 }
             }
         }
@@ -324,6 +413,12 @@ private class AndroidMediaCodecVideoDecoderSession(
 
     private companion object {
         const val INPUT_TIMEOUT_US = 10_000L
+        const val SMALL_FORWARD_SEEK_THRESHOLD_US = 400_000L
+        const val SURFACE_FRAME_TIMEOUT_MS = 200L
+        const val FRAME_PACING_TOLERANCE_NS = 2_000_000L
+        const val MAX_FRAME_LAG_NS = 100_000_000L
+        const val MAX_DROP_INTERVAL_NS = 40_000_000L
+        const val MAX_PACING_SLEEP_MS = 16L
     }
 }
 

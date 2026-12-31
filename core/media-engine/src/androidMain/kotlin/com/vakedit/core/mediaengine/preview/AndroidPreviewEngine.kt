@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
@@ -65,6 +65,7 @@ class AndroidPreviewEngine(
     private var clockAnchorNanos = 0L
     private var clockJob: Job? = null
     private val decoders = mutableMapOf<String, DecoderEntry>()
+    private val pendingSeekUs = AtomicLong(-1L)
     private var closed = false
 
     override suspend fun open(project: VideoProject) = mutex.withLock {
@@ -75,9 +76,9 @@ class AndroidPreviewEngine(
         this.project = project
         positionUs = 0L
         isPlaying = false
+        renderAt(positionUs, forceSeek = true)
         audioMixer.configure(project)
         audioMixer.seekTo(positionUs)
-        renderAt(positionUs, forceSeek = true)
     }
 
     override suspend fun updateProject(project: VideoProject) = mutex.withLock {
@@ -95,15 +96,23 @@ class AndroidPreviewEngine(
         }
         val durationUs = projectDurationUs(project)
         positionUs = positionUs.coerceAtMost(durationUs)
-        renderAt(positionUs, forceSeek = true)
+        val structureChanged = previousProject == null ||
+            previousProject.clips.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } !=
+            project.clips.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } ||
+            previousProject.videoOverlays.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } !=
+            project.videoOverlays.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) }
+        renderAt(positionUs, forceSeek = structureChanged)
         if (isPlaying) resetClockAnchor()
     }
 
     override suspend fun attachOutput(output: PreviewOutputHandle) = mutex.withLock {
-        check(!closed) { "Preview engine is closed" }
+        if (closed) return@withLock
         renderer.initialize()
         renderer.attachOutput(output)
-        project?.let { renderAt(positionUs, forceSeek = false) }
+        project?.let {
+            val needsPrime = decoders.values.any { entry -> entry.session.latestFrame.value == null }
+            renderAt(positionUs, forceSeek = needsPrime)
+        }
         Unit
     }
 
@@ -111,30 +120,40 @@ class AndroidPreviewEngine(
         if (!closed) renderer.detachOutput(outputId)
     }
 
-    override suspend fun seekTo(positionUs: Long) = mutex.withLock {
-        check(!closed) { "Preview engine is closed" }
-        val currentProject = project ?: run {
-            publishError(
-                PreviewEngineErrorCode.PROJECT_NOT_OPEN,
-                "Open a project before seeking.",
-                isRecoverable = true
-            )
-            return@withLock
+    override suspend fun seekTo(positionUs: Long) {
+        if (positionUs >= 0L) {
+            pendingSeekUs.set(positionUs)
         }
-        if (positionUs < 0L) {
-            publishError(
-                PreviewEngineErrorCode.INVALID_TIMELINE_POSITION,
-                "Timeline position cannot be negative.",
-                isRecoverable = true
-            )
-            return@withLock
-        }
+        mutex.withLock {
+            check(!closed) { "Preview engine is closed" }
+            val currentProject = project ?: run {
+                publishError(
+                    PreviewEngineErrorCode.PROJECT_NOT_OPEN,
+                    "Open a project before seeking.",
+                    isRecoverable = true
+                )
+                return@withLock
+            }
+            if (positionUs < 0L) {
+                publishError(
+                    PreviewEngineErrorCode.INVALID_TIMELINE_POSITION,
+                    "Timeline position cannot be negative.",
+                    isRecoverable = true
+                )
+                return@withLock
+            }
 
-        this.positionUs = positionUs.coerceAtMost(projectDurationUs(currentProject))
-        audioMixer.seekTo(this.positionUs)
-        renderAt(this.positionUs, forceSeek = true)
-        if (isPlaying) resetClockAnchor()
-        Unit
+            val latestTargetUs = pendingSeekUs.getAndSet(-1L)
+            if (latestTargetUs < 0L) return@withLock
+
+            this.positionUs = latestTargetUs.coerceAtMost(projectDurationUs(currentProject))
+            if (isPlaying) {
+                audioMixer.seekTo(this.positionUs)
+            }
+            renderAt(this.positionUs, forceSeek = true)
+            if (isPlaying) resetClockAnchor()
+            Unit
+        }
     }
 
     override fun play() {
@@ -355,12 +374,7 @@ class AndroidPreviewEngine(
     }
 
     private suspend fun primePausedFrame(session: VideoDecoderSession) {
-        session.start()
-        withTimeoutOrNull(FIRST_FRAME_TIMEOUT_MS) {
-            session.latestFrame.filterNotNull().first()
-        }
-        session.stop()
-        delay(FRAME_INTERVAL_MS)
+        session.primeFrame(FIRST_FRAME_TIMEOUT_MS)
     }
 
     private fun resolveClipSourceUri(clip: VideoClip): String {

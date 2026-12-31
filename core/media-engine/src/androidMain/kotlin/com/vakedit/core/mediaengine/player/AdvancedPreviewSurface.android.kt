@@ -3,6 +3,7 @@ package com.vakedit.core.mediaengine.player
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -11,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.mediaengine.preview.AndroidPreviewEngine
@@ -25,10 +27,11 @@ import java.util.UUID
  * The Surface is registered only while Android reports it as valid. Destroying this view detaches
  * the output but does not close the preview session or its decoder state.
  */
+@OptIn(UnstableApi::class)
 @Composable
 internal fun AdvancedPreviewSurface(
     engine: PreviewEngine,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val androidEngine = engine as? AndroidPreviewEngine
     if (androidEngine == null) {
@@ -44,14 +47,16 @@ internal fun AdvancedPreviewSurface(
             override fun surfaceCreated(holder: SurfaceHolder) {
                 androidEngine.registerOutputSurface(outputId, holder.surface)
                 val frame = holder.surfaceFrame
-                scope.launch {
-                    androidEngine.attachOutput(
-                        PreviewOutputHandle(
-                            id = outputId,
-                            widthPx = frame.width().coerceAtLeast(1),
-                            heightPx = frame.height().coerceAtLeast(1)
+                if (frame.width() > 0 && frame.height() > 0) {
+                    scope.launch {
+                        androidEngine.attachOutput(
+                            PreviewOutputHandle(
+                                id = outputId,
+                                widthPx = frame.width(),
+                                heightPx = frame.height()
+                            )
                         )
-                    )
+                    }
                 }
             }
 
@@ -61,15 +66,14 @@ internal fun AdvancedPreviewSurface(
                 width: Int,
                 height: Int
             ) {
-                if (!holder.surface.isValid) return
+                if (!holder.surface.isValid || width <= 0 || height <= 0) return
+                androidEngine.registerOutputSurface(outputId, holder.surface)
                 scope.launch {
-                    androidEngine.detachOutput(outputId)
-                    androidEngine.registerOutputSurface(outputId, holder.surface)
                     androidEngine.attachOutput(
                         PreviewOutputHandle(
                             id = outputId,
-                            widthPx = width.coerceAtLeast(1),
-                            heightPx = height.coerceAtLeast(1)
+                            widthPx = width,
+                            heightPx = height
                         )
                     )
                 }

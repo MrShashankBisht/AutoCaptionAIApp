@@ -25,6 +25,7 @@ class AndroidAdvancedVideoPlayer(
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
     override val isApplyingVideoEffects: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
+    override val handlesMainClipTransformInRenderer: Boolean = true
 
     init {
         scope.launch {
