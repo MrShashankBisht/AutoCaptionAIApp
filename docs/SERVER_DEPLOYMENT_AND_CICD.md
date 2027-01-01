@@ -9,35 +9,34 @@ VakEdit uses a **decoupled, hybrid architecture** across two GitHub repositories
 ## 1. GitFlow Promotion & Target Matrix
 
 ```text
-feature/* ─PR + CI─▶ development ──▶ VPS dev (103.158.239.152)       -> https://dev.vakedit.com
+feature/* ─PR + CI─▶ development ──▶ Web CD: VPS dev (103.158.239.152 -> https://dev.vakedit.com)       [Mobile CD: None]
                        │
                        ▼
-                     staging     ──▶ VPS staging (103.158.239.152)   -> https://staging.vakedit.com
-                       │
+                     staging     ──▶ Web CD: VPS staging (103.158.239.152 -> https://staging.vakedit.com)
+                       │             Mobile CD: Play Store Closed Testing (com.vakedit.app) + Auto Version Bump
                        ▼
-                      main       ──▶ AWS prod (ap-south-1)           -> https://vakedit.com
+                      main       ──▶ Web CD: AWS prod S3 + CloudFront (https://vakedit.com)              [Mobile CD: None]
 ```
 
-| Branch | Env | Web Deployment Target | API Deployment Target | Public URL |
+| Branch | Env | Web Frontend CD Target | Mobile App (Android) CD Target | Public Web URL |
 | :--- | :--- | :--- | :--- | :--- |
-| `development` | `dev` | VPS `/var/www/vakedit/dev/` (Nginx static) | VPS `~/deployments/vakedit-server/dev` (`127.0.0.1:8301`) | `https://dev.vakedit.com` |
-| `staging` | `staging` | VPS `/var/www/vakedit/staging/` (Nginx static) | VPS `~/deployments/vakedit-server/staging` (`127.0.0.1:8302`) | `https://staging.vakedit.com` |
-| `main` | `prod` | AWS S3 (`vakedit-server-prod-web-072337754012`) + CloudFront (`E2Z730P9BM1OI2`) | AWS ECS Fargate (`vakedit-server-prod-service`) + RDS (`ap-south-1`) | `https://vakedit.com` |
+| `development` | `dev` | VPS `/var/www/vakedit/dev/` (Nginx static) | **None** | `https://dev.vakedit.com` |
+| `staging` | `staging` | VPS `/var/www/vakedit/staging/` (Nginx static) | **Google Play Closed Testing (`alpha`) + Auto Version Bump** | `https://staging.vakedit.com` |
+| `main` | `prod` | AWS S3 (`vakedit-server-prod-web-072337754012`) + CloudFront (`E2Z730P9BM1OI2`) | **None** | `https://vakedit.com` |
 
 ---
 
 ## 2. Workflows in `AutoCaptionAIApp`
 
 1. **[`.github/workflows/_reusable-ci.yml`](../.github/workflows/_reusable-ci.yml)**:
-   - Runs KMP & Android unit tests (`:core:*`, `:feature:*`, `:composeApp`).
-   - Builds the Kotlin/Wasm production bundle (`./gradlew :composeApp:wasmJsBrowserDistribution`) and uploads artifact `vakedit-web-dist-<env>`.
-   - Builds Debug & Release APKs for `development`, `staging`, and `production`.
-2. **[`.github/workflows/_reusable-deploy.yml`](../.github/workflows/_reusable-deploy.yml)** (VPS Web Deploy for `development` & `staging`):
-   - Downloads `vakedit-web-dist-<env>`, unpacks it over multiplexed OpenSSH, and atomically updates `/var/www/vakedit/{dev,staging}/` via `rsync --delete`.
-   - Verifies live `https://<env>.vakedit.com/` (HTML), `/sw.js`, `/privacy-policy`, `/api/v1/info`, and `/actuator/health/readiness`.
-3. **[`.github/workflows/_reusable-aws-deploy.yml`](../.github/workflows/_reusable-aws-deploy.yml)** (AWS S3 + CloudFront Deploy for `main` / `prod`):
-   - Authenticates to AWS via GitHub OIDC (`vakedit-web-github-actions-deploy` role, no static keys).
-   - Syncs hashed `.wasm`/`.js`/asset files with `public, max-age=31536000, immutable`, uploads `index.html`, `sw.js`, `manifest.json` with `no-cache, no-store, must-revalidate`, invalidates CloudFront (`/*`), and verifies `https://vakedit.com`.
+   - Runs KMP & Android unit tests (`:core:*`, `:feature:*`, `:composeApp`) and `:server` / Docker / Nginx checks.
+   - Builds the Kotlin/Wasm production bundle (`vakedit-web-dist-<env>`) and 3-flavor Android APKs.
+2. **[`.github/workflows/_reusable-deploy.yml`](../.github/workflows/_reusable-deploy.yml)** (Web Frontend VPS Deploy for `development` & `staging`):
+   - Deploys `vakedit-web-dist-<env>` to VPS `/var/www/vakedit/{dev,staging}/` over OpenSSH and verifies live web & API endpoints.
+3. **[`.github/workflows/_reusable-aws-deploy.yml`](../.github/workflows/_reusable-aws-deploy.yml)** (Web Frontend AWS S3 + CloudFront Deploy for `main` / `prod`):
+   - Syncs `vakedit-web-dist-production` to S3 via GitHub OIDC, invalidates CloudFront (`/*`), and verifies `https://vakedit.com`.
+4. **[`.github/workflows/_reusable-play-closed-test.yml`](../.github/workflows/_reusable-play-closed-test.yml)** (Android Mobile CD — `staging` push only):
+   - Queries Play Console (`com.vakedit.app`) for the highest existing `versionCode`, auto-increments `versionCode` & patch `versionName` in `gradle.properties`, builds a signed `bundleProductionRelease` `.aab`, uploads it to Google Play Closed Testing (`alpha` / `vars.PLAY_CLOSED_TEST_TRACK`), and commits the bumped version (`[skip ci]`).
 
 ### Service Worker (`sw.js`) Routing Rule
 [`composeApp/src/wasmJsMain/resources/sw.js`](../composeApp/src/wasmJsMain/resources/sw.js) explicitly bypasses caching for dynamic backend and Whisper routes on the same origin:
