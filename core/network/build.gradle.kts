@@ -52,6 +52,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
+            implementation(libs.androidx.core.ktx)
+            implementation(libs.play.app.update.ktx)
         }
         val desktopMain by getting {
             dependencies {

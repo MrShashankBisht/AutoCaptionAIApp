@@ -32,11 +32,18 @@ class ProjectMapper(
         remoteId = existing?.remoteId,
         remoteVersion = existing?.remoteVersion,
         isDirty = isDirty,
-        lastSyncedAtEpochMs = existing?.lastSyncedAtEpochMs
+        lastSyncedAtEpochMs = existing?.lastSyncedAtEpochMs,
+        folderId = project.folderId.ifBlank { VideoProject.DEFAULT_FOLDER_ID },
+        deletedAtEpochMs = project.deletedAtEpochMs
     )
 
     fun toDomain(entity: ProjectEntity): VideoProject? =
-        runCatching { json.decodeFromString<VideoProject>(entity.projectJson) }.getOrNull()
+        runCatching { json.decodeFromString<VideoProject>(entity.projectJson) }
+            .getOrNull()
+            ?.copy(
+                folderId = entity.folderId.ifBlank { VideoProject.DEFAULT_FOLDER_ID },
+                deletedAtEpochMs = entity.deletedAtEpochMs
+            )
 
     fun toSyncMetadata(entity: ProjectEntity): ProjectSyncMetadata = ProjectSyncMetadata(
         projectId = entity.id,

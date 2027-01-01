@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vakedit-offline-v2';
+const CACHE_NAME = 'vakedit-offline-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -17,6 +17,12 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -30,7 +36,22 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (/^\/(api|actuator|oauth2|login\/oauth2|swagger-ui|v3\/api-docs|privacy(-policy)?(\.html)?|delete-account(\.html)?|account-deletion(\.html)?|whisper)(\/|$)/.test(url.pathname)) {
+  if (/^\/(api|actuator|oauth2|login\/oauth2|swagger-ui|v3\/api-docs|privacy(-policy)?(\.html)?|delete-account(\.html)?|account-deletion(\.html)?|whisper|app-update\.json)(\/|$)/.test(url.pathname)) {
+    return;
+  }
+
+  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
     return;
   }
 

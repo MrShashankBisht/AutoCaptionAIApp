@@ -22,5 +22,8 @@ data class ProjectEntity(
     val remoteVersion: Long? = null,
     @ColumnInfo(defaultValue = "1")
     val isDirty: Boolean = true,
-    val lastSyncedAtEpochMs: Long? = null
+    val lastSyncedAtEpochMs: Long? = null,
+    @ColumnInfo(defaultValue = "'default'")
+    val folderId: String = "default",
+    val deletedAtEpochMs: Long? = null
 )

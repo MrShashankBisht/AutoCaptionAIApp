@@ -1,7 +1,7 @@
 # VakEdit Offline KMP Video Editor — Architecture Contract
 
 > **Source of Truth:** This document governs all module boundaries, Kotlin Multiplatform `Port` contracts, bundled offline assets, and pixel-accurate Figma design tokens for Phases 2–6.
-> **Official Figma Design:** `Video-editor-app--Community-` (`fileKey = yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, Page `0:1 UI screens`, reference viewport `428 × 928 dp`).
+> **Official Figma Design:** `VakEdit — App Design - End-to-End Flow` (`fileKey = xzoaHTpDzLT5dDw0DNHg9B`, `node-id = 2:3`, Page `03 · VakEdit App Flow & Prototype`, reference viewport `393 × 852 dp`).
 
 ---
 
@@ -261,7 +261,7 @@ interface ProjectRepository {
 
 ## 4. Extracted Figma Design System Contract (`:core:designsystem`)
 
-All tokens below were extracted directly from the official VakEdit Figma file (`yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, frames `1..15`) and serve as the **pixel-exact specification** for Phase 3 (`:core:designsystem`).
+All tokens below correspond to the official VakEdit Figma file (`xzoaHTpDzLT5dDw0DNHg9B`, pages `02 · Component Library` `2:2` and `03 · VakEdit App Flow & Prototype` `2:3`, `393 × 852` frames) and serve as the **pixel-exact specification** for `:core:designsystem`.
 
 ### 4.1 Color Palette (`VakEditColors.kt`)
 

@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Pixel-exact color palette extracted from the official VakEdit Figma design
- * (`yl2nm92sudT1xJxSOIo9Gx`, Frames 1..15) per ADR-002.
+ * (`xzoaHTpDzLT5dDw0DNHg9B`, `VakEdit — App Design - End-to-End Flow`).
  */
 @Immutable
 data class VakEditColorScheme(
@@ -38,7 +38,8 @@ data class VakEditColorScheme(
     val destructiveRed: Color = VakEditColors.DestructiveRed,
     val destructiveTint: Color = VakEditColors.DestructiveTint,
     val badgeScrim: Color = VakEditColors.BadgeScrim,
-    val statusIndicatorGreen: Color = VakEditColors.StatusIndicatorGreen
+    val statusIndicatorGreen: Color = VakEditColors.StatusIndicatorGreen,
+    val statusIndicatorAmber: Color = VakEditColors.StatusIndicatorAmber
 )
 
 object VakEditColors {
@@ -94,6 +95,7 @@ object VakEditColors {
     val DestructiveTint = Color(0xFFFFE5E5)
     val BadgeScrim = Color(0x80000000) // #000000 at 50%
     val StatusIndicatorGreen = Color(0xFF34C759)
+    val StatusIndicatorAmber = Color(0xFFFFB020)
 
     // Frame 15 Text Color Swatches
     val TextColorSwatches: List<Color> = listOf(

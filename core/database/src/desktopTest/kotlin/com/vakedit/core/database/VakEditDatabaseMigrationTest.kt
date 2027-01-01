@@ -57,7 +57,11 @@ class VakEditDatabaseMigrationTest {
         }
 
         val db = Room.databaseBuilder<VakEditDatabase>(name = tempFile.absolutePath)
-            .addMigrations(VakEditDatabase.MIGRATION_1_2, VakEditDatabase.MIGRATION_2_3)
+            .addMigrations(
+                VakEditDatabase.MIGRATION_1_2,
+                VakEditDatabase.MIGRATION_2_3,
+                VakEditDatabase.MIGRATION_3_4
+            )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
             .build()
@@ -66,7 +70,19 @@ class VakEditDatabaseMigrationTest {
             val migrated = db.projectDao().getById("p1")
             assertNotNull(migrated)
             assertEquals("Legacy Project", migrated.title)
+            assertEquals("default", migrated.folderId)
+            assertTrue(migrated.deletedAtEpochMs == null)
             assertTrue(migrated.isDirty)
+
+            db.projectFolderDao().upsert(
+                com.vakedit.core.database.entity.ProjectFolderEntity(
+                    id = "reels",
+                    name = "Reels",
+                    createdAtEpochMs = 4000L,
+                    isSystem = false
+                )
+            )
+            assertNotNull(db.projectFolderDao().getById("reels"))
 
             db.savedTextStyleDao().upsert(
                 SavedTextStyleEntity(

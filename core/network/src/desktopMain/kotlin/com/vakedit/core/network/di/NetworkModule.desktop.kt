@@ -5,6 +5,8 @@ import com.vakedit.core.domain.port.GoogleSignInPort
 import com.vakedit.core.domain.port.NetworkConnectivityPort
 import com.vakedit.core.network.auth.GoogleOAuthCallbackBus
 import com.vakedit.core.network.auth.TokenStorage
+import com.vakedit.core.network.update.DesktopPlatformUpdateDelegate
+import com.vakedit.core.network.update.PlatformUpdateDelegate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -160,4 +162,5 @@ actual val platformNetworkModule: Module = module {
     single<TokenStorage> { DesktopFileTokenStorage() }
     single<GoogleSignInPort> { DesktopGoogleSignInLauncher(get()) }
     single<NetworkConnectivityPort> { DesktopNetworkConnectivityMonitor() }
+    single<PlatformUpdateDelegate> { DesktopPlatformUpdateDelegate() }
 }

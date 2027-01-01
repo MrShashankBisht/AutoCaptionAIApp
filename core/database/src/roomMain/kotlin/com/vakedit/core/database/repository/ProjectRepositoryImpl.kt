@@ -35,6 +35,11 @@ class ProjectRepositoryImpl(
             entities.mapNotNull(mapper::toDomain)
         }
 
+    override fun observeTrashedProjects(): Flow<List<VideoProject>> =
+        projectDao.observeTrashed().map { entities ->
+            entities.mapNotNull(mapper::toDomain)
+        }
+
     override suspend fun getProjectById(id: String): VideoProject? =
         projectDao.getById(id)?.let(mapper::toDomain)
 
@@ -70,6 +75,50 @@ class ProjectRepositoryImpl(
 
     override suspend fun deleteProject(id: String) {
         projectDao.deleteById(id)
+    }
+
+    override suspend fun moveToTrash(id: String) {
+        val existing = getProjectById(id) ?: return
+        if (existing.deletedAtEpochMs != null) return
+        saveProject(existing.copy(deletedAtEpochMs = nowEpochMs()))
+    }
+
+    override suspend fun moveProjectsToTrash(ids: List<String>) {
+        val now = nowEpochMs()
+        ids.forEach { id ->
+            val existing = getProjectById(id) ?: return@forEach
+            if (existing.deletedAtEpochMs == null) {
+                saveProject(existing.copy(deletedAtEpochMs = now))
+            }
+        }
+    }
+
+    override suspend fun restoreFromTrash(id: String) {
+        val existing = getProjectById(id) ?: return
+        if (existing.deletedAtEpochMs == null) return
+        saveProject(existing.copy(deletedAtEpochMs = null, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    override suspend fun emptyTrash() {
+        projectDao.deleteAllTrashed()
+    }
+
+    override suspend fun moveProjectToFolder(id: String, folderId: String) {
+        val targetFolder = folderId.trim().ifBlank { VideoProject.DEFAULT_FOLDER_ID }
+        val existing = getProjectById(id) ?: return
+        if (existing.folderId == targetFolder) return
+        saveProject(existing.copy(folderId = targetFolder, updatedAtEpochMs = nowEpochMs()))
+    }
+
+    override suspend fun moveProjectsToFolder(ids: List<String>, folderId: String) {
+        val targetFolder = folderId.trim().ifBlank { VideoProject.DEFAULT_FOLDER_ID }
+        val now = nowEpochMs()
+        ids.forEach { id ->
+            val existing = getProjectById(id) ?: return@forEach
+            if (existing.folderId != targetFolder) {
+                saveProject(existing.copy(folderId = targetFolder, updatedAtEpochMs = now))
+            }
+        }
     }
 
     override suspend fun seedDemoProjectIfEmpty() {

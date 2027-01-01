@@ -50,19 +50,6 @@ jobs:
             :composeApp:desktopTest :composeApp:testDevelopmentDebugUnitTest \
             --no-daemon
 
-      - name: Build Kotlin/Wasm browser distribution
-        run: |
-          ./gradlew :composeApp:wasmJsBrowserDistribution --no-daemon
-          test -f composeApp/build/dist/wasmJs/productionExecutable/index.html
-          tar -czf web-dist.tar.gz -C composeApp/build/dist/wasmJs/productionExecutable .
-
-      - name: Upload Kotlin/Wasm web-dist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: vakedit-web-dist-${{ inputs.target_env }}
-          path: web-dist.tar.gz
-          retention-days: 7
-
       - name: Build Debug & Release Android APKs for all 3 flavors
         run: |
           ./gradlew \
@@ -73,6 +60,110 @@ jobs:
             :composeApp:assembleStagingRelease \
             :composeApp:assembleProductionRelease \
             --no-daemon
+
+      - name: Build Kotlin/Wasm browser distribution and stamp app-update.json
+        env:
+          TARGET_ENV: ${{ inputs.target_env }}
+        run: |
+          ./gradlew :composeApp:wasmJsBrowserDistribution --no-daemon
+          DIST_DIR="composeApp/build/dist/wasmJs/productionExecutable"
+          test -f "${DIST_DIR}/index.html"
+
+          VER_NAME="$(grep -E '^vakedit\.versionName=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          VER_CODE="$(grep -E '^vakedit\.versionCode=' gradle.properties | cut -d= -f2 | tr -d '\r')"
+          VER_NAME="${VER_NAME:-1.0.0}"
+          VER_CODE="${VER_CODE:-1}"
+
+          file_sha() {
+            local f="$1"
+            if [[ -f "$f" ]]; then sha256sum "$f" | awk '{print $1}'; else echo ""; fi
+          }
+          file_size() {
+            local f="$1"
+            if [[ -f "$f" ]]; then wc -c < "$f" | tr -d ' '; else echo "null"; fi
+          }
+
+          PROD_APK="$(find composeApp/build/outputs/apk/production/release -name '*.apk' 2>/dev/null | head -n1 || true)"
+          DEV_APK="$(find composeApp/build/outputs/apk/development/release -name '*.apk' 2>/dev/null | head -n1 || true)"
+          STG_APK="$(find composeApp/build/outputs/apk/staging/release -name '*.apk' 2>/dev/null | head -n1 || true)"
+
+          PROD_SHA="$(file_sha "${PROD_APK}")"
+          DEV_SHA="$(file_sha "${DEV_APK}")"
+          STG_SHA="$(file_sha "${STG_APK}")"
+          PROD_SIZE="$(file_size "${PROD_APK}")"
+          DEV_SIZE="$(file_size "${DEV_APK}")"
+          STG_SIZE="$(file_size "${STG_APK}")"
+
+          cat > "${DIST_DIR}/app-update.json" <<EOF
+          {
+            "schemaVersion": 1,
+            "environment": "${TARGET_ENV}",
+            "android": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit ${VER_NAME} (${TARGET_ENV})"],
+              "downloadUrl": "https://github.com/${{ github.repository }}/releases/latest",
+              "storeUrl": "https://play.google.com/store/apps/details?id=com.vakedit.app",
+              "sha256": $(if [[ -n "$PROD_SHA" ]]; then echo "\"${PROD_SHA}\""; else echo "null"; fi),
+              "fileSizeBytes": ${PROD_SIZE}
+            },
+            "androidDev": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit Development ${VER_NAME}"],
+              "downloadUrl": "https://github.com/${{ github.repository }}/releases/latest",
+              "sha256": $(if [[ -n "$DEV_SHA" ]]; then echo "\"${DEV_SHA}\""; else echo "null"; fi),
+              "fileSizeBytes": ${DEV_SIZE}
+            },
+            "androidStaging": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit Staging ${VER_NAME}"],
+              "downloadUrl": "https://github.com/${{ github.repository }}/releases/latest",
+              "sha256": $(if [[ -n "$STG_SHA" ]]; then echo "\"${STG_SHA}\""; else echo "null"; fi),
+              "fileSizeBytes": ${STG_SIZE}
+            },
+            "desktop": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit Desktop ${VER_NAME}"],
+              "downloadUrl": "https://github.com/${{ github.repository }}/releases/latest",
+              "storeUrl": "https://github.com/${{ github.repository }}/releases/latest"
+            },
+            "ios": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit iOS ${VER_NAME}"],
+              "storeUrl": "https://apps.apple.com/app/vakedit/id0000000000"
+            },
+            "web": {
+              "latestVersionName": "${VER_NAME}",
+              "latestVersionCode": ${VER_CODE},
+              "minSupportedVersionCode": 1,
+              "mandatory": false,
+              "releaseNotes": ["VakEdit Web ${VER_NAME}"]
+            }
+          }
+          EOF
+
+          tar -czf web-dist.tar.gz -C "${DIST_DIR}" .
+
+      - name: Upload Kotlin/Wasm web-dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vakedit-web-dist-${{ inputs.target_env }}
+          path: web-dist.tar.gz
+          retention-days: 7
 
       - name: Upload 3-flavor Android APKs
         uses: actions/upload-artifact@v4

@@ -95,6 +95,8 @@ jobs:
           grep -qi "VakEdit" <<<"${HOME_HTML}"
           SW_JS="$(curl -fsS --max-time 15 "${PUBLIC_URL}/sw.js")"
           grep -q "whisper" <<<"${SW_JS}"
+          UPDATE_JSON="$(curl -fsS --max-time 15 "${PUBLIC_URL}/app-update.json")"
+          grep -q '"schemaVersion"' <<<"${UPDATE_JSON}"
           PRIVACY_HTML="$(curl -fsS --max-time 15 "${PUBLIC_URL}/privacy-policy")"
           grep -q "VakEdit Privacy Policy" <<<"${PRIVACY_HTML}"
           DELETE_HTML="$(curl -fsS --max-time 15 "${PUBLIC_URL}/delete-account.html")"

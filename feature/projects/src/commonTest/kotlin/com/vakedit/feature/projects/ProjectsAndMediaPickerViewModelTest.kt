@@ -1,12 +1,22 @@
 package com.vakedit.feature.projects
 
 import com.vakedit.core.domain.model.AppEnvironmentConfig
+import com.vakedit.core.domain.model.AppPreferences
+import com.vakedit.core.domain.model.AppUpdateReleaseInfo
+import com.vakedit.core.domain.model.AppUpdateState
+import com.vakedit.core.domain.model.AppUpdateStatus
+import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.AuthSession
 import com.vakedit.core.domain.model.CloudSyncSummary
 import com.vakedit.core.domain.model.CloudUserProfile
+import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.OAuthProvider
+import com.vakedit.core.domain.model.ProjectFolder
+import com.vakedit.core.domain.model.UpdateDeliveryChannel
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.port.AppPreferencesPort
+import com.vakedit.core.domain.port.AppUpdatePort
 import com.vakedit.core.domain.port.AutoSyncStatus
 import com.vakedit.core.domain.port.CloudAuthPort
 import com.vakedit.core.domain.port.CloudSyncPort
@@ -19,6 +29,7 @@ import com.vakedit.core.domain.port.LocalMediaAlbum
 import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.MediaPickerPort
 import com.vakedit.core.domain.port.MediaType
+import com.vakedit.core.domain.repository.ProjectFolderRepository
 import com.vakedit.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -311,6 +322,170 @@ class ProjectsAndMediaPickerViewModelTest {
         assertTrue(failVm.uiState.value.showAccountDialog)
     }
 
+    @Test
+    fun projectsViewModel_supportsFoldersMoveMultiSelectAndTrashRestore() = runTest {
+        val repo = InMemoryProjectRepository()
+        val folderRepo = FakeProjectFolderRepository()
+        val prefs = FakeAppPreferencesPort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            projectFolderRepository = folderRepo,
+            appPreferencesPort = prefs
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("Default", "Imported"), vm.uiState.value.folders.map { it.name })
+        assertEquals(1, vm.uiState.value.projects.size)
+        val demo = vm.uiState.value.projects.first()
+
+        // Create custom folder & move project via multi-select
+        vm.createFolder("Client Reels")
+        advanceUntilIdle()
+        val customFolder = vm.uiState.value.folders.first { it.name == "Client Reels" }
+        vm.toggleMultiSelectMode()
+        vm.toggleProjectSelection(demo.id)
+        vm.requestMoveProjectsToFolder(vm.uiState.value.selectedProjectIds.toList())
+        vm.confirmMoveProjectsToFolder(customFolder.id)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isMultiSelectMode)
+        assertEquals(customFolder.id, vm.uiState.value.projects.first().folderId)
+        vm.selectFolder(customFolder.id)
+        assertEquals(1, vm.uiState.value.filteredProjects.size)
+
+        // Rename & delete custom folder -> projects return to Default (if repo reassigns) or UI deselects folder
+        vm.requestRenameFolder(customFolder)
+        vm.confirmRenameFolder("Reels Archive")
+        advanceUntilIdle()
+        val renamed = vm.uiState.value.folders.first { it.id == customFolder.id }
+        assertEquals("Reels Archive", renamed.name)
+
+        vm.requestDeleteFolder(renamed)
+        vm.confirmDeleteFolder()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.selectedFolderId)
+        assertFalse(vm.uiState.value.folders.any { it.id == customFolder.id })
+
+        // Move to Trash -> appears in trashedProjects -> Restore -> returns to active projects
+        val activeDemo = vm.uiState.value.projects.first()
+        vm.requestDelete(activeDemo)
+        vm.confirmDelete()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.projects.isEmpty())
+        assertEquals(1, vm.uiState.value.trashedProjects.size)
+
+        vm.restoreFromTrash(activeDemo.id)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.projects.size)
+        assertTrue(vm.uiState.value.trashedProjects.isEmpty())
+
+        // Empty Trash permanently deletes trashed projects
+        vm.requestDelete(vm.uiState.value.projects.first())
+        vm.confirmDelete()
+        advanceUntilIdle()
+        vm.requestEmptyTrash()
+        vm.confirmEmptyTrash()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.trashedProjects.isEmpty())
+    }
+
+    @Test
+    fun appPreferences_persistsOnboardingSeenAndDashboardSettings() = runTest {
+        val repo = InMemoryProjectRepository()
+        val prefs = FakeAppPreferencesPort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            appPreferencesPort = prefs
+        )
+        advanceUntilIdle()
+
+        assertFalse(prefs.preferences.value.hasSeenOnboarding)
+        prefs.markOnboardingSeen()
+        assertTrue(prefs.preferences.value.hasSeenOnboarding)
+
+        vm.dismissHomeBanner()
+        vm.toggleGridMode()
+        vm.cycleDefaultAspectRatio()
+        vm.setAutoSaveEnabled(false)
+        vm.setMagneticSnapDefault(false)
+        advanceUntilIdle()
+
+        val updated = prefs.preferences.value
+        assertTrue(updated.isHomeBannerDismissed)
+        assertTrue(updated.isProjectGridMode)
+        assertEquals(AspectRatio.RATIO_16_9, updated.defaultAspectRatio)
+        assertFalse(updated.autoSaveEnabled)
+        assertFalse(updated.magneticSnapDefault)
+    }
+
+    @Test
+    fun mediaPickerViewModel_respectsTargetFolderAndTemplatePreset() = runTest {
+        val repo = InMemoryProjectRepository()
+        val picker = FakeMediaPicker()
+        val tpl = DiscoverAndTutorialsCatalog.Templates.first()
+        val vm = MediaPickerViewModel(
+            mediaPicker = picker,
+            frameExtractor = FakeFrameExtractor(),
+            projectRepository = repo,
+            nowEpochMs = { 1_700_000_000_000L }
+        )
+        advanceUntilIdle()
+
+        var createdId: String? = null
+        vm.createProjectWithBundledDemoClip(
+            targetFolderId = ProjectFolder.IMPORTED_ID,
+            templateId = tpl.id,
+            onProjectCreated = { createdId = it }
+        )
+        advanceUntilIdle()
+
+        assertNotNull(createdId)
+        val saved = repo.getProjectById(createdId!!)
+        assertNotNull(saved)
+        assertEquals(ProjectFolder.IMPORTED_ID, saved.folderId)
+        assertEquals(tpl.title, saved.title)
+        assertEquals(tpl.lutFilter, saved.clips.first().lutFilter)
+        assertEquals(1, saved.textLayers.size)
+        assertTrue(saved.clips.first().lutFilter != LutFilter.NONE || tpl.lutFilter == LutFilter.NONE)
+    }
+
+    @Test
+    fun projectsViewModel_checksForUpdatesTriggersInstallAndPersistsAutoCheck() = runTest {
+        val repo = InMemoryProjectRepository()
+        val prefs = FakeAppPreferencesPort()
+        val updatePort = FakeAppUpdatePort()
+        val vm = ProjectsViewModel(
+            projectRepository = repo,
+            frameExtractor = FakeFrameExtractor(),
+            appPreferencesPort = prefs,
+            appUpdatePort = updatePort
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.preferences.autoCheckUpdates)
+        vm.setAutoCheckUpdates(false)
+        advanceUntilIdle()
+        assertFalse(prefs.preferences.value.autoCheckUpdates)
+
+        vm.checkForUpdates(manual = true)
+        advanceUntilIdle()
+        val available = vm.uiState.value.updateState.status as? AppUpdateStatus.UpdateAvailable
+        assertNotNull(available)
+        assertEquals("2.1.0", available.release.latestVersionName)
+        assertTrue(vm.uiState.value.updateState.isModalVisible)
+
+        vm.startOrContinueUpdate()
+        advanceUntilIdle()
+        assertEquals(1, updatePort.startCalls)
+        assertTrue(vm.uiState.value.updateState.status is AppUpdateStatus.ReadyToInstall)
+
+        vm.completeAppUpdate()
+        advanceUntilIdle()
+        assertEquals(1, updatePort.completeCalls)
+    }
+
     private class FakeGoogleSignInPort : GoogleSignInPort {
         private val _tickets = Channel<Result<String>>(Channel.BUFFERED)
         override val authCallbackTickets: Flow<Result<String>> = _tickets.receiveAsFlow()
@@ -413,10 +588,124 @@ class ProjectsAndMediaPickerViewModelTest {
         }
     }
 
+    private class FakeAppUpdatePort : AppUpdatePort {
+        override val updateState = MutableStateFlow(AppUpdateState())
+        var startCalls = 0
+        var completeCalls = 0
+
+        private val sampleRelease = AppUpdateReleaseInfo(
+            latestVersionName = "2.1.0",
+            latestVersionCode = 21L,
+            releaseNotes = listOf("Improved timeline scrub", "Auto-update pipeline"),
+            downloadUrl = "https://vakedit.com/app-update.apk",
+            channel = UpdateDeliveryChannel.DIRECT_APK
+        )
+
+        override suspend fun checkForUpdates(manual: Boolean): Result<AppUpdateStatus> {
+            val status = AppUpdateStatus.UpdateAvailable(release = sampleRelease, isMandatory = false)
+            updateState.value = updateState.value.copy(status = status, isModalVisible = true)
+            return Result.success(status)
+        }
+
+        override suspend fun startOrContinueUpdate(): Result<Unit> {
+            startCalls++
+            updateState.value = updateState.value.copy(
+                status = AppUpdateStatus.ReadyToInstall(release = sampleRelease, localPackagePath = "/tmp/up.apk")
+            )
+            return Result.success(Unit)
+        }
+
+        override suspend fun completeUpdate(): Result<Unit> {
+            completeCalls++
+            updateState.value = updateState.value.copy(status = AppUpdateStatus.Installing(sampleRelease))
+            return Result.success(Unit)
+        }
+
+        override fun dismissUpdatePrompt(skipThisVersion: Boolean) {
+            updateState.value = updateState.value.copy(isModalVisible = false, isBannerDismissed = skipThisVersion)
+        }
+
+        override fun openUpdatePrompt() {
+            updateState.value = updateState.value.copy(isModalVisible = true)
+        }
+
+        override fun clearError() {
+            updateState.value = updateState.value.copy(status = AppUpdateStatus.Idle, isModalVisible = false)
+        }
+    }
+
+    private class FakeAppPreferencesPort : AppPreferencesPort {
+        override val preferences = MutableStateFlow(AppPreferences())
+        override suspend fun markOnboardingSeen() {
+            preferences.value = preferences.value.copy(hasSeenOnboarding = true)
+        }
+
+        override suspend fun setDefaultAspectRatio(aspectRatio: AspectRatio) {
+            preferences.value = preferences.value.copy(defaultAspectRatio = aspectRatio)
+        }
+
+        override suspend fun setAutoSaveEnabled(enabled: Boolean) {
+            preferences.value = preferences.value.copy(autoSaveEnabled = enabled)
+        }
+
+        override suspend fun setMagneticSnapDefault(enabled: Boolean) {
+            preferences.value = preferences.value.copy(magneticSnapDefault = enabled)
+        }
+
+        override suspend fun setHomeBannerDismissed(dismissed: Boolean) {
+            preferences.value = preferences.value.copy(isHomeBannerDismissed = dismissed)
+        }
+
+        override suspend fun setProjectGridMode(isGrid: Boolean) {
+            preferences.value = preferences.value.copy(isProjectGridMode = isGrid)
+        }
+
+        override suspend fun setAutoCheckUpdates(enabled: Boolean) {
+            preferences.value = preferences.value.copy(autoCheckUpdates = enabled)
+        }
+
+        override suspend fun setSkippedUpdateVersionCode(versionCode: Long) {
+            preferences.value = preferences.value.copy(skippedUpdateVersionCode = versionCode)
+        }
+
+        override suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+            preferences.value = preferences.value.copy(lastUpdateCheckEpochMs = epochMs)
+        }
+    }
+
+    private class FakeProjectFolderRepository : ProjectFolderRepository {
+        private val folders = MutableStateFlow(
+            listOf(
+                ProjectFolder(ProjectFolder.DEFAULT_ID, "Default", 0L, isSystem = true),
+                ProjectFolder(ProjectFolder.IMPORTED_ID, "Imported", 1L, isSystem = true)
+            )
+        )
+
+        override fun observeFolders(): Flow<List<ProjectFolder>> = folders
+        override suspend fun ensureSystemFolders() = Unit
+        override suspend fun createFolder(name: String, colorHex: Long): Result<ProjectFolder> {
+            val folder = ProjectFolder("folder_${folders.value.size}", name, 2L, isSystem = false, colorHex)
+            folders.value = folders.value + folder
+            return Result.success(folder)
+        }
+
+        override suspend fun renameFolder(folderId: String, newName: String): Result<Unit> {
+            folders.value = folders.value.map { if (it.id == folderId) it.copy(name = newName) else it }
+            return Result.success(Unit)
+        }
+
+        override suspend fun deleteFolder(folderId: String): Result<Unit> {
+            folders.value = folders.value.filterNot { it.id == folderId }
+            return Result.success(Unit)
+        }
+    }
+
     private class InMemoryProjectRepository : ProjectRepository {
         private val items = MutableStateFlow<List<VideoProject>>(emptyList())
+        private val trashed = MutableStateFlow<List<VideoProject>>(emptyList())
 
         override fun observeAllProjects(): Flow<List<VideoProject>> = items
+        override fun observeTrashedProjects(): Flow<List<VideoProject>> = trashed
 
         override suspend fun getProjectById(id: String): VideoProject? =
             items.value.firstOrNull { it.id == id }
@@ -441,6 +730,28 @@ class ProjectsAndMediaPickerViewModelTest {
 
         override suspend fun deleteProject(id: String) {
             items.value = items.value.filterNot { it.id == id }
+            trashed.value = trashed.value.filterNot { it.id == id }
+        }
+
+        override suspend fun moveToTrash(id: String) {
+            val orig = getProjectById(id) ?: return
+            items.value = items.value.filterNot { it.id == id }
+            trashed.value = listOf(orig.copy(deletedAtEpochMs = 1_500L)) + trashed.value.filterNot { it.id == id }
+        }
+
+        override suspend fun restoreFromTrash(id: String) {
+            val orig = trashed.value.firstOrNull { it.id == id } ?: return
+            trashed.value = trashed.value.filterNot { it.id == id }
+            saveProject(orig.copy(deletedAtEpochMs = null))
+        }
+
+        override suspend fun emptyTrash() {
+            trashed.value = emptyList()
+        }
+
+        override suspend fun moveProjectToFolder(id: String, folderId: String) {
+            val orig = getProjectById(id) ?: return
+            saveProject(orig.copy(folderId = folderId))
         }
 
         override suspend fun seedDemoProjectIfEmpty() {

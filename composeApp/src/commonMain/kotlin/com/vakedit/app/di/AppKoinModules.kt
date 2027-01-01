@@ -55,7 +55,12 @@ val projectsModule: Module = module {
             cloudAuthPort = getOrNull(),
             cloudSyncPort = getOrNull(),
             googleSignInPort = getOrNull(),
-            environmentConfig = getOrNull() ?: AppEnvironmentConfig()
+            environmentConfig = getOrNull() ?: AppEnvironmentConfig(),
+            projectFolderRepository = getOrNull(),
+            appPreferencesPort = getOrNull(),
+            appUpdatePort = getOrNull(),
+            snapshotRepository = getOrNull(),
+            textStyleRepository = getOrNull()
         )
     }
     viewModel {
@@ -65,7 +70,9 @@ val projectsModule: Module = module {
             projectRepository = get(),
             localMediaImporter = getOrNull(),
             evaluateSpeedCurve = get(),
-            cloudSyncPort = getOrNull()
+            cloudSyncPort = getOrNull(),
+            appPreferencesPort = getOrNull(),
+            snapshotRepository = getOrNull()
         )
     }
 }

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "android": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "4-tab Studio Dashboard with folder-wise project management",
+      "Project Trash recovery, App Settings & on-demand onboarding replay",
+      "In-app auto update support across mobile, desktop, and web"
+    ],
+    "downloadUrl": "https://github.com/MrShashankBisht/AutoCaptionAIApp/releases/latest",
+    "storeUrl": "https://play.google.com/store/apps/details?id=com.vakedit.app",
+    "sha256": null,
+    "fileSizeBytes": null
+  },
+  "androidDev": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "Development build update channel"
+    ],
+    "downloadUrl": "https://github.com/MrShashankBisht/AutoCaptionAIApp/releases/latest",
+    "sha256": null,
+    "fileSizeBytes": null
+  },
+  "androidStaging": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "Staging build update channel"
+    ],
+    "downloadUrl": "https://github.com/MrShashankBisht/AutoCaptionAIApp/releases/latest",
+    "sha256": null,
+    "fileSizeBytes": null
+  },
+  "desktop": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "4-tab Studio Dashboard with folder-wise project management"
+    ],
+    "downloadUrl": "https://github.com/MrShashankBisht/AutoCaptionAIApp/releases/latest",
+    "storeUrl": "https://github.com/MrShashankBisht/AutoCaptionAIApp/releases/latest"
+  },
+  "ios": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "4-tab Studio Dashboard with folder-wise project management"
+    ],
+    "storeUrl": "https://apps.apple.com/app/vakedit/id0000000000"
+  },
+  "web": {
+    "latestVersionName": "1.0.0",
+    "latestVersionCode": 1,
+    "minSupportedVersionCode": 1,
+    "mandatory": false,
+    "releaseNotes": [
+      "Latest VakEdit Web Studio bundle"
+    ],
+    "downloadUrl": "https://vakedit.com/"
+  }
+}

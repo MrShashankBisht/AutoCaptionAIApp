@@ -4,7 +4,10 @@ import kotlinx.serialization.Serializable
 
 data class AppEnvironmentConfig(
     val apiBaseUrl: String = "https://vakedit.com",
-    val envName: String = "production"
+    val envName: String = "production",
+    val appVersionName: String = "1.0.0",
+    val appVersionCode: Long = 1L,
+    val platformTarget: String = "desktop"
 )
 
 enum class OAuthProvider(val wireName: String, val displayName: String) {

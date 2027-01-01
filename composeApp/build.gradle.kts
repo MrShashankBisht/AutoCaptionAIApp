@@ -11,6 +11,32 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+val vakeditVersionName: String =
+    (findProperty("vakedit.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val vakeditVersionCode: Int =
+    (findProperty("vakedit.versionCode") as? String)?.toIntOrNull() ?: 1
+
+val generateVakEditBuildVersion by tasks.registering {
+    val outDir = layout.buildDirectory.dir("generated/vakedit/commonMain/kotlin")
+    inputs.property("versionName", vakeditVersionName)
+    inputs.property("versionCode", vakeditVersionCode)
+    outputs.dir(outDir)
+    doLast {
+        val pkgDir = outDir.get().asFile.resolve("com/vakedit/app")
+        pkgDir.mkdirs()
+        pkgDir.resolve("VakEditBuildVersion.kt").writeText(
+            """
+            package com.vakedit.app
+
+            object VakEditBuildVersion {
+                const val NAME: String = "$vakeditVersionName"
+                const val CODE: Long = ${vakeditVersionCode}L
+            }
+            """.trimIndent()
+        )
+    }
+}
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -75,7 +101,9 @@ kotlin {
             implementation(libs.kotlinx.browser)
             implementation(libs.lucide.icons)
         }
-        commonMain.dependencies {
+        commonMain {
+            kotlin.srcDir(generateVakEditBuildVersion)
+            dependencies {
             implementation(projects.core.domain)
             implementation(projects.core.designsystem)
             implementation(projects.core.database)
@@ -93,6 +121,7 @@ kotlin {
             implementation(libs.koin.core)
             implementation(libs.koin.compose)
             implementation(libs.koin.compose.viewmodel)
+            }
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
@@ -116,8 +145,8 @@ android {
         applicationId = "com.vakedit.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = vakeditVersionCode
+        versionName = vakeditVersionName
     }
     packaging {
         resources {
@@ -155,6 +184,10 @@ android {
             buildConfigField("String", "ENV_NAME", "\"production\"")
         }
     }
+    sourceSets {
+        getByName("development").manifest.srcFile("src/androidDevelopment/AndroidManifest.xml")
+        getByName("staging").manifest.srcFile("src/androidStaging/AndroidManifest.xml")
+    }
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
@@ -181,7 +214,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "VakEdit"
-            packageVersion = "1.0.0"
+            packageVersion = vakeditVersionName
             description = "VakEdit Offline Video Editor"
             vendor = "VakEdit"
 

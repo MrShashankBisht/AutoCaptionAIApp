@@ -22,7 +22,7 @@ import vakedit.core.designsystem.generated.resources.poppins_semibold
 import vakedit.core.designsystem.generated.resources.raleway_regular
 
 /**
- * Complete typography scale extracted from Figma Frames 1..15, wired exclusively
+ * Complete typography scale extracted from Figma (`xzoaHTpDzLT5dDw0DNHg9B`), wired exclusively
  * to bundled offline OFL fonts in `composeResources/font/`.
  */
 @Immutable
@@ -121,25 +121,29 @@ fun rememberVakEditTypography(): VakEditTypographySet {
                 fontFamily = medulaOne,
                 fontWeight = FontWeight.Normal,
                 fontSize = 68.56.sp,
-                lineHeight = 52.56.sp
+                lineHeight = 72.sp,
+                letterSpacing = 2.sp
             ),
             brandHeader = TextStyle(
                 fontFamily = medulaOne,
                 fontWeight = FontWeight.Normal,
                 fontSize = 33.91.sp,
-                lineHeight = 26.sp
+                lineHeight = 36.sp,
+                letterSpacing = 1.2.sp
             ),
             projectCardTitle = TextStyle(
                 fontFamily = inter,
                 fontWeight = FontWeight.Bold,
                 fontSize = 30.sp,
-                lineHeight = 23.sp
+                lineHeight = 34.sp,
+                letterSpacing = (-0.3).sp
             ),
             heroTitle = TextStyle(
                 fontFamily = inter,
                 fontWeight = FontWeight.Medium,
                 fontSize = 24.sp,
-                lineHeight = 32.sp
+                lineHeight = 32.sp,
+                letterSpacing = (-0.2).sp
             ),
             heroSubtitle = TextStyle(
                 fontFamily = inter,
@@ -169,13 +173,13 @@ fun rememberVakEditTypography(): VakEditTypographySet {
                 fontFamily = inter,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
-                lineHeight = 23.sp
+                lineHeight = 21.sp
             ),
             bodyRegular = TextStyle(
                 fontFamily = inter,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
-                lineHeight = 23.sp
+                lineHeight = 21.sp
             ),
             labelMedium = TextStyle(
                 fontFamily = inter,
@@ -191,26 +195,27 @@ fun rememberVakEditTypography(): VakEditTypographySet {
             ),
             microBadge = TextStyle(
                 fontFamily = inter,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 fontSize = 10.sp,
-                lineHeight = 10.sp
+                lineHeight = 12.sp,
+                letterSpacing = 0.2.sp
             )
         )
     }
 }
 
 internal fun fallbackVakEditTypography(): VakEditTypographySet = VakEditTypographySet(
-    brandSplash = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 68.56.sp, lineHeight = 52.56.sp),
-    brandHeader = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 33.91.sp, lineHeight = 26.sp),
-    projectCardTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 23.sp),
-    heroTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 32.sp),
+    brandSplash = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 68.56.sp, lineHeight = 72.sp, letterSpacing = 2.sp),
+    brandHeader = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 33.91.sp, lineHeight = 36.sp, letterSpacing = 1.2.sp),
+    projectCardTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-0.3).sp),
+    heroTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 32.sp, letterSpacing = (-0.2).sp),
     heroSubtitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 20.sp, lineHeight = 26.5.sp),
     dialogTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 23.sp),
     ctaButton = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 18.sp, lineHeight = 23.sp),
     screenTitle = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 23.sp),
-    bodyRegular = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 21.sp),
+    bodyRegular = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 21.sp),
     labelMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
     labelRegular = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp),
-    microBadge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 10.sp, lineHeight = 10.sp)
+    microBadge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.2.sp)
 )

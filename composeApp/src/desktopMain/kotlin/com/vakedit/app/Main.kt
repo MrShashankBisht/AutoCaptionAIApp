@@ -156,15 +156,24 @@ private fun resolveDesktopEnvironmentConfig(): AppEnvironmentConfig {
     return when (rawEnv) {
         "dev", "development" -> AppEnvironmentConfig(
             apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://dev.vakedit.com",
-            envName = "development"
+            envName = "development",
+            appVersionName = VakEditBuildVersion.NAME,
+            appVersionCode = VakEditBuildVersion.CODE,
+            platformTarget = "desktop"
         )
         "staging" -> AppEnvironmentConfig(
             apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://staging.vakedit.com",
-            envName = "staging"
+            envName = "staging",
+            appVersionName = VakEditBuildVersion.NAME,
+            appVersionCode = VakEditBuildVersion.CODE,
+            platformTarget = "desktop"
         )
         else -> AppEnvironmentConfig(
             apiBaseUrl = explicitUrl?.takeIf { it.isNotBlank() } ?: "https://vakedit.com",
-            envName = "production"
+            envName = "production",
+            appVersionName = VakEditBuildVersion.NAME,
+            appVersionCode = VakEditBuildVersion.CODE,
+            platformTarget = "desktop"
         )
     }
 }

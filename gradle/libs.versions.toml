@@ -22,6 +22,8 @@ koin = "4.0.2"
 ktor = "3.1.1"
 lucide-icons = "1.0.0"
 kotlinx-browser = "0.3"
+play-app-update = "2.1.0"
+androidx-core-ktx = "1.15.0"
 javacv = "1.5.11"
 javacpp-ffmpeg = "7.1-1.5.11"
 
@@ -36,9 +38,11 @@ kotlinx-browser = { module = "org.jetbrains.kotlinx:kotlinx-browser", version.re
 
 # AndroidX & Lifecycle
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core-ktx" }
 androidx-lifecycle-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel", version.ref = "androidx-lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 androidx-navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }
+play-app-update-ktx = { module = "com.google.android.play:app-update-ktx", version.ref = "play-app-update" }
 
 # Room KMP & SQLite
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
