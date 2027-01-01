@@ -41,6 +41,27 @@ if (requireReleaseSigning && !hasReleaseSigning) {
     )
 }
 
+val generateVakEditBuildVersion by tasks.registering {
+    val outDir = layout.buildDirectory.dir("generated/vakedit/commonMain/kotlin")
+    inputs.property("versionName", vakeditVersionName)
+    inputs.property("versionCode", vakeditVersionCode)
+    outputs.dir(outDir)
+    doLast {
+        val pkgDir = outDir.get().asFile.resolve("com/vakedit/app")
+        pkgDir.mkdirs()
+        pkgDir.resolve("VakEditBuildVersion.kt").writeText(
+            """
+            package com.vakedit.app
+
+            object VakEditBuildVersion {
+                const val NAME: String = "$vakeditVersionName"
+                const val CODE: Long = ${vakeditVersionCode}L
+            }
+            """.trimIndent()
+        )
+    }
+}
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -187,6 +208,10 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"https://vakedit.com\"")
             buildConfigField("String", "ENV_NAME", "\"production\"")
         }
+    }
+    sourceSets {
+        getByName("development").manifest.srcFile("src/androidDevelopment/AndroidManifest.xml")
+        getByName("staging").manifest.srcFile("src/androidStaging/AndroidManifest.xml")
     }
     signingConfigs {
         if (hasReleaseSigning) {
