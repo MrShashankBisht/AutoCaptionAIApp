@@ -37,3 +37,6 @@ Pods/
 *.swp
 *.swo
 *~
+
+# Oversized local promo media (>100 MB GitHub limit)
+store-assets/promo/vakedit_promo_4k.mp4
