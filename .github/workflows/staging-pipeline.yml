@@ -1,4 +1,4 @@
-name: Staging CI/CD
+name: Staging CI & Play Store Closed Test CD
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
 
 permissions:
   id-token: write
-  contents: read
+  contents: write
 
 concurrency:
   group: pipeline-staging-${{ github.event.pull_request.number || github.ref_name }}
@@ -16,26 +16,15 @@ concurrency:
 
 jobs:
   ci:
+    if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, '[skip ci]')
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: staging
 
-  deploy-vps:
+  deploy-play-closed-test:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && vars.DEPLOY_TARGET != 'aws'
-    uses: ./.github/workflows/_reusable-deploy.yml
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && !contains(github.event.head_commit.message, '[skip ci]')
+    uses: ./.github/workflows/_reusable-play-closed-test.yml
     with:
-      deploy_env: staging
       github_env: staging
-      public_url: https://staging.vakedit.com
-    secrets: inherit
-
-  deploy-aws:
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && vars.DEPLOY_TARGET == 'aws'
-    uses: ./.github/workflows/_reusable-aws-deploy.yml
-    with:
-      deploy_env: staging
-      github_env: staging
-      public_url: ${{ vars.AWS_PUBLIC_URL || '' }}
     secrets: inherit
