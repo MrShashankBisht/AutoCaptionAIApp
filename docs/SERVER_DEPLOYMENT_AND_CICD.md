@@ -9,16 +9,20 @@ VakEdit uses a **decoupled, hybrid architecture** across two GitHub repositories
 ## 1. GitFlow Promotion & Target Matrix
 
 ```text
-feature/* ─PR + CI─▶ development  (CI only)
+feature/* ─PR + CI─▶ development ──▶ Web CD: VPS dev (103.158.239.152 -> https://dev.vakedit.com)       [Mobile CD: None]
                        │
                        ▼
-                     staging     ──▶ CI + Auto Version Bump + Google Play Closed Testing (com.vakedit.app)
-                       │
+                     staging     ──▶ Web CD: VPS staging (103.158.239.152 -> https://staging.vakedit.com)
+                       │             Mobile CD: Play Store Closed Testing (com.vakedit.app) + Auto Version Bump
                        ▼
-                      main       (CI only)
+                      main       ──▶ Web CD: AWS prod S3 + CloudFront (https://vakedit.com)              [Mobile CD: None]
 ```
 
-> **Note:** Automatic VPS/AWS CD jobs have been removed from `development`, `staging`, and `main`. Automatic CD runs **only on `push` to `staging`** to publish signed `.aab` builds to Google Play Console Closed Testing (`alpha`). See [`docs/PLAY_STORE_CLOSED_TEST_CD.md`](./PLAY_STORE_CLOSED_TEST_CD.md).
+| Branch | Env | Web Frontend CD Target | Mobile App (Android) CD Target | Public Web URL |
+| :--- | :--- | :--- | :--- | :--- |
+| `development` | `dev` | VPS `/var/www/vakedit/dev/` (Nginx static) | **None** | `https://dev.vakedit.com` |
+| `staging` | `staging` | VPS `/var/www/vakedit/staging/` (Nginx static) | **Google Play Closed Testing (`alpha`) + Auto Version Bump** | `https://staging.vakedit.com` |
+| `main` | `prod` | AWS S3 (`vakedit-server-prod-web-072337754012`) + CloudFront (`E2Z730P9BM1OI2`) | **None** | `https://vakedit.com` |
 
 ---
 
@@ -26,8 +30,12 @@ feature/* ─PR + CI─▶ development  (CI only)
 
 1. **[`.github/workflows/_reusable-ci.yml`](../.github/workflows/_reusable-ci.yml)**:
    - Runs KMP & Android unit tests (`:core:*`, `:feature:*`, `:composeApp`) and `:server` / Docker / Nginx checks.
-   - Builds the Kotlin/Wasm production bundle and 3-flavor Android APKs.
-2. **[`.github/workflows/_reusable-play-closed-test.yml`](../.github/workflows/_reusable-play-closed-test.yml)** (`staging` push only):
+   - Builds the Kotlin/Wasm production bundle (`vakedit-web-dist-<env>`) and 3-flavor Android APKs.
+2. **[`.github/workflows/_reusable-deploy.yml`](../.github/workflows/_reusable-deploy.yml)** (Web Frontend VPS Deploy for `development` & `staging`):
+   - Deploys `vakedit-web-dist-<env>` to VPS `/var/www/vakedit/{dev,staging}/` over OpenSSH and verifies live web & API endpoints.
+3. **[`.github/workflows/_reusable-aws-deploy.yml`](../.github/workflows/_reusable-aws-deploy.yml)** (Web Frontend AWS S3 + CloudFront Deploy for `main` / `prod`):
+   - Syncs `vakedit-web-dist-production` to S3 via GitHub OIDC, invalidates CloudFront (`/*`), and verifies `https://vakedit.com`.
+4. **[`.github/workflows/_reusable-play-closed-test.yml`](../.github/workflows/_reusable-play-closed-test.yml)** (Android Mobile CD — `staging` push only):
    - Queries Play Console (`com.vakedit.app`) for the highest existing `versionCode`, auto-increments `versionCode` & patch `versionName` in `gradle.properties`, builds a signed `bundleProductionRelease` `.aab`, uploads it to Google Play Closed Testing (`alpha` / `vars.PLAY_CLOSED_TEST_TRACK`), and commits the bumped version (`[skip ci]`).
 
 ### Service Worker (`sw.js`) Routing Rule

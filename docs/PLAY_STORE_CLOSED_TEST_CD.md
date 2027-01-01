@@ -6,12 +6,12 @@ Pushing commits to `staging` automatically runs CI, auto-increments the app vers
 
 ## 1. Branch Pipeline Policy
 
-| Branch | Trigger | CI Checks | CD / Deployment |
+| Branch | Trigger | Web Frontend CD (Kotlin/Wasm) | Mobile App CD (Android Play Store) |
 | :--- | :--- | :--- | :--- |
-| `development` | `push`, `pull_request` | Yes (`_reusable-ci.yml`) | **None** |
-| `staging` | `pull_request` | Yes (`_reusable-ci.yml`) | **None** |
-| `staging` | `push` (excluding `[skip ci]`) | Yes (`_reusable-ci.yml`) | **Play Console Closed Testing** (`_reusable-play-closed-test.yml`) |
-| `main` (`production`) | `push`, `pull_request` | Yes (`_reusable-ci.yml`) | **None** |
+| `development` | `push` (excluding `[skip ci]`) | **Yes** (`dev.vakedit.com`) | **None** |
+| `staging` | `pull_request` | **None** (CI only) | **None** (CI only) |
+| `staging` | `push` (excluding `[skip ci]`) | **Yes** (`staging.vakedit.com`) | **Yes** — Play Console Closed Testing (`alpha`) + auto version bump |
+| `main` (`production`) | `push` (excluding `[skip ci]`) | **Yes** (`vakedit.com`) | **None** |
 
 ---
 

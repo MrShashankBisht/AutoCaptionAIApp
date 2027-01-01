@@ -1,4 +1,4 @@
-name: Development CI
+name: Development CI & Web CD
 
 on:
   pull_request:
@@ -20,3 +20,23 @@ jobs:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: development
+
+  deploy-web-vps:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET != 'aws'
+    uses: ./.github/workflows/_reusable-deploy.yml
+    with:
+      deploy_env: dev
+      github_env: development
+      public_url: https://dev.vakedit.com
+    secrets: inherit
+
+  deploy-web-aws:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET == 'aws'
+    uses: ./.github/workflows/_reusable-aws-deploy.yml
+    with:
+      deploy_env: dev
+      github_env: development
+      public_url: ${{ vars.AWS_PUBLIC_URL || '' }}
+    secrets: inherit

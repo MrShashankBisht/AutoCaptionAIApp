@@ -1,0 +1,115 @@
+name: Reusable VakEdit Web AWS S3 & CloudFront Deploy
+
+on:
+  workflow_call:
+    inputs:
+      deploy_env:
+        description: Target AWS environment (dev, staging, prod)
+        required: true
+        type: string
+      github_env:
+        description: GitHub Environment name (development, staging, production)
+        required: true
+        type: string
+      public_url:
+        description: Public HTTPS origin for live post-deploy verification
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-aws:
+    name: Deploy Kotlin/Wasm Bundle to S3 & CloudFront (${{ inputs.github_env }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.github_env }}
+    steps:
+      - name: Download Kotlin/Wasm web-dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vakedit-web-dist-${{ inputs.github_env }}
+          path: .
+
+      - name: Verify and extract web-dist tarball
+        run: |
+          set -euo pipefail
+          test -s web-dist.tar.gz
+          mkdir -p web-dist
+          tar -xzf web-dist.tar.gz -C web-dist
+          test -f web-dist/index.html
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Sync Kotlin/Wasm bundle to S3 and invalidate CloudFront
+        env:
+          DEPLOY_ENV: ${{ inputs.deploy_env }}
+          PUBLIC_URL_INPUT: ${{ inputs.public_url }}
+          CLOUDFRONT_ID_VAR: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID || '' }}
+          S3_BUCKET_VAR: ${{ vars.S3_WEB_BUCKET || '' }}
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          WEB_BUCKET="${S3_BUCKET_VAR:-vakedit-server-${DEPLOY_ENV}-web-${ACCOUNT_ID}}"
+
+          echo "==> Syncing static assets to s3://${WEB_BUCKET}/"
+          aws s3 sync web-dist/ "s3://${WEB_BUCKET}/" \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable"
+
+          for f in index.html sw.js manifest.json delete-account.html delete-account/index.html; do
+            if [[ -f "web-dist/${f}" ]]; then
+              CONTENT_TYPE="application/octet-stream"
+              case "${f}" in
+                *.html) CONTENT_TYPE="text/html; charset=utf-8" ;;
+                *.js) CONTENT_TYPE="application/javascript; charset=utf-8" ;;
+                *.json) CONTENT_TYPE="application/json; charset=utf-8" ;;
+              esac
+              aws s3 cp "web-dist/${f}" "s3://${WEB_BUCKET}/${f}" \
+                --content-type "${CONTENT_TYPE}" \
+                --cache-control "no-cache, no-store, must-revalidate" \
+                --metadata-directive REPLACE
+            fi
+          done
+
+          DIST_ID="${CLOUDFRONT_ID_VAR}"
+          if [[ -z "${DIST_ID}" ]]; then
+            DIST_ID="$(aws cloudfront list-distributions \
+              --query "DistributionList.Items[?Comment=='vakedit-server-${DEPLOY_ENV} web & API edge'].Id | [0]" \
+              --output text)"
+          fi
+          if [[ -z "${DIST_ID}" || "${DIST_ID}" == "None" ]]; then
+            echo "Could not resolve CloudFront distribution for vakedit-server-${DEPLOY_ENV}" >&2
+            exit 1
+          fi
+
+          echo "==> Creating CloudFront invalidation on ${DIST_ID}"
+          INV_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "${DIST_ID}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "${DIST_ID}" --id "${INV_ID}"
+
+          TARGET_URL="${PUBLIC_URL_INPUT}"
+          if [[ -z "${TARGET_URL}" ]]; then
+            CF_DOMAIN="$(aws cloudfront get-distribution --id "${DIST_ID}" --query 'Distribution.DomainName' --output text)"
+            TARGET_URL="https://${CF_DOMAIN}"
+          fi
+          echo "==> Verifying live web & API routing at ${TARGET_URL}"
+          HOME_HTML="$(curl -fsS --max-time 15 "${TARGET_URL}/")"
+          grep -qi "VakEdit" <<<"${HOME_HTML}"
+          SW_JS="$(curl -fsS --max-time 15 "${TARGET_URL}/sw.js")"
+          grep -q "whisper" <<<"${SW_JS}"
+          DELETE_HTML="$(curl -fsS --max-time 15 "${TARGET_URL}/delete-account.html")"
+          grep -q "Delete Your VakEdit Account" <<<"${DELETE_HTML}"
+          INFO_JSON="$(curl -fsS --max-time 15 "${TARGET_URL}/api/v1/info")"
+          grep -q '"status":"UP"' <<<"${INFO_JSON}"
+          READY_JSON="$(curl -fsS --max-time 15 "${TARGET_URL}/actuator/health/readiness")"
+          grep -q '"status":"UP"' <<<"${READY_JSON}"

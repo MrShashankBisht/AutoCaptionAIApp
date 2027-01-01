@@ -1,0 +1,132 @@
+name: Reusable VakEdit Web VPS Deploy
+
+on:
+  workflow_call:
+    inputs:
+      deploy_env:
+        description: Server deploy environment (dev, staging, prod)
+        required: true
+        type: string
+      github_env:
+        description: GitHub Environment name (development, staging, production)
+        required: true
+        type: string
+      public_url:
+        description: Public HTTPS origin for live post-deploy verification
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy VakEdit Kotlin/Wasm Web to ${{ inputs.github_env }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.github_env }}
+    steps:
+      - name: Download Kotlin/Wasm web-dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vakedit-web-dist-${{ inputs.github_env }}
+          path: .
+
+      - name: Verify web-dist tarball
+        run: test -s web-dist.tar.gz
+
+      - name: Configure SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
+      - name: Upload & sync Kotlin/Wasm bundle to /var/www/vakedit/${{ inputs.deploy_env }}
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_ENV: ${{ inputs.deploy_env }}
+          PUBLIC_URL: ${{ inputs.public_url }}
+        run: |
+          set -euo pipefail
+          PORT="${SSH_PORT:-22}"
+          KEY_FILE="${RUNNER_TEMP}/deploy_key"
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          SSH_OPTS=(
+            -i "${KEY_FILE}"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=accept-new
+            -o ConnectTimeout=30
+            -o ServerAliveInterval=15
+            -o ServerAliveCountMax=3
+            -o ControlMaster=auto
+            -o "ControlPath=${MUX_SOCK}"
+            -o ControlPersist=300
+          )
+
+          upload_and_verify() {
+            ssh "${SSH_OPTS[@]}" -p "${PORT}" "${SSH_USER}@${SSH_HOST}" \
+              "mkdir -p ~/vakedit-web-upload/${DEPLOY_ENV} /var/www/vakedit/${DEPLOY_ENV}"
+
+            scp "${SSH_OPTS[@]}" -P "${PORT}" web-dist.tar.gz \
+              "${SSH_USER}@${SSH_HOST}:~/vakedit-web-upload/${DEPLOY_ENV}/web-dist.tar.gz"
+
+            ssh "${SSH_OPTS[@]}" -p "${PORT}" "${SSH_USER}@${SSH_HOST}" \
+              bash -s -- "${DEPLOY_ENV}" "${PUBLIC_URL}" "${GITHUB_SHA}" <<'EOF'
+          set -euo pipefail
+          ENV_ARG="$1"
+          PUBLIC_URL="$2"
+          SHA_ARG="$3"
+
+          STAGE_DIR="${HOME}/vakedit-web-upload/${ENV_ARG}"
+          TMP_EXTRACT="${STAGE_DIR}/extracted"
+          TARGET_DIR="/var/www/vakedit/${ENV_ARG}"
+
+          rm -rf "${TMP_EXTRACT}"
+          mkdir -p "${TMP_EXTRACT}"
+          tar -xzf "${STAGE_DIR}/web-dist.tar.gz" -C "${TMP_EXTRACT}"
+          test -f "${TMP_EXTRACT}/index.html"
+
+          rsync -a --delete "${TMP_EXTRACT}/" "${TARGET_DIR}/"
+          rm -rf "${STAGE_DIR}"
+
+          echo "==> Verifying live web & API endpoints at ${PUBLIC_URL}"
+          HOME_HTML="$(curl -fsS --max-time 15 "${PUBLIC_URL}/")"
+          grep -qi "VakEdit" <<<"${HOME_HTML}"
+          SW_JS="$(curl -fsS --max-time 15 "${PUBLIC_URL}/sw.js")"
+          grep -q "whisper" <<<"${SW_JS}"
+          PRIVACY_HTML="$(curl -fsS --max-time 15 "${PUBLIC_URL}/privacy-policy")"
+          grep -q "VakEdit Privacy Policy" <<<"${PRIVACY_HTML}"
+          DELETE_HTML="$(curl -fsS --max-time 15 "${PUBLIC_URL}/delete-account.html")"
+          grep -q "Delete Your VakEdit Account" <<<"${DELETE_HTML}"
+          INFO_JSON="$(curl -fsS --max-time 15 "${PUBLIC_URL}/api/v1/info")"
+          grep -q '"status":"UP"' <<<"${INFO_JSON}"
+          READY_JSON="$(curl -fsS --max-time 15 "${PUBLIC_URL}/actuator/health/readiness")"
+          grep -q '"status":"UP"' <<<"${READY_JSON}"
+          echo "==> Live web verification passed for ${PUBLIC_URL} at SHA ${SHA_ARG}"
+          EOF
+          }
+
+          for attempt in 1 2 3; do
+            if upload_and_verify; then
+              exit 0
+            fi
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "VPS web deploy failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "VPS web deploy attempt ${attempt} failed; retrying in 10s..." >&2
+            sleep 10
+          done
+
+      - name: Cleanup SSH key & control socket
+        if: always()
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          MUX_SOCK="${RUNNER_TEMP}/ssh-mux.sock"
+          if [[ -S "${MUX_SOCK}" ]]; then
+            ssh -o "ControlPath=${MUX_SOCK}" -O exit "${SSH_USER}@${SSH_HOST}" 2>/dev/null || true
+          fi
+          rm -f "${RUNNER_TEMP}/deploy_key" "${MUX_SOCK}"

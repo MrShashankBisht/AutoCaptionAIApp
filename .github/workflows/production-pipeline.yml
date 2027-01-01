@@ -1,4 +1,4 @@
-name: Production CI
+name: Production CI & Web CD
 
 on:
   pull_request:
@@ -20,3 +20,23 @@ jobs:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: production
+
+  deploy-web-vps:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET != 'aws' && vars.DEPLOY_TARGET_PROD != 'aws'
+    uses: ./.github/workflows/_reusable-deploy.yml
+    with:
+      deploy_env: prod
+      github_env: production
+      public_url: https://vakedit.com
+    secrets: inherit
+
+  deploy-web-aws:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && (vars.DEPLOY_TARGET == 'aws' || vars.DEPLOY_TARGET_PROD == 'aws')
+    uses: ./.github/workflows/_reusable-aws-deploy.yml
+    with:
+      deploy_env: prod
+      github_env: production
+      public_url: ${{ vars.AWS_PUBLIC_URL || 'https://vakedit.com' }}
+    secrets: inherit

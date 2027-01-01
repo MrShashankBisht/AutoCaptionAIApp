@@ -1,4 +1,4 @@
-name: Staging CI & Play Store Closed Test CD
+name: Staging CI, Web CD & Play Store Closed Test CD
 
 on:
   pull_request:
@@ -20,6 +20,26 @@ jobs:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: staging
+
+  deploy-web-vps:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET != 'aws'
+    uses: ./.github/workflows/_reusable-deploy.yml
+    with:
+      deploy_env: staging
+      github_env: staging
+      public_url: https://staging.vakedit.com
+    secrets: inherit
+
+  deploy-web-aws:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET == 'aws'
+    uses: ./.github/workflows/_reusable-aws-deploy.yml
+    with:
+      deploy_env: staging
+      github_env: staging
+      public_url: ${{ vars.AWS_PUBLIC_URL || '' }}
+    secrets: inherit
 
   deploy-play-closed-test:
     needs: ci
