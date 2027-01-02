@@ -1,5 +1,6 @@
 package com.vakedit.feature.editor.panel
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,11 +12,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -28,8 +34,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Ban
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.X
 import com.vakedit.core.designsystem.component.VakEditLabeledSlider
 import com.vakedit.core.designsystem.component.VakEditPillButton
 import com.vakedit.core.designsystem.component.VakEditPillSize
@@ -51,8 +74,10 @@ import com.vakedit.core.domain.model.ProColorGrade
 import com.vakedit.core.domain.model.ProjectSnapshot
 import com.vakedit.core.domain.model.StabilizationConfig
 import com.vakedit.core.domain.model.StickerKind
+import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.domain.model.TrackType
 import com.vakedit.core.domain.model.TransitionAlignment
+import com.vakedit.core.domain.model.TransitionCategory
 import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VakProjectTemplate
 import com.vakedit.core.domain.model.VideoClip
@@ -62,7 +87,11 @@ import com.vakedit.core.domain.model.VoiceEffectPreset
 import com.vakedit.core.domain.port.BatchExportItem
 import com.vakedit.core.domain.port.ExportFormat
 import com.vakedit.core.domain.port.SilenceCutCandidate
+import com.vakedit.feature.editor.TransitionCutContext
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun ProPanelContainer(
@@ -141,58 +170,532 @@ private fun FilterChipPill(
 @Composable
 fun TransitionsPanel(
     clip: VideoClip?,
-    onSetTransition: (String, ClipTransition, Boolean) -> Unit,
-    onDone: () -> Unit,
+    cutContext: TransitionCutContext? = null,
+    onPreviewTransition: (String, ClipTransition, Boolean) -> Unit,
+    onApplyToAllCuts: (ClipTransition) -> Unit,
+    onCancel: () -> Unit,
+    onCommit: () -> Unit,
+    enableVerticalScroll: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    ProPanelContainer(title = "Transitions", onDone = onDone, modifier = modifier) {
-        if (clip == null) {
-            Text("Select a video clip", color = VakEditTheme.colors.textSecondary)
-            return@ProPanelContainer
+    val colors = VakEditTheme.colors
+    val spacing = VakEditTheme.spacing
+    val shapes = VakEditTheme.shapes
+    val typography = VakEditTheme.typography
+
+    if (clip == null) {
+        ProPanelContainer(title = "Transitions", onDone = onCancel, modifier = modifier) {
+            Text(
+                text = "Add or split a clip to add a transition",
+                style = typography.bodyMedium,
+                color = colors.textSecondary
+            )
         }
-        val current = clip.transitionOut
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.horizontalScroll(rememberScrollState())
+        return
+    }
+
+    val current = clip.transitionOut
+    var selectedCategory by remember(clip.id, cutContext?.leftClipId) {
+        mutableStateOf(current.type.category ?: TransitionCategory.BASE)
+    }
+    val categoryTransitions = remember(selectedCategory) {
+        TransitionType.byCategory(selectedCategory)
+    }
+    val formattedDuration = remember(current.durationMs) {
+        val tenths = (current.durationMs / 100f).roundToInt()
+        val whole = tenths / 10
+        val frac = tenths % 10
+        "$whole.${frac}s"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.surfaceElevated)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(spacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (enableVerticalScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = spacing.lg, vertical = spacing.md)
         ) {
-            TransitionType.entries.forEach { t ->
-                FilterChipPill(
-                    label = t.displayName,
-                    selected = current.type == t,
-                    onClick = { onSetTransition(clip.id, current.copy(type = t), false) }
+            // Top VN-style category tabs (Base | Matte | Effect) + cut badge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    TransitionCategory.entries.forEach { category ->
+                        val active = category == selectedCategory
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable { selectedCategory = category }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = category.displayName,
+                                style = typography.bodyMedium,
+                                color = if (active) colors.textPrimary else colors.textSecondary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(2.dp)
+                                    .clip(shapes.pill)
+                                    .background(if (active) colors.accentPurple else Color.Transparent)
+                            )
+                        }
+                    }
+                }
+                if (cutContext != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.pill)
+                            .background(colors.surfaceCard)
+                            .border(1.dp, colors.borderSubtle, shapes.pill)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${cutContext.leftClipLabel} ⇄ ${cutContext.rightClipLabel}",
+                            style = typography.microBadge,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+
+            // Horizontal scrollable effect cards: None + 12 category cards
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp)
+            ) {
+                TransitionCardItem(
+                    label = "None",
+                    selected = current.type == TransitionType.NONE,
+                    onClick = {
+                        onPreviewTransition(clip.id, ClipTransition(), false)
+                    },
+                    iconContent = { isSel ->
+                        Icon(
+                            imageVector = Lucide.Ban,
+                            contentDescription = "No transition",
+                            tint = if (isSel) colors.accentPurple else colors.textSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 )
+                categoryTransitions.forEach { transitionType ->
+                    val isSelected = current.type == transitionType
+                    TransitionCardItem(
+                        label = transitionType.displayName,
+                        selected = isSelected,
+                        onClick = {
+                            val nextDuration = if (current.type == TransitionType.NONE) {
+                                transitionType.defaultDurationMs
+                            } else {
+                                current.durationMs.coerceIn(100L, 3000L)
+                            }
+                            onPreviewTransition(
+                                clip.id,
+                                current.copy(
+                                    type = transitionType,
+                                    durationMs = nextDuration,
+                                    easing = transitionType.defaultEasing
+                                ),
+                                true
+                            )
+                        },
+                        iconContent = { isSel ->
+                            TransitionEffectGlyph(
+                                type = transitionType,
+                                primaryColor = if (isSel) colors.textPrimary else colors.textSecondary,
+                                accentColor = colors.accentPurple
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Duration slider row (0.1s .. 3.0s)
+            VakEditLabeledSlider(
+                value = current.durationMs.toFloat().coerceIn(100f, 3000f),
+                onValueChange = { ms ->
+                    onPreviewTransition(
+                        clip.id,
+                        current.copy(durationMs = ms.roundToInt().toLong().coerceIn(100L, 3000L)),
+                        false
+                    )
+                },
+                valueRange = 100f..3000f,
+                label = "Duration",
+                valueFormatter = { formattedDuration }
+            )
+
+            // Alignment selector chips
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Alignment",
+                    style = typography.labelMedium,
+                    color = colors.textSecondary
+                )
+                Spacer(Modifier.width(4.dp))
+                TransitionAlignment.entries.forEach { align ->
+                    FilterChipPill(
+                        label = align.displayName,
+                        selected = current.alignment == align,
+                        onClick = {
+                            onPreviewTransition(clip.id, current.copy(alignment = align), false)
+                        }
+                    )
+                }
             }
         }
-        ProSlider(
-            label = "Duration",
-            value = current.durationMs.toFloat(),
-            valueRange = 100f..3000f,
-            valueLabel = "${((current.durationMs / 100f).roundToInt() / 10.0)}s",
-            onValueChange = { ms -> onSetTransition(clip.id, current.copy(durationMs = ms.toLong()), false) }
+
+        // VN-style Bottom Action Bar (X Cancel | CheckCheck Apply All Cuts | Check Confirm)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.borderSubtle.copy(alpha = 0.6f))
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TransitionAlignment.entries.forEach { align ->
-                FilterChipPill(
-                    label = align.displayName,
-                    selected = current.alignment == align,
-                    onClick = { onSetTransition(clip.id, current.copy(alignment = align), false) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .background(colors.surfaceDarkest)
+                .padding(horizontal = spacing.lg)
+        ) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.X,
+                    contentDescription = "Cancel transitions",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(shapes.pill)
+                    .clickable { onApplyToAllCuts(current) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Box(modifier = Modifier.width(22.dp).height(18.dp)) {
+                    Icon(
+                        imageVector = Lucide.Check,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(16.dp).align(Alignment.CenterStart)
+                    )
+                    Icon(
+                        imageVector = Lucide.Check,
+                        contentDescription = null,
+                        tint = colors.accentPurple,
+                        modifier = Modifier.size(16.dp).offset(x = 6.dp).align(Alignment.CenterStart)
+                    )
+                }
+                Text(
+                    text = "Apply All",
+                    style = typography.labelMedium,
+                    color = colors.textPrimary
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(shapes.circle)
+                    .background(colors.accentPurple)
+                    .clickable(onClick = onCommit)
+            ) {
+                Icon(
+                    imageVector = Lucide.Check,
+                    contentDescription = "Apply transition",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VakEditPillButton(
-                text = "Apply to All Cuts",
-                variant = VakEditPillVariant.Secondary,
-                size = VakEditPillSize.Compact,
-                onClick = { onSetTransition(clip.id, current, true) }
-            )
-            VakEditPillButton(
-                text = "Remove",
-                variant = VakEditPillVariant.Outline,
-                size = VakEditPillSize.Compact,
-                onClick = { onSetTransition(clip.id, ClipTransition(), false) }
-            )
+    }
+}
+
+@Composable
+private fun TransitionCardItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    iconContent: @Composable (Boolean) -> Unit
+) {
+    val colors = VakEditTheme.colors
+    val typography = VakEditTheme.typography
+    val cardShape = RoundedCornerShape(10.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(66.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(cardShape)
+                .background(if (selected) colors.surfaceElevated else colors.surfaceCard)
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) colors.accentPurple else colors.borderSubtle,
+                    shape = cardShape
+                )
+        ) {
+            iconContent(selected)
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = typography.microBadge,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun TransitionEffectGlyph(
+    type: TransitionType,
+    primaryColor: Color,
+    accentColor: Color
+) {
+    Canvas(modifier = Modifier.size(32.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        when (type) {
+            TransitionType.FADE -> {
+                drawRoundRect(
+                    color = primaryColor.copy(alpha = 0.28f),
+                    size = Size(w * 0.48f, h * 0.72f),
+                    topLeft = Offset(w * 0.1f, h * 0.14f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = Color.Black,
+                    size = Size(w * 0.48f, h * 0.72f),
+                    topLeft = Offset(w * 0.42f, h * 0.14f),
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = stroke
+                )
+            }
+            TransitionType.WHITE_FLASH -> {
+                drawCircle(color = primaryColor.copy(alpha = 0.25f), radius = w * 0.38f)
+                drawStarRays(cx, cy, w * 0.4f, primaryColor)
+            }
+            TransitionType.ZOOM -> {
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.14f, h * 0.14f), size = Size(w * 0.72f, h * 0.72f), style = stroke)
+                drawRect(color = accentColor, topLeft = Offset(w * 0.3f, h * 0.3f), size = Size(w * 0.4f, h * 0.4f), style = stroke)
+            }
+            TransitionType.ZOOM_OUT_TUNNEL -> {
+                drawCircle(color = primaryColor, radius = w * 0.42f, style = stroke)
+                drawCircle(color = accentColor, radius = w * 0.24f, style = stroke)
+                drawCircle(color = primaryColor, radius = w * 0.08f)
+            }
+            TransitionType.DISSOLVE, TransitionType.CROSSFADE -> {
+                drawRect(color = primaryColor.copy(alpha = 0.5f), topLeft = Offset(w * 0.12f, h * 0.18f), size = Size(w * 0.46f, h * 0.54f), style = stroke)
+                drawRect(color = accentColor, topLeft = Offset(w * 0.42f, h * 0.28f), size = Size(w * 0.46f, h * 0.54f), style = stroke)
+            }
+            TransitionType.SLIDE, TransitionType.PUSH_RIGHT -> {
+                val offset = if (type == TransitionType.SLIDE) -1 else 1
+                drawLine(primaryColor, Offset(w * 0.18f, cy), Offset(w * 0.82f, cy), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                val tipX = if (offset < 0) w * 0.18f else w * 0.82f
+                val backX = tipX - offset * w * 0.22f
+                drawLine(accentColor, Offset(tipX, cy), Offset(backX, cy - h * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accentColor, Offset(tipX, cy), Offset(backX, cy + h * 0.2f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            TransitionType.WIPE -> {
+                drawRect(color = primaryColor.copy(alpha = 0.45f), size = Size(w * 0.8f, h * 0.7f), topLeft = Offset(w * 0.1f, h * 0.15f), style = stroke)
+                drawRect(color = accentColor.copy(alpha = 0.65f), size = Size(w * 0.4f, h * 0.7f), topLeft = Offset(w * 0.1f, h * 0.15f))
+            }
+            TransitionType.BLUR -> {
+                drawCircle(color = primaryColor.copy(alpha = 0.25f), radius = w * 0.4f)
+                drawCircle(color = primaryColor.copy(alpha = 0.5f), radius = w * 0.26f)
+                drawCircle(color = accentColor, radius = w * 0.12f)
+            }
+            TransitionType.SPIN -> {
+                drawArc(color = primaryColor, startAngle = -60f, sweepAngle = 250f, useCenter = false, topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(w * 0.68f, h * 0.68f), style = stroke)
+                drawCircle(color = accentColor, radius = 3.dp.toPx(), center = Offset(cx + w * 0.2f, h * 0.18f))
+            }
+            TransitionType.BLINK -> {
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.1f, h * 0.16f), size = Size(w * 0.8f, h * 0.16f))
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.1f, h * 0.68f), size = Size(w * 0.8f, h * 0.16f))
+                drawCircle(color = accentColor, radius = w * 0.1f)
+            }
+            TransitionType.MATTE_CIRCLE -> {
+                drawCircle(color = primaryColor, radius = w * 0.36f, style = stroke)
+                drawCircle(color = accentColor.copy(alpha = 0.45f), radius = w * 0.22f)
+            }
+            TransitionType.MATTE_DIAMOND -> {
+                val p = Path().apply {
+                    moveTo(cx, h * 0.1f); lineTo(w * 0.9f, cy); lineTo(cx, h * 0.9f); lineTo(w * 0.1f, cy); close()
+                }
+                drawPath(p, accentColor.copy(alpha = 0.35f))
+                drawPath(p, primaryColor, style = stroke)
+            }
+            TransitionType.MATTE_RECTANGLE -> {
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.14f, h * 0.22f), size = Size(w * 0.72f, h * 0.56f), style = stroke)
+                drawRect(color = accentColor.copy(alpha = 0.45f), topLeft = Offset(w * 0.28f, h * 0.34f), size = Size(w * 0.44f, h * 0.32f))
+            }
+            TransitionType.MATTE_BLINDS_H -> {
+                for (i in 0..3) {
+                    val y = h * (0.16f + i * 0.2f)
+                    drawLine(if (i % 2 == 0) primaryColor else accentColor, Offset(w * 0.14f, y), Offset(w * 0.86f, y), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            TransitionType.MATTE_BLINDS_V -> {
+                for (i in 0..3) {
+                    val x = w * (0.16f + i * 0.2f)
+                    drawLine(if (i % 2 == 0) primaryColor else accentColor, Offset(x, h * 0.14f), Offset(x, h * 0.86f), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            TransitionType.MATTE_DIAGONAL -> {
+                val p = Path().apply { moveTo(w * 0.12f, h * 0.12f); lineTo(w * 0.88f, h * 0.12f); lineTo(w * 0.12f, h * 0.88f); close() }
+                drawPath(p, accentColor.copy(alpha = 0.5f))
+                drawLine(primaryColor, Offset(w * 0.14f, h * 0.86f), Offset(w * 0.86f, h * 0.14f), strokeWidth = 2.dp.toPx())
+            }
+            TransitionType.MATTE_BARN_DOOR -> {
+                drawRect(color = accentColor.copy(alpha = 0.45f), topLeft = Offset(w * 0.32f, h * 0.14f), size = Size(w * 0.36f, h * 0.72f))
+                drawLine(primaryColor, Offset(w * 0.32f, h * 0.14f), Offset(w * 0.32f, h * 0.86f), strokeWidth = 2.dp.toPx())
+                drawLine(primaryColor, Offset(w * 0.68f, h * 0.14f), Offset(w * 0.68f, h * 0.86f), strokeWidth = 2.dp.toPx())
+            }
+            TransitionType.MATTE_RADIAL_CLOCK -> {
+                drawCircle(color = primaryColor.copy(alpha = 0.4f), radius = w * 0.38f, style = stroke)
+                drawArc(color = accentColor.copy(alpha = 0.6f), startAngle = -90f, sweepAngle = 210f, useCenter = true, topLeft = Offset(w * 0.12f, h * 0.12f), size = Size(w * 0.76f, h * 0.76f))
+            }
+            TransitionType.MATTE_GRID -> {
+                for (r in 0..2) for (c in 0..2) {
+                    val col = if ((r + c) % 2 == 0) accentColor else primaryColor.copy(alpha = 0.45f)
+                    drawRect(color = col, topLeft = Offset(w * (0.16f + c * 0.24f), h * (0.16f + r * 0.24f)), size = Size(w * 0.18f, h * 0.18f))
+                }
+            }
+            TransitionType.MATTE_INK -> {
+                drawCircle(color = accentColor.copy(alpha = 0.6f), radius = w * 0.26f, center = Offset(cx, cy))
+                drawCircle(color = primaryColor, radius = w * 0.14f, center = Offset(cx - w * 0.18f, cy - h * 0.14f))
+                drawCircle(color = primaryColor, radius = w * 0.12f, center = Offset(cx + w * 0.18f, cy + h * 0.15f))
+            }
+            TransitionType.MATTE_BRUSH -> {
+                for (i in 0..2) {
+                    val y = h * (0.24f + i * 0.25f)
+                    drawLine(if (i == 1) accentColor else primaryColor, Offset(w * (0.12f + i * 0.06f), y), Offset(w * (0.86f - (2 - i) * 0.06f), y), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            TransitionType.MATTE_STAR -> {
+                val p = Path()
+                val outer = w * 0.42f
+                val inner = outer * 0.45f
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) outer else inner
+                    val rad = (-90.0 + i * 36.0) * (PI / 180.0)
+                    val px = cx + (r * cos(rad)).toFloat()
+                    val py = cy + (r * sin(rad)).toFloat()
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                p.close()
+                drawPath(p, accentColor.copy(alpha = 0.45f))
+                drawPath(p, primaryColor, style = stroke)
+            }
+            TransitionType.GLITCH -> {
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.16f, h * 0.2f), size = Size(w * 0.54f, h * 0.14f))
+                drawRect(color = accentColor, topLeft = Offset(w * 0.3f, h * 0.44f), size = Size(w * 0.54f, h * 0.14f))
+                drawRect(color = primaryColor, topLeft = Offset(w * 0.12f, h * 0.68f), size = Size(w * 0.46f, h * 0.14f))
+            }
+            TransitionType.FX_RGB_SPLIT -> {
+                drawCircle(color = Color(0xFFFF5252), radius = w * 0.22f, center = Offset(cx - 4.dp.toPx(), cy), style = stroke)
+                drawCircle(color = Color(0xFF40C4FF), radius = w * 0.22f, center = Offset(cx + 4.dp.toPx(), cy), style = stroke)
+            }
+            TransitionType.WHIP_PAN -> {
+                for (i in 0..2) {
+                    val y = h * (0.28f + i * 0.22f)
+                    drawLine(if (i == 1) accentColor else primaryColor, Offset(w * 0.12f, y), Offset(w * 0.88f, y), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            TransitionType.FX_SHAKE_1, TransitionType.FX_SHAKE_2 -> {
+                val p = Path().apply {
+                    moveTo(w * 0.14f, cy)
+                    lineTo(w * 0.32f, h * 0.22f)
+                    lineTo(w * 0.5f, h * 0.78f)
+                    lineTo(w * 0.68f, h * 0.22f)
+                    lineTo(w * 0.86f, cy)
+                }
+                drawPath(p, if (type == TransitionType.FX_SHAKE_1) accentColor else primaryColor, style = stroke)
+            }
+            TransitionType.FX_LIGHT_LEAK, TransitionType.FX_FILM_BURN -> {
+                drawCircle(color = Color(0xFFFFAB40).copy(alpha = 0.65f), radius = w * 0.34f, center = Offset(w * 0.68f, h * 0.32f))
+                drawCircle(color = primaryColor, radius = w * 0.16f, center = Offset(cx, cy), style = stroke)
+            }
+            TransitionType.FX_PIXELATE -> {
+                for (i in 0..2) {
+                    drawRect(color = if (i == 1) accentColor else primaryColor, topLeft = Offset(w * (0.2f + i * 0.22f), h * (0.58f - i * 0.18f)), size = Size(w * 0.2f, h * 0.2f))
+                }
+            }
+            TransitionType.FX_RIPPLE -> {
+                drawCircle(color = primaryColor, radius = w * 0.4f, style = stroke)
+                drawCircle(color = accentColor, radius = w * 0.24f, style = stroke)
+                drawCircle(color = primaryColor, radius = w * 0.08f, style = stroke)
+            }
+            TransitionType.FX_SWIRL -> {
+                drawArc(color = primaryColor, startAngle = 0f, sweepAngle = 240f, useCenter = false, topLeft = Offset(w * 0.15f, h * 0.15f), size = Size(w * 0.7f, h * 0.7f), style = stroke)
+                drawArc(color = accentColor, startAngle = 140f, sweepAngle = 220f, useCenter = false, topLeft = Offset(w * 0.3f, h * 0.3f), size = Size(w * 0.4f, h * 0.4f), style = stroke)
+            }
+            TransitionType.FX_ZOOM_BLUR -> {
+                drawStarRays(cx, cy, w * 0.42f, accentColor)
+                drawCircle(color = primaryColor, radius = w * 0.12f)
+            }
+            TransitionType.FX_KALEIDOSCOPE, TransitionType.NONE -> {
+                val p = Path()
+                for (i in 0 until 6) {
+                    val rad = (i * 60.0) * (PI / 180.0)
+                    val px = cx + (w * 0.38f * cos(rad)).toFloat()
+                    val py = cy + (w * 0.38f * sin(rad)).toFloat()
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                p.close()
+                drawPath(p, accentColor.copy(alpha = 0.35f))
+                drawPath(p, primaryColor, style = stroke)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawStarRays(cx: Float, cy: Float, r: Float, color: Color) {
+    for (i in 0 until 8) {
+        val rad = (i * 45.0) * (PI / 180.0)
+        val x2 = cx + (r * cos(rad)).toFloat()
+        val y2 = cy + (r * sin(rad)).toFloat()
+        drawLine(color = color, start = Offset(cx, cy), end = Offset(x2, y2), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 
@@ -514,10 +1017,64 @@ fun StickersAndTtsPanel(
     onAddSticker: (String, String, StickerKind) -> Unit,
     onGenerateTts: (String) -> Unit,
     onDone: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedSticker: StickerLayer? = null,
+    onToggleStickerLock: ((String) -> Unit)? = null,
+    onDuplicateSticker: ((String) -> Unit)? = null,
+    onDeleteSticker: ((String) -> Unit)? = null
 ) {
     var ttsText by remember { mutableStateOf("Welcome to VakEdit") }
     ProPanelContainer(title = "Stickers, Lower-Thirds & TTS", onDone = onDone, modifier = modifier) {
+        if (selectedSticker != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(VakEditTheme.shapes.sm)
+                    .background(VakEditTheme.colors.surfaceCard)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = selectedSticker.label,
+                    style = VakEditTheme.typography.labelMedium,
+                    color = VakEditTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                onToggleStickerLock?.let { toggleLock ->
+                    IconButton(onClick = { toggleLock(selectedSticker.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = if (selectedSticker.isLocked) Lucide.Lock else Lucide.LockOpen,
+                            contentDescription = "Lock sticker",
+                            tint = VakEditTheme.colors.accentPurple,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                onDuplicateSticker?.let { dup ->
+                    IconButton(onClick = { dup(selectedSticker.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Lucide.Copy,
+                            contentDescription = "Duplicate sticker",
+                            tint = VakEditTheme.colors.textPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                onDeleteSticker?.let { del ->
+                    IconButton(onClick = { del(selectedSticker.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Lucide.Trash2,
+                            contentDescription = "Delete sticker",
+                            tint = VakEditTheme.colors.destructiveRed,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
             listOf(
                 Triple("stk_fire", "🔥 Fire", StickerKind.STICKER),

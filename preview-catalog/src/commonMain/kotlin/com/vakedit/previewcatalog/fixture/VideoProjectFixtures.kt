@@ -3,11 +3,15 @@ package com.vakedit.previewcatalog.fixture
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.AudioCategory
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.SpeedPreset
+import com.vakedit.core.domain.model.StickerKind
+import com.vakedit.core.domain.model.StickerLayer
 import com.vakedit.core.domain.model.TextAlignment
 import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 
@@ -35,6 +39,7 @@ object VideoProjectFixtures {
                 lutFilter = LutFilter.CINEMATIC,
                 lutIntensity = 0.78f,
                 speedCurve = SpeedPreset.NORMAL.points,
+                transitionOut = ClipTransition(type = TransitionType.MATTE_CIRCLE, durationMs = 800L),
                 volume = 0.9f
             ),
             VideoClip(
@@ -80,6 +85,16 @@ object VideoProjectFixtures {
                 opacity = 0.95f,
                 offsetXNorm = 0.5f,
                 offsetYNorm = 0.53f
+            )
+        ),
+        stickerLayers = listOf(
+            StickerLayer(
+                id = "stk_preview_1",
+                assetId = "stk_sparkle",
+                label = "Sparkle GIF",
+                kind = StickerKind.GIF,
+                startMs = 1_200L,
+                endMs = 4_800L
             )
         ),
         audioClips = listOf(
@@ -142,6 +157,16 @@ object VideoProjectFixtures {
                 hasShadow = true,
                 offsetXNorm = 0.5f,
                 offsetYNorm = 0.48f
+            )
+        ),
+        stickerLayers = listOf(
+            StickerLayer(
+                id = "stk_preview_1",
+                assetId = "stk_sparkle",
+                label = "Sparkle GIF",
+                kind = StickerKind.GIF,
+                startMs = 1_200L,
+                endMs = 4_800L
             )
         ),
         audioClips = listOf(

@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class TrackType(val prefix: String) {
     TEXT("T"),
+    STICKER("S"),
     VIDEO("V"),
     OVERLAY("O"),
     AUDIO("A")
@@ -61,9 +62,27 @@ data class StickerLayer(
     val scale: Float = 1.0f,
     val rotationDeg: Float = 0f,
     val opacity: Float = 1.0f,
+    val trackLane: Int = 0,
+    val isLocked: Boolean = false,
+    val isHidden: Boolean = false,
     val keyframes: List<LayerKeyframe> = emptyList(),
     val trackingTargetClipId: String? = null
-)
+) {
+    val durationMs: Long
+        get() = (endMs - startMs).coerceAtLeast(MIN_DURATION_MS)
+
+    fun baseTransform(): EvaluatedTransform = EvaluatedTransform(
+        offsetXNorm = offsetXNorm,
+        offsetYNorm = offsetYNorm,
+        scale = scale,
+        rotationDeg = rotationDeg,
+        opacity = opacity
+    )
+
+    companion object {
+        const val MIN_DURATION_MS = 200L
+    }
+}
 
 @Serializable
 enum class ProxyState {

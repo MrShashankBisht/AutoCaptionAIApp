@@ -3,21 +3,108 @@ package com.vakedit.core.domain.model
 import kotlinx.serialization.Serializable
 
 /**
- * GPU shader / compositor transition types between adjacent timeline clips (Screen 30).
+ * Categorized transition groups matching VN Video Editor (`Base`, `Matte`, `Effect`).
  */
 @Serializable
-enum class TransitionType(val displayName: String) {
-    NONE("None"),
-    DISSOLVE("Dissolve"),
-    FADE("Fade"),
-    WIPE("Wipe"),
-    ZOOM("Zoom"),
-    GLITCH("Glitch"),
-    WHIP_PAN("Whip Pan"),
-    SLIDE("Slide"),
-    SPIN("Spin"),
-    BLUR("Blur"),
-    CROSSFADE("Crossfade")
+enum class TransitionCategory(val displayName: String) {
+    BASE("Base"),
+    MATTE("Matte"),
+    EFFECT("Effect")
+}
+
+/**
+ * Progress easing curves applied to clip transitions.
+ */
+@Serializable
+enum class TransitionEasing(val displayName: String) {
+    LINEAR("Linear"),
+    EASE_IN_OUT_CUBIC("Smooth"),
+    EASE_OUT_QUINT("Snappy");
+
+    fun apply(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return when (this) {
+            LINEAR -> x
+            EASE_IN_OUT_CUBIC -> if (x < 0.5f) {
+                4f * x * x * x
+            } else {
+                val f = -2f * x + 2f
+                1f - (f * f * f) / 2f
+            }
+            EASE_OUT_QUINT -> {
+                val inv = 1f - x
+                1f - inv * inv * inv * inv * inv
+            }
+        }
+    }
+}
+
+/**
+ * GPU shader / compositor transition types between adjacent timeline clips (Screen 30).
+ *
+ * Preserves all legacy enum names (`NONE`, `DISSOLVE`, `FADE`, `WIPE`, `ZOOM`, `GLITCH`,
+ * `WHIP_PAN`, `SLIDE`, `SPIN`, `BLUR`, `CROSSFADE`) for backward-compatible JSON deserialization.
+ */
+@Serializable
+enum class TransitionType(
+    val category: TransitionCategory?,
+    val displayName: String,
+    val shaderId: Int,
+    val defaultDurationMs: Long = 800L,
+    val effectKey: String,
+    val defaultEasing: TransitionEasing = TransitionEasing.EASE_IN_OUT_CUBIC
+) {
+    NONE(null, "None", 0, 0L, "none", TransitionEasing.LINEAR),
+
+    // Base (12 transitions)
+    FADE(TransitionCategory.BASE, "Black", 1, 800L, "base_black"),
+    WHITE_FLASH(TransitionCategory.BASE, "White", 2, 600L, "base_white"),
+    ZOOM(TransitionCategory.BASE, "Zoom 1", 3, 700L, "base_zoom_1", TransitionEasing.EASE_OUT_QUINT),
+    ZOOM_OUT_TUNNEL(TransitionCategory.BASE, "Zoom 2", 4, 700L, "base_zoom_2", TransitionEasing.EASE_OUT_QUINT),
+    DISSOLVE(TransitionCategory.BASE, "Dissolve 1", 5, 800L, "base_dissolve_1"),
+    CROSSFADE(TransitionCategory.BASE, "Dissolve 2", 6, 800L, "base_dissolve_2"),
+    SLIDE(TransitionCategory.BASE, "Slide Left", 7, 700L, "base_slide_left", TransitionEasing.EASE_OUT_QUINT),
+    PUSH_RIGHT(TransitionCategory.BASE, "Push", 8, 700L, "base_push_right", TransitionEasing.EASE_OUT_QUINT),
+    WIPE(TransitionCategory.BASE, "Wipe", 9, 800L, "base_wipe"),
+    BLUR(TransitionCategory.BASE, "Blur", 10, 700L, "base_blur"),
+    SPIN(TransitionCategory.BASE, "Rotate 1", 11, 700L, "base_rotate_1", TransitionEasing.EASE_OUT_QUINT),
+    BLINK(TransitionCategory.BASE, "Blink", 12, 500L, "base_blink"),
+
+    // Matte (12 transitions — procedural SDF / alpha-mask / geometric matte reveals)
+    MATTE_CIRCLE(TransitionCategory.MATTE, "Circle Iris", 13, 800L, "matte_circle"),
+    MATTE_DIAMOND(TransitionCategory.MATTE, "Diamond", 14, 800L, "matte_diamond"),
+    MATTE_RECTANGLE(TransitionCategory.MATTE, "Box Split", 15, 800L, "matte_rectangle"),
+    MATTE_BLINDS_H(TransitionCategory.MATTE, "Blinds H", 16, 800L, "matte_blinds_h"),
+    MATTE_BLINDS_V(TransitionCategory.MATTE, "Blinds V", 17, 800L, "matte_blinds_v"),
+    MATTE_DIAGONAL(TransitionCategory.MATTE, "Diagonal", 18, 800L, "matte_diagonal"),
+    MATTE_BARN_DOOR(TransitionCategory.MATTE, "Barn Door", 19, 800L, "matte_barn_door"),
+    MATTE_RADIAL_CLOCK(TransitionCategory.MATTE, "Clock Sweep", 20, 800L, "matte_radial_clock"),
+    MATTE_GRID(TransitionCategory.MATTE, "Grid Mosaic", 21, 800L, "matte_grid"),
+    MATTE_INK(TransitionCategory.MATTE, "Ink Splash", 22, 900L, "matte_ink"),
+    MATTE_BRUSH(TransitionCategory.MATTE, "Paint Brush", 23, 850L, "matte_brush"),
+    MATTE_STAR(TransitionCategory.MATTE, "Starburst", 24, 800L, "matte_star"),
+
+    // Effect (12 transitions — camera shake, glitch, light leak, optical & warp FX)
+    GLITCH(TransitionCategory.EFFECT, "Glitch", 25, 600L, "fx_glitch"),
+    FX_RGB_SPLIT(TransitionCategory.EFFECT, "RGB Split", 26, 600L, "fx_rgb_split"),
+    WHIP_PAN(TransitionCategory.EFFECT, "Whip Pan", 27, 500L, "fx_whip_pan", TransitionEasing.EASE_OUT_QUINT),
+    FX_SHAKE_1(TransitionCategory.EFFECT, "Shake 1", 28, 500L, "fx_shake_1", TransitionEasing.EASE_OUT_QUINT),
+    FX_SHAKE_2(TransitionCategory.EFFECT, "Shake 2", 29, 500L, "fx_shake_2", TransitionEasing.EASE_OUT_QUINT),
+    FX_LIGHT_LEAK(TransitionCategory.EFFECT, "Light Leak", 30, 800L, "fx_light_leak"),
+    FX_FILM_BURN(TransitionCategory.EFFECT, "Film Burn", 31, 800L, "fx_film_burn"),
+    FX_PIXELATE(TransitionCategory.EFFECT, "Pixelate", 32, 700L, "fx_pixelate"),
+    FX_RIPPLE(TransitionCategory.EFFECT, "Ripple", 33, 800L, "fx_ripple"),
+    FX_SWIRL(TransitionCategory.EFFECT, "Swirl", 34, 750L, "fx_swirl"),
+    FX_ZOOM_BLUR(TransitionCategory.EFFECT, "Zoom Blur", 35, 600L, "fx_zoom_blur", TransitionEasing.EASE_OUT_QUINT),
+    FX_KALEIDOSCOPE(TransitionCategory.EFFECT, "Prism", 36, 750L, "fx_kaleidoscope");
+
+    companion object {
+        fun byCategory(category: TransitionCategory): List<TransitionType> =
+            entries.filter { it.category == category }
+
+        fun fromShaderId(shaderId: Int): TransitionType =
+            entries.firstOrNull { it.shaderId == shaderId } ?: NONE
+    }
 }
 
 @Serializable
@@ -31,8 +118,11 @@ enum class TransitionAlignment(val displayName: String) {
 data class ClipTransition(
     val type: TransitionType = TransitionType.NONE,
     val durationMs: Long = 600L,
-    val alignment: TransitionAlignment = TransitionAlignment.CENTER_AT_CUT
-)
+    val alignment: TransitionAlignment = TransitionAlignment.CENTER_AT_CUT,
+    val easing: TransitionEasing = TransitionEasing.EASE_IN_OUT_CUBIC
+) {
+    fun easedProgress(rawProgress: Float): Float = easing.apply(rawProgress)
+}
 
 /**
  * GPU blend modes for video clips and overlays (Screen 32).

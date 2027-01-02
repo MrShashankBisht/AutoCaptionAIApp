@@ -2,6 +2,7 @@ package com.vakedit.feature.editor
 
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.AudioCategory
+import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.CloudCaptionMode
 import com.vakedit.core.domain.model.CloudTranscriptionJob
 import com.vakedit.core.domain.model.EditorTool
@@ -12,7 +13,10 @@ import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.SpeedPoint
+import com.vakedit.core.domain.model.StickerKind
 import com.vakedit.core.domain.model.TextAlignment
+import com.vakedit.core.domain.model.TransitionCategory
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.AudioExtractorPort
@@ -800,6 +804,127 @@ class EditorViewModelTest {
         assertEquals(MaskShape.CUSTOM, updatedOverlay.mask.shape)
         assertEquals(true, updatedOverlay.mask.invert)
         assertEquals(MaskShape.LINEAR, vm.uiState.value.selectedClip!!.mask.shape)
+    }
+
+    @Test
+    fun splitAndTransitionCutWorkflow_supportsAllCategoriesPreviewCancelApplyAllAndCommit() = runTest(testDispatcher) {
+        assertTrue(TransitionType.byCategory(TransitionCategory.BASE).size >= 12)
+        assertTrue(TransitionType.byCategory(TransitionCategory.MATTE).size >= 12)
+        assertTrue(TransitionType.byCategory(TransitionCategory.EFFECT).size >= 12)
+
+        val repo = FakeProjectRepository()
+        val player = FakePlayerPort()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = player,
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort()
+        )
+        advanceUntilIdle()
+
+        // Single clip: opening Transitions toolbar shows helpful guidance without opening empty panel
+        vm.openTool(EditorTool.Transition)
+        assertEquals(EditorTool.None, vm.uiState.value.activeTool)
+        assertEquals("Add or split a clip to add a transition", vm.uiState.value.statusMessage)
+
+        // Split clip -> creates 2 clips with NONE on interior cut
+        vm.seekTo(2_000L)
+        vm.splitSelectedOrPlayheadClip()
+        advanceUntilIdle()
+        val afterSplit = vm.uiState.value.project!!.clips
+        assertEquals(2, afterSplit.size)
+        val leftId = afterSplit[0].id
+        val rightId = afterSplit[1].id
+        assertEquals(TransitionType.NONE, afterSplit[0].transitionOut.type)
+
+        // Tap between-clip [+] opens Transition panel at cut position and selects leftClip
+        vm.openTransitionForCut(leftId, rightId)
+        assertEquals(EditorTool.Transition, vm.uiState.value.activeTool)
+        assertEquals(leftId, vm.uiState.value.selectedClipId)
+        assertEquals(leftId, vm.uiState.value.activeTransitionCut?.leftClipId)
+        assertEquals(rightId, vm.uiState.value.activeTransitionCut?.rightClipId)
+
+        // Preview transition + cancel rolls back cleanly
+        vm.previewClipTransition(
+            leftId,
+            ClipTransition(type = TransitionType.MATTE_CIRCLE, durationMs = 900L),
+            playCutPreview = false
+        )
+        assertEquals(TransitionType.MATTE_CIRCLE, vm.uiState.value.selectedClip?.transitionOut?.type)
+        vm.cancelSubPanel()
+        assertEquals(EditorTool.None, vm.uiState.value.activeTool)
+        assertEquals(TransitionType.NONE, vm.uiState.value.project!!.clips[0].transitionOut.type)
+
+        // Split again to create 3 clips, test Apply All Cuts (check-check), then undo-safe Commit
+        vm.seekTo(3_500L)
+        vm.splitSelectedOrPlayheadClip()
+        advanceUntilIdle()
+        val threeClips = vm.uiState.value.project!!.clips
+        assertEquals(3, threeClips.size)
+
+        vm.openTransitionForCut(threeClips[0].id, threeClips[1].id)
+        val glitchTrans = ClipTransition(type = TransitionType.FX_RGB_SPLIT, durationMs = 600L)
+        vm.applyTransitionToAllCuts(glitchTrans)
+        val afterAll = vm.uiState.value.project!!.clips
+        assertEquals(TransitionType.FX_RGB_SPLIT, afterAll[0].transitionOut.type)
+        assertEquals(TransitionType.FX_RGB_SPLIT, afterAll[1].transitionOut.type)
+        assertEquals(TransitionType.NONE, afterAll[2].transitionOut.type)
+        assertEquals(EditorTool.None, vm.uiState.value.activeTool)
+
+        // Edit single cut via preview + confirm Commit
+        vm.openTransitionForCut(afterAll[1].id, afterAll[2].id)
+        vm.previewClipTransition(
+            afterAll[1].id,
+            ClipTransition(type = TransitionType.BLINK, durationMs = 500L),
+            playCutPreview = false
+        )
+        vm.commitSubPanel()
+        assertEquals(TransitionType.BLINK, vm.uiState.value.project!!.clips[1].transitionOut.type)
+        assertEquals(TransitionType.FX_RGB_SPLIT, vm.uiState.value.project!!.clips[0].transitionOut.type)
+    }
+
+    @Test
+    fun stickerLayerTimeline_supportsAddSelectTrimMoveDuplicateLockAndDelete() = runTest(testDispatcher) {
+        val repo = FakeProjectRepository()
+        val vm = EditorViewModel(
+            projectId = "demo_1",
+            projectRepository = repo,
+            videoPlayer = FakePlayerPort(),
+            videoExporter = FakeExporterPort(),
+            frameExtractor = FakeExtractorPort()
+        )
+        advanceUntilIdle()
+
+        vm.addStickerLayer("stk_fire", "Fire", StickerKind.STICKER)
+        val firstStickerId = vm.uiState.value.selectedStickerLayerId
+        assertNotNull(firstStickerId)
+        assertEquals(1, vm.uiState.value.project!!.stickerLayers.size)
+
+        vm.previewStickerTiming(firstStickerId, newStartMs = 200L, newEndMs = 2_400L)
+        vm.commitStickerTransform()
+        vm.previewMoveStickerLayer(firstStickerId, newStartMs = 500L, laneDirection = 0)
+        vm.commitMoveStickerLayer()
+        val moved = vm.uiState.value.project!!.stickerLayers.first { it.id == firstStickerId }
+        assertEquals(500L, moved.startMs)
+        assertEquals(2_700L, moved.endMs)
+
+        // Duplicate via unified selected item bar
+        vm.duplicateSelectedItem()
+        assertEquals(2, vm.uiState.value.project!!.stickerLayers.size)
+        val dupStickerId = vm.uiState.value.selectedStickerLayerId!!
+        assertTrue(dupStickerId != firstStickerId)
+
+        // Lock blocks delete until unlocked
+        vm.toggleLockSelectedItem()
+        assertTrue(vm.uiState.value.isSelectedItemLocked)
+        vm.deleteSelectedItem()
+        assertEquals(2, vm.uiState.value.project!!.stickerLayers.size)
+
+        vm.toggleLockSelectedItem()
+        assertFalse(vm.uiState.value.isSelectedItemLocked)
+        vm.deleteSelectedItem()
+        assertEquals(1, vm.uiState.value.project!!.stickerLayers.size)
     }
 
     private class FakeTextStyleRepository : TextStyleRepository {

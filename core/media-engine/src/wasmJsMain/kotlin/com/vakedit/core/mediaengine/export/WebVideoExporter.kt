@@ -1,6 +1,7 @@
 package com.vakedit.core.mediaengine.export
 
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.ExportConfig
@@ -10,6 +11,8 @@ import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.WebGl2LutRenderer
+import com.vakedit.core.mediaengine.lut.WebTransitionCompositor
+import com.vakedit.core.mediaengine.timeline.TimelineScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
 import kotlinx.coroutines.channels.awaitClose
@@ -73,6 +76,8 @@ class WebVideoExporter(
                     createMediaRecorderSessionJs(outW, outH, fps)
                 }
 
+                val scheduler = TimelineScheduler(evaluateSpeedCurve)
+                val outScratchCanvas = WebTransitionCompositor.createScratchCanvas(outW, outH)
                 val totalFrames = ((totalDurationMs * fps) / 1000.0).roundToInt().coerceAtLeast(1)
                 val frameDurationMs = 1000.0 / fps.toDouble()
                 val compositeCanvas = getSessionCanvasJs(session)
@@ -84,31 +89,60 @@ class WebVideoExporter(
                     val timestampMs = (frameIdx * frameDurationMs).roundToLong().coerceAtMost(totalDurationMs)
                     clearCompositeCanvasJs(compositeCanvas, outW, outH)
 
-                    // 1. Main clip via WebGL2 LUT renderer
-                    val activeClip = findActiveClip(normalizedClips, timestampMs)
-                    if (activeClip != null) {
-                        val el = videoEls[activeClip.id]
-                        if (el != null) {
-                            val rel = (timestampMs - activeClip.timelineStartMs).coerceAtLeast(0L)
-                            val srcOff = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(activeClip, rel)
-                            val srcSec = (activeClip.trimStartMs + srcOff) / 1000.0
-                            seekExportVideoJs(el, srcSec).await<JsAny?>()
-                            val gradedCanvas = lutRenderer.renderVideoToCanvas(
-                                videoElement = el,
+                    // 1. Main clip via WebGL2 LUT renderer (with A -> B transition compositing)
+                    val plan = scheduler.evaluate(project, timestampMs)
+                    val primary = plan.primaryVideo
+                    if (primary != null) {
+                        val activeClip = primary.clip
+                        val elA = videoEls[activeClip.id]
+                        if (elA != null) {
+                            seekExportVideoJs(elA, primary.sourcePositionMs / 1000.0).await<JsAny?>()
+                            val gradedA = lutRenderer.renderVideoToCanvas(
+                                videoElement = elA,
                                 filter = activeClip.lutFilter,
                                 intensity = activeClip.lutIntensity,
                                 cropModeIsCrop = project.cropMode == CropMode.CROP,
                                 targetW = outW,
                                 targetH = outH
                             )
-                            if (gradedCanvas != null) {
-                                val tf = if (activeClip.keyframes.isEmpty()) activeClip.baseTransform()
-                                else evaluateKeyframes.evaluate(activeClip.keyframes, rel, activeClip.baseTransform())
-                                drawTransformedCanvasJs(
-                                    compositeCanvas, gradedCanvas, outW, outH,
-                                    tf.offsetXNorm.toDouble(), tf.offsetYNorm.toDouble(),
-                                    tf.scale.toDouble(), tf.rotationDeg.toDouble(), tf.opacity.toDouble()
-                                )
+                            val transition = plan.activeTransition
+                            val incoming = plan.transitionIncomingVideo
+                            if (gradedA != null) {
+                                if (transition != null &&
+                                    transition.type != TransitionType.NONE &&
+                                    plan.easedTransitionProgress > 0.0005f
+                                ) {
+                                    WebTransitionCompositor.copyCanvas(gradedA, outScratchCanvas, outW, outH)
+                                    val gradedB = incoming?.let { inc ->
+                                        val elB = videoEls[inc.clip.id] ?: return@let null
+                                        seekExportVideoJs(elB, inc.sourcePositionMs / 1000.0).await<JsAny?>()
+                                        lutRenderer.renderVideoToCanvas(
+                                            videoElement = elB,
+                                            filter = inc.clip.lutFilter,
+                                            intensity = inc.clip.lutIntensity,
+                                            cropModeIsCrop = project.cropMode == CropMode.CROP,
+                                            targetW = outW,
+                                            targetH = outH
+                                        )
+                                    }
+                                    WebTransitionCompositor.composite(
+                                        dest = compositeCanvas,
+                                        outCanvas = outScratchCanvas,
+                                        inCanvas = gradedB,
+                                        width = outW,
+                                        height = outH,
+                                        transId = transition.type.shaderId,
+                                        easedProgress = plan.easedTransitionProgress
+                                    )
+                                } else {
+                                    val tf = if (activeClip.keyframes.isEmpty()) activeClip.baseTransform()
+                                    else evaluateKeyframes.evaluate(activeClip.keyframes, primary.timelineOffsetMs, activeClip.baseTransform())
+                                    drawTransformedCanvasJs(
+                                        compositeCanvas, gradedA, outW, outH,
+                                        tf.offsetXNorm.toDouble(), tf.offsetYNorm.toDouble(),
+                                        tf.scale.toDouble(), tf.rotationDeg.toDouble(), tf.opacity.toDouble()
+                                    )
+                                }
                             }
                         }
                     }

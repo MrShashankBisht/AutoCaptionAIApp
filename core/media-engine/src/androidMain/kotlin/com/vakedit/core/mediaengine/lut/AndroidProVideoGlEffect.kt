@@ -107,7 +107,8 @@ private class ProVideoShaderProgram(
             val transUs = (transitionOut.durationMs * 1_000L).coerceIn(100_000L, clipDurationUs)
             val startTransUs = (clipDurationUs - transUs).coerceAtLeast(0L)
             if (presentationTimeUs >= startTransUs) {
-                transProgress = ((presentationTimeUs - startTransUs).toFloat() / transUs.toFloat()).coerceIn(0f, 1f)
+                val rawProgress = ((presentationTimeUs - startTransUs).toFloat() / transUs.toFloat()).coerceIn(0f, 1f)
+                transProgress = transitionOut.easedProgress(rawProgress)
             }
         }
 
@@ -181,8 +182,8 @@ private class ProVideoShaderProgram(
             program.setFloatUniform("uChromaEdge", chromaKey.edgeRefinement)
             program.setFloatUniform("uChromaSpill", chromaKey.spillSuppression)
 
-            // Transition uniforms
-            program.setIntUniform("uTransType", transitionOut.type.ordinal)
+            // Transition uniforms (always dispatch by stable shaderId 0..36)
+            program.setIntUniform("uTransType", transitionOut.type.shaderId)
             program.setFloatUniform("uTransProgress", transProgress)
 
             program.bindAttributesAndUniforms()
@@ -281,19 +282,32 @@ private class ProVideoShaderProgram(
                     uv = (uv - 0.5) / z + 0.5;
                 }
 
-                // Transition UV warps (Zoom=4, Glitch=5, WhipPan=6, Slide=7, Spin=8)
+                // Transition UV warps by stable shaderId (1..36)
                 if (uTransProgress > 0.001) {
-                    if (uTransType == 4) {
-                        float z = 1.0 + uTransProgress * 1.4;
+                    if (uTransType == 3) {
+                        float z = 1.0 + uTransProgress * 0.9;
                         uv = (uv - 0.5) / z + 0.5;
-                    } else if (uTransType == 6 || uTransType == 7) {
-                        uv.x += uTransProgress * (uTransType == 6 ? 0.65 : 1.0);
-                    } else if (uTransType == 8) {
-                        float ang = uTransProgress * 3.14159;
+                    } else if (uTransType == 4) {
+                        float z = mix(1.0, 0.5, uTransProgress);
+                        uv = (uv - 0.5) / z + 0.5;
+                    } else if (uTransType == 7 || uTransType == 8 || uTransType == 27) {
+                        uv.x += uTransProgress * (uTransType == 27 ? 0.85 : 0.75);
+                    } else if (uTransType == 11) {
+                        float ang = uTransProgress * 1.65;
                         vec2 d = uv - 0.5;
                         uv = vec2(d.x * cos(ang) - d.y * sin(ang), d.x * sin(ang) + d.y * cos(ang)) + 0.5;
-                    } else if (uTransType == 5) {
+                    } else if (uTransType == 25) {
                         uv.x += (rand(vec2(floor(uv.y * 24.0), uTime)) - 0.5) * 0.12 * uTransProgress;
+                    } else if (uTransType == 28 || uTransType == 29) {
+                        uv.x += sin(uTransProgress * 36.0) * 0.025 * sin(uTransProgress * 3.14159);
+                    } else if (uTransType == 33) {
+                        vec2 d = uv - 0.5;
+                        float r = length(d);
+                        uv += (r > 0.001 ? d / r : vec2(0.0)) * sin(r * 32.0 - uTransProgress * 16.0) * 0.025 * uTransProgress;
+                    } else if (uTransType == 34) {
+                        vec2 d = uv - 0.5;
+                        float a = uTransProgress * 4.0 * smoothstep(0.75, 0.0, length(d));
+                        uv = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) + 0.5;
                     }
                 }
 
@@ -388,13 +402,21 @@ private class ProVideoShaderProgram(
                     alpha *= maskAlpha;
                 }
 
-                // Transition fade/wipe/dissolve at end of clip
+                // Transition reveal / dip at end of clip
                 if (uTransProgress > 0.001) {
-                    if (uTransType == 1 || uTransType == 2 || uTransType == 10) {
+                    if (uTransType == 2 || uTransType == 30 || uTransType == 31) {
+                        vec3 flashCol = (uTransType == 2) ? vec3(1.0) : vec3(1.0, 0.62, 0.25);
+                        col = mix(col, flashCol, uTransProgress);
+                    } else if (uTransType == 9) {
+                        col *= step(uTransProgress, clampedUv.x);
+                    } else if (uTransType == 13) {
+                        float r = length(clampedUv - 0.5);
+                        col *= 1.0 - smoothstep((1.0 - uTransProgress) * 0.72 - 0.03, (1.0 - uTransProgress) * 0.72 + 0.03, r);
+                    } else if (uTransType == 16 || uTransType == 17) {
+                        float slat = fract(((uTransType == 16) ? clampedUv.y : clampedUv.x) * 8.0);
+                        col *= step(uTransProgress, slat);
+                    } else {
                         col *= (1.0 - uTransProgress);
-                    } else if (uTransType == 3) {
-                        float wipe = step(uTransProgress, clampedUv.x);
-                        col *= wipe;
                     }
                 }
 

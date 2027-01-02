@@ -640,6 +640,7 @@ fun EditorScreenContent(
                                 selectedClipId = state.selectedClipId,
                                 selectedOverlayId = state.selectedOverlayId,
                                 selectedTextLayerId = state.selectedTextLayerId,
+                                selectedStickerLayerId = state.selectedStickerLayerId,
                                 selectedAudioClipId = state.selectedAudioClipId,
                                 onSelectClip = { id -> viewModel?.selectClip(id) },
                                 onSelectOverlay = { id ->
@@ -649,6 +650,10 @@ fun EditorScreenContent(
                                 onSelectTextLayer = { id ->
                                     viewModel?.selectTextLayer(id)
                                     if (id != null) viewModel?.openTool(EditorTool.Text())
+                                },
+                                onSelectStickerLayer = { id ->
+                                    viewModel?.selectStickerLayer(id)
+                                    if (id != null) viewModel?.openTool(EditorTool.Stickers)
                                 },
                                 onSelectAudioClip = { id ->
                                     viewModel?.selectAudioClip(id)
@@ -666,6 +671,10 @@ fun EditorScreenContent(
                                     viewModel?.previewTextTiming(id, start, dur)
                                 },
                                 onTrimTextLayerCommit = { viewModel?.commitTextTransform() },
+                                onTrimStickerLayerPreview = { id, start, end ->
+                                    viewModel?.previewStickerTiming(id, start, end)
+                                },
+                                onTrimStickerLayerCommit = { viewModel?.commitStickerTransform() },
                                 onTrimAudioPreview = { id, start, dur ->
                                     viewModel?.previewAudioTrim(id, start, dur)
                                 },
@@ -679,11 +688,25 @@ fun EditorScreenContent(
                                     viewModel?.previewMoveTextLayer(id, start, dir)
                                 },
                                 onMoveTextLayerCommit = { viewModel?.commitMoveTextLayer() },
+                                onMoveStickerLayerPreview = { id, start, dir ->
+                                    viewModel?.previewMoveStickerLayer(id, start, dir)
+                                },
+                                onMoveStickerLayerCommit = { viewModel?.commitMoveStickerLayer() },
                                 onMoveAudioPreview = { id, start, dir ->
                                     viewModel?.previewMoveAudioClip(id, start, dir)
                                 },
                                 onMoveAudioCommit = { viewModel?.commitMoveAudioClip() },
                                 onAddClipClick = onAddClipFromPicker,
+                                onAddOverlayClick = { viewModel?.openOverlayPickerModal() },
+                                onAddTextClick = {
+                                    viewModel?.addDefaultTextLayer()
+                                    viewModel?.openTool(EditorTool.Text(TextSubTab.TEXT))
+                                },
+                                onAddStickerClick = { viewModel?.openTool(EditorTool.Stickers) },
+                                onAddAudioClick = { viewModel?.openTool(EditorTool.Audio()) },
+                                onTransitionClick = { leftId, rightId ->
+                                    viewModel?.openTransitionForCut(leftId, rightId)
+                                },
                                 frameExtractor = frameExtractor,
                                 speedCurveEvaluator = evaluateSpeedCurve,
                                 modifier = timelineModifier
@@ -1056,8 +1079,15 @@ fun EditorScreenContent(
                                         }
                                         EditorTool.Transition -> TransitionsPanel(
                                             clip = state.selectedClip,
-                                            onSetTransition = { clipId, trans, applyToAll -> viewModel?.setClipTransition(clipId, trans, applyToAll) },
-                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                            cutContext = state.activeTransitionCut,
+                                            onPreviewTransition = { clipId, trans, playCut ->
+                                                viewModel?.previewClipTransition(clipId, trans, playCut)
+                                            },
+                                            onApplyToAllCuts = { trans ->
+                                                viewModel?.applyTransitionToAllCuts(trans)
+                                            },
+                                            onCancel = { viewModel?.cancelSubPanel() },
+                                            onCommit = { viewModel?.commitSubPanel() }
                                         )
                                         EditorTool.Mask -> MaskingPanel(
                                             targetLabel = activeMaskLabel,
@@ -1124,7 +1154,11 @@ fun EditorScreenContent(
                                         EditorTool.Stickers -> StickersAndTtsPanel(
                                             onAddSticker = { assetPath, label, kind -> viewModel?.addStickerLayer(assetPath, label, kind) },
                                             onGenerateTts = { text -> viewModel?.generateTtsAudio(text) },
-                                            onDone = { viewModel?.openTool(EditorTool.None) }
+                                            onDone = { viewModel?.openTool(EditorTool.None) },
+                                            selectedSticker = state.selectedStickerLayer,
+                                            onToggleStickerLock = { id -> viewModel?.toggleStickerLock(id) },
+                                            onDuplicateSticker = { id -> viewModel?.duplicateStickerLayer(id) },
+                                            onDeleteSticker = { id -> viewModel?.deleteStickerLayer(id) }
                                         )
                                         EditorTool.AiTools -> AiSmartToolsPanel(
                                             candidates = state.silenceCandidates,

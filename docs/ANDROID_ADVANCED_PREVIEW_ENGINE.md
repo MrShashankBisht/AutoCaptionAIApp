@@ -98,7 +98,9 @@ The current ducking detector is a simple signal-level threshold, not a trained v
 
 `AndroidAdvancedVideoPlayer` adapts the new engine to the existing `VideoPlayerPort`. Koin selects it only when `AndroidPreviewFeatureFlags.useAdvancedPreview` is enabled. The flag remains **off by default** until device verification is complete.
 
-Export remains on the existing `AndroidVideoExporter` / Media3 Transformer path. The custom EGL preview renderer is not yet a custom export encoder. Keeping export on Transformer avoids replacing a proven export path while preview composition is being validated.
+`TimelineScheduler` evaluates A → B transition windows via `TransitionTimelineMath`, exposing `transitionIncomingVideo`, `activeTransition`, and eased progress across `CENTER_AT_CUT`, `START`, and `END` alignments. `AndroidPreviewEngine` keeps both adjacent clip decoders primed/synced during cut windows (`MAX_ACTIVE_VIDEO_DECODERS = 4`), `AndroidEglPreviewRenderer` composites Clip A and Clip B offscreen FBO textures using `AndroidTransitionGlsl` (all 36 `Base`/`Matte`/`Effect` shader IDs), and `AndroidPreviewAudioMixer` crossfades adjacent clip PCM audio over transition cut boundaries.
+
+Export runs on `AndroidVideoExporter` / Media3 Transformer with a global `AndroidExportTransitionGlEffect` (positioned before `OverlayEffect`) executing the exact shared `AndroidTransitionGlsl` shader across cut windows alongside `GainAndFadeAudioProcessor` audio crossfades.
 
 ## Thread and lifecycle model
 
@@ -125,7 +127,7 @@ The following are intentionally not claimed as complete:
 
 1. Freeze-frame image decoding and rendering still need a dedicated still-image decoder path.
 2. Motion stabilization needs motion analysis or tracked transform data; the current preview does not claim full stabilization.
-3. Cross-dissolve and other multi-clip transition composition need overlapping primary decoder scheduling.
+3. Overlapping A → B multi-clip transition composition (36 `Base`, `Matte`, and `Effect` shaders) and cut audio crossfading are implemented in `TimelineScheduler`, `AndroidPreviewEngine`, `AndroidEglPreviewRenderer`, `AndroidPreviewAudioMixer`, and `AndroidExportTransitionGlEffect`. (Device benchmark profiling remains open.)
 4. Full HSL/curve grading and complete parity with every existing color-grade field remain future work.
 5. Animated GIF/sticker playback and sticker tracking are not implemented; current sticker rendering is static bitmap composition.
 6. Audio pitch-preserving time stretch, denoising, loudness normalization, full voice presets, and calibrated audio-master clock synchronization remain future work.

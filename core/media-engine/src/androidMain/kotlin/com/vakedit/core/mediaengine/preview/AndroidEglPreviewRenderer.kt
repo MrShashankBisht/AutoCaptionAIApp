@@ -31,8 +31,10 @@ import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.mediaengine.export.AndroidTextOverlayRenderer
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.AndroidMaskGlsl
+import com.vakedit.core.mediaengine.lut.AndroidTransitionGlsl
 import com.vakedit.core.mediaengine.lut.CubeLutData
 import com.vakedit.core.mediaengine.lut.CubeLutParser
+import com.vakedit.core.mediaengine.timeline.ActiveVideoClip
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -95,6 +97,13 @@ class AndroidEglPreviewRenderer(
     private val nextDecoderToken = AtomicLong(1L)
     private var textureProgram = 0
     private var textProgram = 0
+    private var transitionProgram = 0
+    private var transitionFboA = 0
+    private var transitionTexA = 0
+    private var transitionFboB = 0
+    private var transitionTexB = 0
+    private var transitionFboWidth = 0
+    private var transitionFboHeight = 0
     private val textOverlayRenderer = context?.let { AndroidTextOverlayRenderer(it) }
     private val evaluateKeyframes = EvaluateKeyframesUseCase()
     private val evaluateMaskUseCase = EvaluateMaskUseCase()
@@ -175,6 +184,7 @@ class AndroidEglPreviewRenderer(
         makeCurrent(pbufferSurface)
         textureProgram = createExternalTextureProgram()
         textProgram = createTextTextureProgram()
+        transitionProgram = createTransitionCompositeProgram()
         initialized = true
     }
 
@@ -299,6 +309,9 @@ class AndroidEglPreviewRenderer(
         plan.primaryVideo?.clip?.let { clip ->
             loadLut(clip.lutFilter)?.let { activeLuts[clip.lutFilter] = it }
         }
+        plan.transitionIncomingVideo?.clip?.let { clip ->
+            loadLut(clip.lutFilter)?.let { activeLuts[clip.lutFilter] = it }
+        }
         plan.videoOverlays.forEach { active ->
             loadLut(active.overlay.lutFilter)?.let {
                 activeLuts[active.overlay.lutFilter] = it
@@ -394,41 +407,77 @@ class AndroidEglPreviewRenderer(
             GLES20.glEnable(GLES20.GL_BLEND)
             setBlendMode(BlendMode.NORMAL)
 
-            plan.primaryVideo?.let { active ->
-                setBlendMode(active.clip.blendMode)
-                decodedFrames[active.clip.id]?.let { frame ->
-                    decoderTargets[frame.token]?.let { target ->
-                        val transform = evaluateKeyframes.evaluate(
-                            active.clip.keyframes,
-                            active.timelineOffsetMs,
-                            active.clip.baseTransform()
-                        )
-                        drawExternalTexture(
-                            target = target,
-                            offsetXNorm = transform.offsetXNorm,
-                            offsetYNorm = transform.offsetYNorm,
-                            scale = transform.scale,
-                            rotationDeg = transform.rotationDeg,
-                            opacity = transform.opacity * if (active.clip.transitionOut.type == TransitionType.FADE) {
-                                1f - active.transitionProgress
-                            } else {
-                                1f
-                            },
-                            colorGrade = active.clip.colorGrade,
-                            lutFilter = active.clip.lutFilter,
-                            lutData = activeLuts[active.clip.lutFilter],
-                            lutIntensity = active.clip.lutIntensity,
-                            mask = active.clip.mask,
-                            outputWidth = outputWidth,
-                            outputHeight = outputHeight,
-                            cropMode = plan.cropMode,
-                            effects = active.clip.effects,
-                            chromaKey = active.clip.chromaKey,
-                            cornerRadiusNorm = 0f,
-                            effectTimeMs = active.timelineOffsetMs
-                        )
-                    }
+            val transition = plan.activeTransition
+            val primaryActive = plan.primaryVideo
+            val incomingActive = plan.transitionIncomingVideo
+            val primaryTarget = primaryActive?.let { decodedFrames[it.clip.id]?.token }?.let { decoderTargets[it] }
+            val incomingTarget = incomingActive?.let { decodedFrames[it.clip.id]?.token }?.let { decoderTargets[it] }
+
+            if (transition != null &&
+                transition.type != TransitionType.NONE &&
+                plan.easedTransitionProgress > 0.0005f &&
+                primaryActive != null &&
+                primaryTarget != null &&
+                transitionProgram != 0
+            ) {
+                val hasIncomingFrame = incomingActive != null && incomingTarget != null
+                ensureTransitionFbos(outputWidth, outputHeight)
+
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, transitionFboA)
+                GLES20.glViewport(0, 0, outputWidth, outputHeight)
+                GLES20.glClearColor(0f, 0f, 0f, 0f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                setBlendMode(BlendMode.NORMAL)
+                drawActiveClip(
+                    active = primaryActive,
+                    target = primaryTarget,
+                    activeLuts = activeLuts,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                    cropMode = plan.cropMode
+                )
+
+                if (hasIncomingFrame) {
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, transitionFboB)
+                    GLES20.glViewport(0, 0, outputWidth, outputHeight)
+                    GLES20.glClearColor(0f, 0f, 0f, 0f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                    setBlendMode(BlendMode.NORMAL)
+                    drawActiveClip(
+                        active = incomingActive!!,
+                        target = incomingTarget!!,
+                        activeLuts = activeLuts,
+                        outputWidth = outputWidth,
+                        outputHeight = outputHeight,
+                        cropMode = plan.cropMode
+                    )
                 }
+
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, outputWidth, outputHeight)
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                setBlendMode(BlendMode.NORMAL)
+                drawTransitionComposite(
+                    outgoingTex = transitionTexA,
+                    incomingTex = transitionTexB,
+                    hasIncoming = hasIncomingFrame,
+                    transId = transition.type.shaderId,
+                    progress = plan.easedTransitionProgress,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                    timeSec = plan.positionMs / 1_000f
+                )
+            } else if (primaryActive != null && primaryTarget != null) {
+                setBlendMode(primaryActive.clip.blendMode)
+                drawActiveClip(
+                    active = primaryActive,
+                    target = primaryTarget,
+                    activeLuts = activeLuts,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                    cropMode = plan.cropMode
+                )
             }
 
             plan.videoOverlays.forEach { active ->
@@ -514,6 +563,11 @@ class AndroidEglPreviewRenderer(
             overlayTextures.clear()
             overlayBitmaps.values.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
             overlayBitmaps.clear()
+            deleteTransitionFbos()
+            if (transitionProgram != 0) {
+                GLES20.glDeleteProgram(transitionProgram)
+                transitionProgram = 0
+            }
             if (textProgram != 0) {
                 GLES20.glDeleteProgram(textProgram)
                 textProgram = 0
@@ -1355,6 +1409,181 @@ class AndroidEglPreviewRenderer(
             val message = GLES20.glGetProgramInfoLog(program)
             GLES20.glDeleteProgram(program)
             "Unable to link the external texture shader: $message"
+        }
+        return program
+    }
+
+    private fun drawActiveClip(
+        active: ActiveVideoClip,
+        target: AndroidDecodedFrameTarget,
+        activeLuts: Map<LutFilter, CubeLutData>,
+        outputWidth: Int,
+        outputHeight: Int,
+        cropMode: CropMode
+    ) {
+        val transform = evaluateKeyframes.evaluate(
+            active.clip.keyframes,
+            active.timelineOffsetMs,
+            active.clip.baseTransform()
+        )
+        drawExternalTexture(
+            target = target,
+            offsetXNorm = transform.offsetXNorm,
+            offsetYNorm = transform.offsetYNorm,
+            scale = transform.scale,
+            rotationDeg = transform.rotationDeg,
+            opacity = transform.opacity,
+            colorGrade = active.clip.colorGrade,
+            lutFilter = active.clip.lutFilter,
+            lutData = activeLuts[active.clip.lutFilter],
+            lutIntensity = active.clip.lutIntensity,
+            mask = active.clip.mask,
+            outputWidth = outputWidth,
+            outputHeight = outputHeight,
+            cropMode = cropMode,
+            effects = active.clip.effects,
+            chromaKey = active.clip.chromaKey,
+            cornerRadiusNorm = 0f,
+            effectTimeMs = active.timelineOffsetMs
+        )
+    }
+
+    private fun ensureTransitionFbos(width: Int, height: Int) {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        if (transitionFboA != 0 && transitionFboB != 0 &&
+            transitionFboWidth == w && transitionFboHeight == h
+        ) {
+            return
+        }
+        deleteTransitionFbos()
+        val fbos = IntArray(2)
+        val textures = IntArray(2)
+        GLES20.glGenFramebuffers(2, fbos, 0)
+        GLES20.glGenTextures(2, textures, 0)
+        for (i in 0 until 2) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[i])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D,
+                0,
+                GLES20.GL_RGBA,
+                w,
+                h,
+                0,
+                GLES20.GL_RGBA,
+                GLES20.GL_UNSIGNED_BYTE,
+                null
+            )
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[i])
+            GLES20.glFramebufferTexture2D(
+                GLES20.GL_FRAMEBUFFER,
+                GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D,
+                textures[i],
+                0
+            )
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        transitionFboA = fbos[0]
+        transitionTexA = textures[0]
+        transitionFboB = fbos[1]
+        transitionTexB = textures[1]
+        transitionFboWidth = w
+        transitionFboHeight = h
+    }
+
+    private fun deleteTransitionFbos() {
+        val fbos = intArrayOf(transitionFboA, transitionFboB).filter { it != 0 }.toIntArray()
+        if (fbos.isNotEmpty()) {
+            GLES20.glDeleteFramebuffers(fbos.size, fbos, 0)
+        }
+        val textures = intArrayOf(transitionTexA, transitionTexB).filter { it != 0 }.toIntArray()
+        if (textures.isNotEmpty()) {
+            GLES20.glDeleteTextures(textures.size, textures, 0)
+        }
+        transitionFboA = 0
+        transitionTexA = 0
+        transitionFboB = 0
+        transitionTexB = 0
+        transitionFboWidth = 0
+        transitionFboHeight = 0
+    }
+
+    private fun drawTransitionComposite(
+        outgoingTex: Int,
+        incomingTex: Int,
+        hasIncoming: Boolean,
+        transId: Int,
+        progress: Float,
+        outputWidth: Int,
+        outputHeight: Int,
+        timeSec: Float
+    ) {
+        if (transitionProgram == 0) return
+        GLES20.glUseProgram(transitionProgram)
+        val positionLoc = GLES20.glGetAttribLocation(transitionProgram, "aPosition")
+        val texCoordLoc = GLES20.glGetAttribLocation(transitionProgram, "aTexCoord")
+        val outTexLoc = GLES20.glGetUniformLocation(transitionProgram, "uOutgoingTex")
+        val inTexLoc = GLES20.glGetUniformLocation(transitionProgram, "uIncomingTex")
+        val transIdLoc = GLES20.glGetUniformLocation(transitionProgram, "uTransId")
+        val progressLoc = GLES20.glGetUniformLocation(transitionProgram, "uProgress")
+        val hasInLoc = GLES20.glGetUniformLocation(transitionProgram, "uHasIncoming")
+        val flipInLoc = GLES20.glGetUniformLocation(transitionProgram, "uFlipIncomingY")
+        val resolutionLoc = GLES20.glGetUniformLocation(transitionProgram, "uResolution")
+        val timeLoc = GLES20.glGetUniformLocation(transitionProgram, "uTime")
+
+        vertexBuffer.position(0)
+        GLES20.glEnableVertexAttribArray(positionLoc)
+        GLES20.glVertexAttribPointer(positionLoc, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+        vertexBuffer.position(2)
+        GLES20.glEnableVertexAttribArray(texCoordLoc)
+        GLES20.glVertexAttribPointer(texCoordLoc, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outgoingTex)
+        GLES20.glUniform1i(outTexLoc, 0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (hasIncoming) incomingTex else outgoingTex)
+        GLES20.glUniform1i(inTexLoc, 1)
+
+        GLES20.glUniform1i(transIdLoc, transId)
+        GLES20.glUniform1f(progressLoc, progress.coerceIn(0f, 1f))
+        GLES20.glUniform1i(hasInLoc, if (hasIncoming) 1 else 0)
+        GLES20.glUniform1i(flipInLoc, 0)
+        GLES20.glUniform2f(resolutionLoc, outputWidth.toFloat(), outputHeight.toFloat())
+        GLES20.glUniform1f(timeLoc, timeSec)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(positionLoc)
+        GLES20.glDisableVertexAttribArray(texCoordLoc)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun createTransitionCompositeProgram(): Int {
+        val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, AndroidTransitionGlsl.COMPOSITE_VERTEX_SHADER)
+        val fragmentShader = compileShader(GLES20.GL_FRAGMENT_SHADER, AndroidTransitionGlsl.COMPOSITE_FRAGMENT_SHADER)
+        val program = GLES20.glCreateProgram()
+        check(program != 0) { "Unable to create the transition composite shader program" }
+        GLES20.glAttachShader(program, vertexShader)
+        GLES20.glAttachShader(program, fragmentShader)
+        GLES20.glLinkProgram(program)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        GLES20.glDeleteShader(vertexShader)
+        GLES20.glDeleteShader(fragmentShader)
+        check(linkStatus[0] == GLES20.GL_TRUE) {
+            val message = GLES20.glGetProgramInfoLog(program)
+            GLES20.glDeleteProgram(program)
+            "Unable to link the transition composite shader: $message"
         }
         return program
     }

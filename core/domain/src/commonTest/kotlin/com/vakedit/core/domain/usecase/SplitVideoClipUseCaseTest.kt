@@ -1,8 +1,12 @@
 package com.vakedit.core.domain.usecase
 
+import com.vakedit.core.domain.engine.ProjectCodec
+import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.SpeedPoint
 import com.vakedit.core.domain.model.SpeedPreset
+import com.vakedit.core.domain.model.TransitionCategory
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 import kotlin.test.Test
@@ -87,5 +91,68 @@ class SplitVideoClipUseCaseTest {
         assertTrue(splitUseCase(project, 150L).isFailure)
         assertTrue(splitUseCase(project, 1_850L).isFailure)
         assertTrue(splitUseCase(project, 2_500L).isFailure)
+    }
+
+    @Test
+    fun `splitting clip resets left transition to NONE while right retains downstream transition`() {
+        val downstreamTransition = ClipTransition(
+            type = TransitionType.MATTE_CIRCLE,
+            durationMs = 800L
+        )
+        val original = VideoClip(
+            id = "clip_1",
+            sourceUri = "file:///lighthouse.mp4",
+            sourceDurationMs = 6_000L,
+            transitionOut = downstreamTransition
+        )
+        val result = splitUseCase(baseProject(listOf(original)), 3_000L)
+        assertTrue(result.isSuccess)
+
+        val updated = result.getOrThrow()
+        assertEquals(2, updated.clips.size)
+        assertEquals(TransitionType.NONE, updated.clips[0].transitionOut.type)
+        assertEquals(downstreamTransition, updated.clips[1].transitionOut)
+    }
+
+    @Test
+    fun `transition catalog has 12+ per category and preserves backward JSON compatibility`() {
+        assertTrue(TransitionType.byCategory(TransitionCategory.BASE).size >= 12)
+        assertTrue(TransitionType.byCategory(TransitionCategory.MATTE).size >= 12)
+        assertTrue(TransitionType.byCategory(TransitionCategory.EFFECT).size >= 12)
+        assertTrue(TransitionType.entries.count { it != TransitionType.NONE } >= 36)
+
+        val legacyJson = """
+            {
+              "id": "legacy_1",
+              "title": "Legacy",
+              "createdAtEpochMs": 1000,
+              "updatedAtEpochMs": 1000,
+              "clips": [
+                {
+                  "id": "c1",
+                  "sourceUri": "file:///a.mp4",
+                  "sourceDurationMs": 3000,
+                  "transitionOut": {
+                    "type": "WHIP_PAN",
+                    "durationMs": 600,
+                    "alignment": "CENTER_AT_CUT"
+                  }
+                }
+              ],
+              "stickerLayers": [
+                {
+                  "id": "s1",
+                  "assetId": "stk_fire",
+                  "label": "Fire",
+                  "startMs": 0,
+                  "endMs": 2000
+                }
+              ]
+            }
+        """.trimIndent()
+        val decoded = ProjectCodec.decode(legacyJson)
+        assertEquals(TransitionType.WHIP_PAN, decoded.clips.first().transitionOut.type)
+        assertEquals(0, decoded.stickerLayers.first().trackLane)
+        assertEquals(false, decoded.stickerLayers.first().isLocked)
     }
 }

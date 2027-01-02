@@ -149,6 +149,10 @@ fun InteractiveTimelineShowcase(
                 scope.launch { fakePlayer.updateLiveParameters(project) }
             },
             onAddClipClick = {},
+            onAddOverlayClick = {},
+            onAddTextClick = {},
+            onAddStickerClick = {},
+            onAddAudioClick = {},
             onTransitionClick = { _, _ -> },
             frameExtractor = fakeFrameExtractor
         )

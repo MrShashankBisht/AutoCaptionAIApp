@@ -1,13 +1,14 @@
 package com.vakedit.core.mediaengine.timeline
 
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.ClipTransition
+import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.StickerLayer
+import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
-import com.vakedit.core.domain.model.TextLayer
-import com.vakedit.core.domain.model.StickerLayer
-import com.vakedit.core.domain.model.TransitionType
-import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 
 /**
@@ -23,7 +24,11 @@ data class TimelineFramePlan(
     val audioClips: List<ActiveAudioClip>,
     val textLayers: List<ActiveTextLayer> = emptyList(),
     val stickerLayers: List<ActiveStickerLayer> = emptyList(),
-    val cropMode: CropMode = CropMode.CROP
+    val cropMode: CropMode = CropMode.CROP,
+    val transitionIncomingVideo: ActiveVideoClip? = null,
+    val activeTransition: ClipTransition? = null,
+    val transitionProgress: Float = 0f,
+    val easedTransitionProgress: Float = 0f
 )
 
 data class ActiveVideoClip(
@@ -57,7 +62,8 @@ data class ActiveStickerLayer(
 )
 
 /**
- * Resolves a project timeline position into active media layers and source timestamps.
+ * Resolves a project timeline position into active media layers, source timestamps, and
+ * outgoing-to-incoming transition pairs.
  *
  * The scheduler is deliberately pure: it does not open files, create decoders, or control playback.
  * Video speed curves are evaluated using the same domain use case as the existing player.
@@ -68,34 +74,94 @@ class TimelineScheduler(
     fun evaluate(project: VideoProject, positionMs: Long): TimelineFramePlan {
         val position = positionMs.coerceAtLeast(0L)
         val clips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
+        val transitionWindows = TransitionTimelineMath.computeTransitionWindows(clips, evaluateSpeedCurve)
+        val activeWindow = TransitionTimelineMath.findActiveWindow(transitionWindows, position)
 
-        val primary = clips.firstNotNullOfOrNull { clip ->
-            val duration = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
-            val offset = position - clip.timelineStartMs
-            if (!clip.isHidden && offset >= 0L && offset < duration) {
-                val transitionDurationMs = if (clip.transitionOut.type == TransitionType.NONE) {
-                    0L
-                } else {
-                    clip.transitionOut.durationMs.coerceIn(0L, duration)
-                }
-                val transitionProgress = if (
-                    transitionDurationMs > 0L && offset >= duration - transitionDurationMs
-                ) {
-                    ((offset - (duration - transitionDurationMs)).toFloat() /
-                        transitionDurationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                ActiveVideoClip(
-                    clip = clip,
-                    sourcePositionMs = clip.trimStartMs +
-                        evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(clip, offset),
-                    timelineOffsetMs = offset,
-                    transitionProgress = transitionProgress
-                )
+        val primary: ActiveVideoClip?
+        val incoming: ActiveVideoClip?
+        val activeTransition: ClipTransition?
+        val rawTransitionProgress: Float
+        val easedTransitionProgress: Float
+
+        if (activeWindow != null) {
+            rawTransitionProgress = activeWindow.rawProgressAt(position)
+            easedTransitionProgress = activeWindow.transition.easedProgress(rawTransitionProgress)
+            activeTransition = activeWindow.transition
+
+            val left = activeWindow.leftClip
+            val leftEffOffset = if (position >= activeWindow.cutPositionMs) {
+                (activeWindow.leftDurationMs - 1L).coerceAtLeast(0L)
             } else {
-                null
+                (position - left.timelineStartMs).coerceIn(0L, (activeWindow.leftDurationMs - 1L).coerceAtLeast(0L))
             }
+            primary = ActiveVideoClip(
+                clip = left,
+                sourcePositionMs = left.trimStartMs +
+                    evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(left, leftEffOffset),
+                timelineOffsetMs = leftEffOffset,
+                transitionProgress = rawTransitionProgress
+            )
+
+            val right = activeWindow.rightClip
+            val rightEffOffset = if (position < activeWindow.cutPositionMs) {
+                0L
+            } else {
+                (position - right.timelineStartMs).coerceIn(0L, (activeWindow.rightDurationMs - 1L).coerceAtLeast(0L))
+            }
+            incoming = ActiveVideoClip(
+                clip = right,
+                sourcePositionMs = right.trimStartMs +
+                    evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(right, rightEffOffset),
+                timelineOffsetMs = rightEffOffset,
+                transitionProgress = rawTransitionProgress
+            )
+        } else {
+            incoming = null
+            val lastVisibleIdx = clips.indexOfLast { !it.isHidden }
+            var foundPrimary: ActiveVideoClip? = null
+            var foundTransition: ClipTransition? = null
+            var foundRawProgress = 0f
+            var foundEasedProgress = 0f
+
+            for (index in clips.indices) {
+                val clip = clips[index]
+                val duration = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+                val offset = position - clip.timelineStartMs
+                if (!clip.isHidden && offset >= 0L && offset < duration) {
+                    val isTrailingFadeOut = index == lastVisibleIdx && clip.transitionOut.type != TransitionType.NONE
+                    val transitionDurationMs = if (isTrailingFadeOut) {
+                        clip.transitionOut.durationMs.coerceIn(0L, duration)
+                    } else {
+                        0L
+                    }
+                    val progress = if (
+                        transitionDurationMs > 0L && offset >= duration - transitionDurationMs
+                    ) {
+                        ((offset - (duration - transitionDurationMs)).toFloat() /
+                            transitionDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    foundPrimary = ActiveVideoClip(
+                        clip = clip,
+                        sourcePositionMs = clip.trimStartMs +
+                            evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(clip, offset),
+                        timelineOffsetMs = offset,
+                        transitionProgress = progress
+                    )
+                    if (progress > 0f) {
+                        foundTransition = clip.transitionOut
+                        foundRawProgress = progress
+                        foundEasedProgress = clip.transitionOut.easedProgress(progress)
+                    }
+                    break
+                }
+            }
+
+            primary = foundPrimary
+            activeTransition = foundTransition
+            rawTransitionProgress = foundRawProgress
+            easedTransitionProgress = foundEasedProgress
         }
 
         val overlays = project.videoOverlays.mapNotNull { overlay ->
@@ -139,12 +205,12 @@ class TimelineScheduler(
 
         val stickerLayers = project.stickerLayers.mapNotNull { layer ->
             val offset = position - layer.startMs
-            if (offset >= 0L && position < layer.endMs) {
+            if (!layer.isHidden && offset >= 0L && position < layer.endMs) {
                 ActiveStickerLayer(layer = layer, timeOffsetMs = offset)
             } else {
                 null
             }
-        }
+        }.sortedBy { it.layer.trackLane }
 
         return TimelineFramePlan(
             positionMs = position,
@@ -153,7 +219,11 @@ class TimelineScheduler(
             audioClips = audio,
             textLayers = textLayers,
             stickerLayers = stickerLayers,
-            cropMode = project.cropMode
+            cropMode = project.cropMode,
+            transitionIncomingVideo = incoming,
+            activeTransition = activeTransition,
+            transitionProgress = rawTransitionProgress,
+            easedTransitionProgress = easedTransitionProgress
         )
     }
 }
