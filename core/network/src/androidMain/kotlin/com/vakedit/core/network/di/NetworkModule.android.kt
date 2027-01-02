@@ -11,6 +11,8 @@ import com.vakedit.core.domain.port.GoogleSignInPort
 import com.vakedit.core.domain.port.NetworkConnectivityPort
 import com.vakedit.core.network.auth.GoogleOAuthCallbackBus
 import com.vakedit.core.network.auth.TokenStorage
+import com.vakedit.core.network.update.AndroidPlatformUpdateDelegate
+import com.vakedit.core.network.update.PlatformUpdateDelegate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -107,4 +109,10 @@ actual val platformNetworkModule: Module = module {
         )
     }
     single<NetworkConnectivityPort> { AndroidNetworkConnectivityMonitor(get()) }
+    single<PlatformUpdateDelegate> {
+        AndroidPlatformUpdateDelegate(
+            context = get(),
+            environmentConfig = getOrNull<AppEnvironmentConfig>() ?: AppEnvironmentConfig()
+        )
+    }
 }

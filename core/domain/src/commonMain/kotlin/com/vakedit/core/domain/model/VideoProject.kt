@@ -26,10 +26,17 @@ data class VideoProject(
     val customColorPresets: List<CustomColorPreset> = emptyList(),
     val magneticSnapEnabled: Boolean = true,
     val rippleDeleteEnabled: Boolean = true,
-    val proxyModeEnabled: Boolean = false
+    val proxyModeEnabled: Boolean = false,
+    val folderId: String = DEFAULT_FOLDER_ID,
+    val deletedAtEpochMs: Long? = null
 ) {
     init {
         require(id.isNotBlank()) { "VideoProject id must not be blank" }
         require(title.isNotBlank()) { "VideoProject title must not be blank" }
+    }
+
+    companion object {
+        const val DEFAULT_FOLDER_ID = "default"
+        const val IMPORTED_FOLDER_ID = "imported"
     }
 }

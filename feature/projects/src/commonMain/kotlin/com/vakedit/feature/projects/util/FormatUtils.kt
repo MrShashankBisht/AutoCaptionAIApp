@@ -1,7 +1,9 @@
 package com.vakedit.feature.projects.util
 
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.toLocalDateTime
 
 internal fun formatDurationMmSs(durationMs: Long): String {
@@ -9,6 +11,18 @@ internal fun formatDurationMmSs(durationMs: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}"
+}
+
+internal fun formatRelativeDayGroup(epochMs: Long, nowEpochMs: Long): String {
+    if (epochMs <= 0L || nowEpochMs <= 0L) return "RECENT"
+    val tz = TimeZone.currentSystemDefault()
+    val targetDate = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(tz).date
+    val todayDate = Instant.fromEpochMilliseconds(nowEpochMs).toLocalDateTime(tz).date
+    return when (targetDate) {
+        todayDate -> "TODAY"
+        todayDate.minus(1, DateTimeUnit.DAY) -> "YESTERDAY"
+        else -> formatEpochDate(epochMs).uppercase()
+    }
 }
 
 internal fun formatEpochDate(epochMs: Long): String {

@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.vakedit.core.database.seed.FirstLaunchSeeder
 import com.vakedit.core.domain.model.AspectRatio
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.ProjectFolder
+import com.vakedit.core.domain.model.TextAlignment
+import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
+import com.vakedit.core.domain.port.AppPreferencesPort
 import com.vakedit.core.domain.port.CloudSyncPort
 import com.vakedit.core.domain.port.FrameExtractorPort
 import com.vakedit.core.domain.port.LocalMediaAlbum
@@ -15,6 +19,7 @@ import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.MediaPickerPort
 import com.vakedit.core.domain.port.MediaType
 import com.vakedit.core.domain.repository.ProjectRepository
+import com.vakedit.core.domain.repository.ProjectSnapshotRepository
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +67,8 @@ class MediaPickerViewModel(
     private val localMediaImporter: LocalMediaImporterPort? = null,
     private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
     private val cloudSyncPort: CloudSyncPort? = null,
+    private val appPreferencesPort: AppPreferencesPort? = null,
+    private val snapshotRepository: ProjectSnapshotRepository? = null,
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : ViewModel() {
 
@@ -139,7 +146,11 @@ class MediaPickerViewModel(
         _uiState.update { it.copy(selectedItemIds = emptyList()) }
     }
 
-    fun createProjectFromSelection(onProjectCreated: (String) -> Unit) {
+    fun createProjectFromSelection(
+        targetFolderId: String = ProjectFolder.DEFAULT_ID,
+        templateId: String? = null,
+        onProjectCreated: (String) -> Unit
+    ) {
         val state = _uiState.value
         if (state.selectedItemIds.isEmpty() || state.isCreatingProject) return
 
@@ -151,6 +162,8 @@ class MediaPickerViewModel(
         viewModelScope.launch {
             runCatching {
                 val now = nowEpochMs()
+                val tpl = DiscoverAndTutorialsCatalog.findTemplateById(templateId)
+                val prefs = appPreferencesPort?.preferences?.value
                 val rawClips = chosen.mapIndexed { index, item ->
                     val rawDuration = if (item.type == MediaType.IMAGE && item.durationMs <= 0L) {
                         3_000L
@@ -163,21 +176,46 @@ class MediaPickerViewModel(
                         sourceUri = item.uri,
                         sourceDurationMs = safeDuration,
                         trimStartMs = 0L,
-                        trimEndMs = safeDuration
+                        trimEndMs = safeDuration,
+                        lutFilter = tpl?.lutFilter ?: com.vakedit.core.domain.model.LutFilter.NONE,
+                        lutIntensity = tpl?.lutIntensity ?: 1.0f,
+                        speedCurve = tpl?.speedPresetPoints ?: com.vakedit.core.domain.model.SpeedPoint.defaultCurve()
                     )
                 }
                 val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(rawClips)
                 val first = chosen.first()
-                val aspectRatio = inferAspectRatio(first.width, first.height)
-
+                val aspectRatio = tpl?.aspectRatio
+                    ?: if (first.width > 0 && first.height > 0) inferAspectRatio(first.width, first.height)
+                    else prefs?.defaultAspectRatio ?: AspectRatio.RATIO_9_16
+                val textLayers = if (tpl != null) {
+                    listOf(
+                        TextLayer(
+                            id = "tpl_txt_$now",
+                            text = tpl.captionHeadline,
+                            startMs = 250L,
+                            endMs = 3_500L.coerceAtMost(syncedClips.firstOrNull()?.trimEndMs ?: 3_500L),
+                            fontId = tpl.captionFontId,
+                            fontSizeSp = 30f,
+                            alignment = TextAlignment.CENTER,
+                            textColorArgb = tpl.captionColorArgb,
+                            hasShadow = true
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+                val safeFolderId = targetFolderId.trim().ifBlank { ProjectFolder.DEFAULT_ID }
                 val project = VideoProject(
                     id = "proj_${now}_${Random.nextInt(1000, 9999)}",
-                    title = "PROJECT ${chosen.size} CLIPS",
+                    title = tpl?.title ?: "PROJECT ${chosen.size} CLIPS",
                     createdAtEpochMs = now,
                     updatedAtEpochMs = now,
                     aspectRatio = aspectRatio,
                     cropMode = CropMode.CROP,
-                    clips = syncedClips
+                    clips = syncedClips,
+                    textLayers = textLayers,
+                    magneticSnapEnabled = prefs?.magneticSnapDefault ?: true,
+                    folderId = safeFolderId
                 )
                 projectRepository.saveProject(project)
                 cloudSyncPort?.requestAutoSync()
@@ -196,28 +234,65 @@ class MediaPickerViewModel(
         }
     }
 
-    fun createProjectWithBundledDemoClip(onProjectCreated: (String) -> Unit) {
+    fun createProjectFromSelection(onProjectCreated: (String) -> Unit) =
+        createProjectFromSelection(
+            targetFolderId = ProjectFolder.DEFAULT_ID,
+            templateId = null,
+            onProjectCreated = onProjectCreated
+        )
+
+    fun createProjectWithBundledDemoClip(
+        targetFolderId: String = ProjectFolder.DEFAULT_ID,
+        templateId: String? = null,
+        onProjectCreated: (String) -> Unit
+    ) {
         if (_uiState.value.isCreatingProject) return
         _uiState.update { it.copy(isCreatingProject = true) }
         viewModelScope.launch {
             runCatching {
                 val now = nowEpochMs()
+                val tpl = DiscoverAndTutorialsCatalog.findTemplateById(templateId)
+                val prefs = appPreferencesPort?.preferences?.value
                 val clip = VideoClip(
                     id = "clip_${now}_1",
                     sourceUri = FirstLaunchSeeder.DEMO_VIDEO_ASSET_PATH,
                     sourceDurationMs = 15_000L,
                     trimStartMs = 0L,
                     trimEndMs = 15_000L,
-                    timelineStartMs = 0L
+                    timelineStartMs = 0L,
+                    lutFilter = tpl?.lutFilter ?: com.vakedit.core.domain.model.LutFilter.NONE,
+                    lutIntensity = tpl?.lutIntensity ?: 1.0f,
+                    speedCurve = tpl?.speedPresetPoints ?: com.vakedit.core.domain.model.SpeedPoint.defaultCurve()
                 )
+                val textLayers = if (tpl != null) {
+                    listOf(
+                        TextLayer(
+                            id = "tpl_txt_$now",
+                            text = tpl.captionHeadline,
+                            startMs = 250L,
+                            endMs = 4_000L,
+                            fontId = tpl.captionFontId,
+                            fontSizeSp = 30f,
+                            alignment = TextAlignment.CENTER,
+                            textColorArgb = tpl.captionColorArgb,
+                            hasShadow = true
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+                val safeFolderId = targetFolderId.trim().ifBlank { ProjectFolder.DEFAULT_ID }
                 val project = VideoProject(
                     id = "proj_${now}_${Random.nextInt(1000, 9999)}",
-                    title = "UNTITLED CLIP",
+                    title = tpl?.title ?: "UNTITLED CLIP",
                     createdAtEpochMs = now,
                     updatedAtEpochMs = now,
-                    aspectRatio = AspectRatio.RATIO_9_16,
+                    aspectRatio = tpl?.aspectRatio ?: prefs?.defaultAspectRatio ?: AspectRatio.RATIO_9_16,
                     cropMode = CropMode.CROP,
-                    clips = listOf(clip)
+                    clips = listOf(clip),
+                    textLayers = textLayers,
+                    magneticSnapEnabled = prefs?.magneticSnapDefault ?: true,
+                    folderId = safeFolderId
                 )
                 projectRepository.saveProject(project)
                 cloudSyncPort?.requestAutoSync()
@@ -235,6 +310,13 @@ class MediaPickerViewModel(
             }
         }
     }
+
+    fun createProjectWithBundledDemoClip(onProjectCreated: (String) -> Unit) =
+        createProjectWithBundledDemoClip(
+            targetFolderId = ProjectFolder.DEFAULT_ID,
+            templateId = null,
+            onProjectCreated = onProjectCreated
+        )
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }

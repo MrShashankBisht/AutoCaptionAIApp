@@ -1,11 +1,17 @@
 package com.vakedit.core.database.repository
 
 import com.vakedit.core.database.dao.ProjectDao
+import com.vakedit.core.database.dao.ProjectFolderDao
 import com.vakedit.core.database.dao.SavedTextStyleDao
 import com.vakedit.core.database.entity.ProjectEntity
+import com.vakedit.core.database.entity.ProjectFolderEntity
 import com.vakedit.core.database.entity.SavedTextStyleEntity
 import com.vakedit.core.database.mapper.ProjectMapper
+import com.vakedit.core.database.preferences.AppPreferencesRepository
+import com.vakedit.core.database.preferences.InMemoryPreferenceKeyValueStorage
 import com.vakedit.core.database.seed.FirstLaunchSeeder
+import com.vakedit.core.domain.model.AspectRatio
+import com.vakedit.core.domain.model.ProjectFolder
 import com.vakedit.core.domain.model.SavedTextStyle
 import com.vakedit.core.domain.model.TextAlignment
 import kotlinx.coroutines.flow.Flow
@@ -25,19 +31,57 @@ class ProjectRepositoryImplTest {
         private val rows = MutableStateFlow<Map<String, ProjectEntity>>(emptyMap())
 
         override fun observeAll(): Flow<List<ProjectEntity>> =
-            rows.map { map -> map.values.sortedByDescending { it.updatedAtEpochMs } }
+            rows.map { map ->
+                map.values.filter { it.deletedAtEpochMs == null }.sortedByDescending { it.updatedAtEpochMs }
+            }
+
+        override fun observeTrashed(): Flow<List<ProjectEntity>> =
+            rows.map { map ->
+                map.values.filter { it.deletedAtEpochMs != null }.sortedByDescending { it.deletedAtEpochMs }
+            }
 
         override suspend fun getAll(): List<ProjectEntity> =
-            rows.value.values.sortedByDescending { it.updatedAtEpochMs }
+            rows.value.values.filter { it.deletedAtEpochMs == null }.sortedByDescending { it.updatedAtEpochMs }
+
+        override suspend fun getByFolderId(folderId: String): List<ProjectEntity> =
+            rows.value.values.filter { it.folderId == folderId }
 
         override suspend fun getDirty(): List<ProjectEntity> =
-            rows.value.values.filter { it.isDirty }.sortedBy { it.updatedAtEpochMs }
+            rows.value.values.filter { it.isDirty && it.deletedAtEpochMs == null }.sortedBy { it.updatedAtEpochMs }
 
         override suspend fun getById(id: String): ProjectEntity? = rows.value[id]
 
         override suspend fun count(): Int = rows.value.size
 
         override suspend fun upsert(entity: ProjectEntity) {
+            rows.value = rows.value + (entity.id to entity)
+        }
+
+        override suspend fun deleteById(id: String) {
+            rows.value = rows.value - id
+        }
+
+        override suspend fun deleteAllTrashed() {
+            rows.value = rows.value.filterValues { it.deletedAtEpochMs == null }
+        }
+    }
+
+    private class FakeProjectFolderDao : ProjectFolderDao {
+        private val rows = MutableStateFlow<Map<String, ProjectFolderEntity>>(emptyMap())
+
+        override fun observeAll(): Flow<List<ProjectFolderEntity>> =
+            rows.map { map ->
+                map.values.sortedWith(compareByDescending<ProjectFolderEntity> { it.isSystem }.thenBy { it.createdAtEpochMs })
+            }
+
+        override suspend fun getAll(): List<ProjectFolderEntity> =
+            rows.value.values.sortedWith(compareByDescending<ProjectFolderEntity> { it.isSystem }.thenBy { it.createdAtEpochMs })
+
+        override suspend fun getById(id: String): ProjectFolderEntity? = rows.value[id]
+
+        override suspend fun count(): Int = rows.value.size
+
+        override suspend fun upsert(entity: ProjectFolderEntity) {
             rows.value = rows.value + (entity.id to entity)
         }
 
@@ -241,5 +285,53 @@ class ProjectRepositoryImplTest {
         val pending = styleRepo.getPendingSyncStyles()
         assertEquals(1, pending.size)
         assertTrue(pending[0].second)
+    }
+
+    @Test
+    fun `folder management, trash recovery, and app preferences persist properly`() = runTest {
+        val projectDao = FakeProjectDao()
+        val folderDao = FakeProjectFolderDao()
+        var now = 20_000L
+        val seeder = FirstLaunchSeeder(nowEpochMs = { now })
+        val projectRepo = ProjectRepositoryImpl(
+            projectDao = projectDao,
+            firstLaunchSeeder = seeder,
+            nowEpochMs = { now }
+        )
+        val folderRepo = ProjectFolderRepositoryImpl(
+            folderDao = folderDao,
+            projectDao = projectDao,
+            nowEpochMs = { now }
+        )
+
+        folderRepo.ensureSystemFolders()
+        val createdFolder = folderRepo.createFolder("Reels").getOrThrow()
+        assertEquals(3, folderRepo.observeFolders().first().size)
+
+        val proj = seeder.createDemoProject()
+        projectRepo.saveProject(proj)
+        projectRepo.moveProjectToFolder(proj.id, createdFolder.id)
+        assertEquals(createdFolder.id, projectRepo.getProjectById(proj.id)?.folderId)
+
+        // Move to trash & restore
+        projectRepo.moveToTrash(proj.id)
+        assertTrue(projectRepo.observeAllProjects().first().isEmpty())
+        assertEquals(1, projectRepo.observeTrashedProjects().first().size)
+
+        projectRepo.restoreFromTrash(proj.id)
+        assertEquals(1, projectRepo.observeAllProjects().first().size)
+        assertTrue(projectRepo.observeTrashedProjects().first().isEmpty())
+
+        // Deleting custom folder moves project back to Default
+        folderRepo.deleteFolder(createdFolder.id).getOrThrow()
+        assertEquals(ProjectFolder.DEFAULT_ID, projectRepo.getProjectById(proj.id)?.folderId)
+
+        // Preferences
+        val prefs = AppPreferencesRepository(InMemoryPreferenceKeyValueStorage())
+        assertTrue(!prefs.preferences.value.hasSeenOnboarding)
+        prefs.markOnboardingSeen()
+        prefs.setDefaultAspectRatio(AspectRatio.RATIO_16_9)
+        assertTrue(prefs.preferences.value.hasSeenOnboarding)
+        assertEquals(AspectRatio.RATIO_16_9, prefs.preferences.value.defaultAspectRatio)
     }
 }

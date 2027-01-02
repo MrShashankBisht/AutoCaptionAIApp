@@ -58,6 +58,7 @@ import com.vakedit.core.designsystem.component.VakEditSubPanelHeader
 import com.vakedit.core.designsystem.component.vakeditInteractiveHover
 import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.designsystem.util.toImageBitmapOrNull
+import com.vakedit.core.domain.model.ProjectFolder
 import com.vakedit.core.domain.port.LocalMediaItem
 import com.vakedit.core.domain.port.MediaType
 import com.vakedit.feature.projects.util.formatDurationMmSs
@@ -65,11 +66,7 @@ import com.vakedit.feature.projects.util.rememberMediaPermissionRequester
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
- * 100% Offline Media Picker matching Figma Frame 3.
- *
- * Queries device local storage (`Recents | Albums`), displays a 3-column grid with
- * duration pills (`00:50`), numbered multi-select badges (`1, 2, 3...`), and a sticky
- * `#7A78FF` `Create` pill CTA.
+ * 100% Offline Media Picker matching Figma `08 · Media Picker — Recents` & `09 · Media Picker — Albums`.
  */
 @Composable
 fun MediaPickerScreen(
@@ -77,6 +74,8 @@ fun MediaPickerScreen(
     onProjectCreated: (String) -> Unit,
     modifier: Modifier = Modifier,
     addToProjectId: String? = null,
+    targetFolderId: String = ProjectFolder.DEFAULT_ID,
+    templateId: String? = null,
     onClipsAdded: () -> Unit = {},
     viewModel: MediaPickerViewModel = koinViewModel()
 ) {
@@ -168,7 +167,11 @@ fun MediaPickerScreen(
                                 if (addToProjectId != null) {
                                     viewModel.addBundledDemoClipToProject(addToProjectId, onClipsAdded)
                                 } else {
-                                    viewModel.createProjectWithBundledDemoClip(onProjectCreated)
+                                    viewModel.createProjectWithBundledDemoClip(
+                                        targetFolderId = targetFolderId,
+                                        templateId = templateId,
+                                        onProjectCreated = onProjectCreated
+                                    )
                                 }
                             },
                             modifier = Modifier
@@ -190,7 +193,11 @@ fun MediaPickerScreen(
                                 if (addToProjectId != null) {
                                     viewModel.addBundledDemoClipToProject(addToProjectId, onClipsAdded)
                                 } else {
-                                    viewModel.createProjectWithBundledDemoClip(onProjectCreated)
+                                    viewModel.createProjectWithBundledDemoClip(
+                                        targetFolderId = targetFolderId,
+                                        templateId = templateId,
+                                        onProjectCreated = onProjectCreated
+                                    )
                                 }
                             },
                             modifier = Modifier
@@ -276,7 +283,11 @@ fun MediaPickerScreen(
                         if (addToProjectId != null) {
                             viewModel.addClipsToProject(addToProjectId, onClipsAdded)
                         } else {
-                            viewModel.createProjectFromSelection(onProjectCreated)
+                            viewModel.createProjectFromSelection(
+                                targetFolderId = targetFolderId,
+                                templateId = templateId,
+                                onProjectCreated = onProjectCreated
+                            )
                         }
                     }
                 )

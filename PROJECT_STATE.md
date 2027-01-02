@@ -28,7 +28,7 @@
 ## 2. Phase Checklist Breakdown
 
 ### Phase 1: Deep Project Understanding & Blueprint Generation
-- [x] Inspect official VakEdit Figma design (`yl2nm92sudT1xJxSOIo9Gx`, node `502:10`, 15 frames) via Figma MCP (`get_metadata`, `get_variable_defs`, `get_design_context`, `get_screenshot`).
+- [x] Inspect official VakEdit Figma design (`xzoaHTpDzLT5dDw0DNHg9B`, pages `02 · Component Library` `2:2` and `03 · VakEdit App Flow & Prototype` `2:3`) via Figma MCP (`get_metadata`, `get_variable_defs`, `get_design_context`, `get_screenshot`).
 - [x] Extract exact color palette hex codes, typography scale, corner radii, spacing tokens, and screen-by-screen component inventory.
 - [x] Author `ARCHITECTURE_CONTRACT.md` with module dependency DAG, strict module boundaries, exact Kotlin `Port` signatures, Figma design tokens, and `composeResources` offline asset layout.
 - [x] Author `PROJECT_STATE.md` with phase gates and Architectural Decision Records (ADRs).
@@ -154,7 +154,7 @@
 - **Consequences:** All visual tokens (glow borders, pill radii, typography, dark surfaces) from Frames 1–2 are preserved in `:core:designsystem`, while zero network or IAP code enters the codebase.
 
 ### ADR-002: Canonical Figma Color Palette Overrides Placeholder Brief Colors
-- **Context:** `phase-3-designsystem.md` listed illustrative hex values (`#0D0D0F`, `#1A1A1F`, `#26262E`, `#6C63FF`, `#FF4D6A`). Direct inspection of the official Figma file (`yl2nm92sudT1xJxSOIo9Gx`) revealed exact production colors: `#000000` background, `#1C1C1E`/`#272729`/`#25242C` elevated surfaces, `#343437` borders, `#7A78FF` primary purple, `#E478FF`/`#DC4CBD` gradient accents, and `#FF0000`/`#FFE5E5` destructive accents.
+- **Context:** `phase-3-designsystem.md` listed illustrative hex values (`#0D0D0F`, `#1A1A1F`, `#26262E`, `#6C63FF`, `#FF4D6A`). Direct inspection of the official VakEdit Figma file (`xzoaHTpDzLT5dDw0DNHg9B`) confirmed the production colors: `#000000` background, `#1C1C1E`/`#272729`/`#25242C` elevated surfaces, `#343437` borders, `#7A78FF` primary purple, `#E478FF`/`#DC4CBD` gradient accents, and `#FF0000`/`#FFE5E5` destructive accents.
 - **Decision:** `VakEditColors.kt` in Phase 3 will use the exact hex codes extracted from Figma (`#000000`, `#7A78FF`, `#272729`, `#1C1C1E`, `#E478FF`, `#DC4CBD`, `#FF0000`, `#FFE5E5`, `#FFFFFF`).
 - **Consequences:** Pixel-accurate fidelity against all 15 Figma frames.
 

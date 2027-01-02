@@ -38,7 +38,7 @@ import org.koin.dsl.module
 
 actual val platformMediaEngineModule: Module = module {
     single { AndroidPreviewOutputRegistry() }
-    single { AndroidPreviewFeatureFlags(useAdvancedPreview = false) }
+    single { AndroidPreviewFeatureFlags(useAdvancedPreview = true) }
     factory<PreviewAudioMixer> { AndroidPreviewAudioMixer(pcmDecoder = get()) }
     factory<com.vakedit.core.mediaengine.preview.PreviewEngine> {
         AndroidPreviewEngine(

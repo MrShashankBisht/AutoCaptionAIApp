@@ -9,9 +9,11 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.vakedit.core.database.dao.ProjectDao
+import com.vakedit.core.database.dao.ProjectFolderDao
 import com.vakedit.core.database.dao.ProjectSnapshotDao
 import com.vakedit.core.database.dao.SavedTextStyleDao
 import com.vakedit.core.database.entity.ProjectEntity
+import com.vakedit.core.database.entity.ProjectFolderEntity
 import com.vakedit.core.database.entity.ProjectSnapshotEntity
 import com.vakedit.core.database.entity.ProjectTemplateEntity
 import com.vakedit.core.database.entity.SavedTextStyleEntity
@@ -23,9 +25,10 @@ import kotlinx.coroutines.IO
         ProjectEntity::class,
         SavedTextStyleEntity::class,
         ProjectSnapshotEntity::class,
-        ProjectTemplateEntity::class
+        ProjectTemplateEntity::class,
+        ProjectFolderEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @ConstructedBy(VakEditDatabaseConstructor::class)
@@ -33,6 +36,7 @@ abstract class VakEditDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun savedTextStyleDao(): SavedTextStyleDao
     abstract fun projectSnapshotDao(): ProjectSnapshotDao
+    abstract fun projectFolderDao(): ProjectFolderDao
 
     companion object {
         const val DATABASE_NAME = "vakedit_projects.db"
@@ -98,6 +102,24 @@ abstract class VakEditDatabase : RoomDatabase() {
                 )
             }
         }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE projects ADD COLUMN folderId TEXT NOT NULL DEFAULT 'default'")
+                connection.execSQL("ALTER TABLE projects ADD COLUMN deletedAtEpochMs INTEGER")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS project_folders (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        createdAtEpochMs INTEGER NOT NULL,
+                        isSystem INTEGER NOT NULL DEFAULT 0,
+                        colorHex INTEGER NOT NULL DEFAULT 4286216447
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
     }
 }
 
@@ -112,7 +134,11 @@ expect class DatabaseFactory {
 
 fun buildVakEditDatabase(factory: DatabaseFactory): VakEditDatabase =
     factory.createBuilder()
-        .addMigrations(VakEditDatabase.MIGRATION_1_2, VakEditDatabase.MIGRATION_2_3)
+        .addMigrations(
+            VakEditDatabase.MIGRATION_1_2,
+            VakEditDatabase.MIGRATION_2_3,
+            VakEditDatabase.MIGRATION_3_4
+        )
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

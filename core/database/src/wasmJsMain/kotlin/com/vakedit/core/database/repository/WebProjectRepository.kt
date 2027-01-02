@@ -8,6 +8,7 @@ import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.repository.ProjectRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +37,14 @@ class WebProjectRepository(
     override fun observeAllProjects(): Flow<List<VideoProject>> =
         projectsFlow.onStart {
             ensureHydrated()
+        }.map { list -> list.filter { it.deletedAtEpochMs == null } }
+
+    override fun observeTrashedProjects(): Flow<List<VideoProject>> =
+        projectsFlow.onStart {
+            ensureHydrated()
+        }.map { list ->
+            list.filter { it.deletedAtEpochMs != null }
+                .sortedByDescending { it.deletedAtEpochMs ?: 0L }
         }
 
     override suspend fun getProjectById(id: String): VideoProject? = mutex.withLock {
@@ -83,6 +92,56 @@ class WebProjectRepository(
         mutex.withLock {
             store.deleteProject(id)
             refreshSnapshotLocked()
+        }
+    }
+
+    override suspend fun moveToTrash(id: String) {
+        val existing = getProjectById(id) ?: return
+        if (existing.deletedAtEpochMs == null) {
+            saveProject(existing.copy(deletedAtEpochMs = nowEpochMs()))
+        }
+    }
+
+    override suspend fun moveProjectsToTrash(ids: List<String>) {
+        val now = nowEpochMs()
+        ids.forEach { id ->
+            val existing = getProjectById(id) ?: return@forEach
+            if (existing.deletedAtEpochMs == null) {
+                saveProject(existing.copy(deletedAtEpochMs = now))
+            }
+        }
+    }
+
+    override suspend fun restoreFromTrash(id: String) {
+        val existing = getProjectById(id) ?: return
+        if (existing.deletedAtEpochMs != null) {
+            saveProject(existing.copy(deletedAtEpochMs = null, updatedAtEpochMs = nowEpochMs()))
+        }
+    }
+
+    override suspend fun emptyTrash() {
+        val trashed = mutex.withLock {
+            store.getAllProjectJsons().mapNotNull(::decodeProject).filter { it.deletedAtEpochMs != null }
+        }
+        trashed.forEach { deleteProject(it.id) }
+    }
+
+    override suspend fun moveProjectToFolder(id: String, folderId: String) {
+        val target = folderId.trim().ifBlank { VideoProject.DEFAULT_FOLDER_ID }
+        val existing = getProjectById(id) ?: return
+        if (existing.folderId != target) {
+            saveProject(existing.copy(folderId = target, updatedAtEpochMs = nowEpochMs()))
+        }
+    }
+
+    override suspend fun moveProjectsToFolder(ids: List<String>, folderId: String) {
+        val target = folderId.trim().ifBlank { VideoProject.DEFAULT_FOLDER_ID }
+        val now = nowEpochMs()
+        ids.forEach { id ->
+            val existing = getProjectById(id) ?: return@forEach
+            if (existing.folderId != target) {
+                saveProject(existing.copy(folderId = target, updatedAtEpochMs = now))
+            }
         }
     }
 

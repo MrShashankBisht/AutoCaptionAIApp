@@ -1,6 +1,8 @@
 package com.vakedit.core.mediaengine
 
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
+import android.media.ImageReader
 import android.net.Uri
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,9 +32,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import kotlin.test.assertTrue
+import android.graphics.Bitmap
+import android.graphics.Color
+import java.io.FileOutputStream
+
+val context = InstrumentationRegistry.getInstrumentation().targetContext
 
 @RunWith(AndroidJUnit4::class)
 class AndroidPreviewEngineTest {
+
+    val stickerFile = File(context.cacheDir, "vakedit-test-sticker.png")
 
     @Test
     fun opensPlaysAndPausesAProjectOnTheEglPreviewPipeline() = runBlocking {
@@ -139,6 +148,128 @@ class AndroidPreviewEngineTest {
             outputSurface.release()
             outputTexture.release()
             stickerFile.delete()
+        }
+    }
+
+    @Test
+    fun rendersNonBlackFrameWithoutLutAndUpdatesAcrossFilterTextAndSeek() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceFile = File("/data/local/tmp/speech_720p.mp4")
+        check(sourceFile.isFile) {
+            "Missing test media at ${sourceFile.absolutePath}; stage the emulator test assets first"
+        }
+
+        val width = 320
+        val height = 180
+        val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+        val outputRegistry = AndroidPreviewOutputRegistry()
+        val output = PreviewOutputHandle("pixel-regression-preview", width, height)
+        outputRegistry.register(output.id, imageReader.surface)
+
+        val engine = AndroidPreviewEngine(
+            context = context,
+            assetResolver = OfflineAssetResolver(context, null),
+            outputRegistry = outputRegistry,
+            audioMixer = AndroidPreviewAudioMixer(AndroidPcmDecoder(context, OfflineAssetResolver(context, null)))
+        )
+
+        val baseProject = VideoProject(
+            id = "pixel-regression-test",
+            title = "Pixel Regression Test",
+            createdAtEpochMs = 0L,
+            updatedAtEpochMs = 0L,
+            clips = listOf(
+                VideoClip(
+                    id = "plain-video",
+                    sourceUri = Uri.fromFile(sourceFile).toString(),
+                    sourceDurationMs = 2_500L,
+                    trimStartMs = 0L,
+                    trimEndMs = 2_500L,
+                    lutFilter = LutFilter.NONE
+                )
+            )
+        )
+
+        fun acquireAndCountNonBlackPixels(): Int {
+            val image = imageReader.acquireLatestImage() ?: return -1
+            image.use { img ->
+                val plane = img.planes[0]
+                val buffer = plane.buffer
+                val rowStride = plane.rowStride
+                val pixelStride = plane.pixelStride
+                var nonBlack = 0
+                for (y in 0 until height step 4) {
+                    val rowStart = y * rowStride
+                    for (x in 0 until width step 4) {
+                        val offset = rowStart + x * pixelStride
+                        val r = buffer.get(offset).toInt() and 0xFF
+                        val g = buffer.get(offset + 1).toInt() and 0xFF
+                        val b = buffer.get(offset + 2).toInt() and 0xFF
+                        if (r > 8 || g > 8 || b > 8) {
+                            nonBlack++
+                        }
+                    }
+                }
+                return nonBlack
+            }
+        }
+
+        try {
+            engine.attachOutput(output)
+            engine.open(baseProject)
+            delay(150L)
+            assertTrue(engine.state.value.renderedFrames > 0L, "Expected initial frame rendered")
+            val plainNonBlack = acquireAndCountNonBlackPixels()
+            assertTrue(
+                plainNonBlack > 50,
+                "Expected non-black video pixels with LutFilter.NONE, got $plainNonBlack"
+            )
+
+            // Regression check: text overlay + live filter update must not corrupt main quad vertexBuffer.
+            val withTextAndLut = baseProject.copy(
+                clips = baseProject.clips.map {
+                    it.copy(
+                        lutFilter = LutFilter.CINEMATIC,
+                        lutIntensity = 0.8f,
+                        colorGrade = ProColorGrade(exposure = 0.25f)
+                    )
+                },
+                textLayers = listOf(
+                    TextLayer(
+                        id = "regression-text",
+                        text = "Live",
+                        startMs = 0L,
+                        endMs = 2_500L
+                    )
+                )
+            )
+            engine.updateProject(withTextAndLut)
+            delay(100L)
+            engine.updateProject(
+                withTextAndLut.copy(
+                    clips = withTextAndLut.clips.map { it.copy(lutFilter = LutFilter.NONE) }
+                )
+            )
+            delay(100L)
+            val afterTextNonBlack = acquireAndCountNonBlackPixels()
+            assertTrue(
+                afterTextNonBlack > 50,
+                "Expected non-black pixels after text + LUT toggle, got $afterTextNonBlack"
+            )
+
+            // Regression check: scrubbing (both full seek and small forward seek) renders non-black frames.
+            engine.seekTo(1_000_000L)
+            engine.seekTo(1_200_000L)
+            delay(100L)
+            val afterSeekNonBlack = acquireAndCountNonBlackPixels()
+            assertTrue(
+                afterSeekNonBlack > 50,
+                "Expected non-black pixels after seek, got $afterSeekNonBlack"
+            )
+        } finally {
+            engine.close()
+            outputRegistry.unregister(output.id)
+            imageReader.close()
         }
     }
 }

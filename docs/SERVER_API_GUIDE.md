@@ -1,6 +1,6 @@
 # VakEdit Server — REST API & Operations Guide
 
-The `:server` module provides an optional stateless cloud-sync REST API built with **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17), **PostgreSQL 16**, **Flyway**, **HS256 JWT Bearer authentication**, and **RFC 7807 `ProblemDetail`** error responses.
+The standalone [`vakedit-server`](https://github.com/MrShashankBisht/vakedit-server) repository provides the optional stateless cloud-sync REST API built with **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17), **PostgreSQL 16**, **Flyway**, **HS256 JWT Bearer authentication**, and **RFC 7807 `ProblemDetail`** error responses.
 
 ---
 

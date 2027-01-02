@@ -1,4 +1,4 @@
-name: Development CI/CD
+name: Development CI & Web CD
 
 on:
   pull_request:
@@ -16,13 +16,14 @@ concurrency:
 
 jobs:
   ci:
+    if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, '[skip ci]')
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: development
 
-  deploy-vps:
+  deploy-web-vps:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && vars.DEPLOY_TARGET != 'aws'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET != 'aws'
     uses: ./.github/workflows/_reusable-deploy.yml
     with:
       deploy_env: dev
@@ -30,9 +31,9 @@ jobs:
       public_url: https://dev.vakedit.com
     secrets: inherit
 
-  deploy-aws:
+  deploy-web-aws:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && vars.DEPLOY_TARGET == 'aws'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET == 'aws'
     uses: ./.github/workflows/_reusable-aws-deploy.yml
     with:
       deploy_env: dev

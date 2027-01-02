@@ -3,6 +3,9 @@ package com.vakedit.core.mediaengine.preview
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.mediaengine.timeline.TimelineFramePlan
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Platform-neutral decoder contracts used by the advanced preview pipeline.
@@ -31,6 +34,13 @@ interface VideoDecoderSession {
     fun setPlaybackSpeed(speed: Float)
     fun start()
     fun stop()
+    suspend fun primeFrame(timeoutMs: Long = 1_500L) {
+        start()
+        withTimeoutOrNull(timeoutMs) {
+            latestFrame.filterNotNull().first()
+        }
+        stop()
+    }
     suspend fun release()
 }
 

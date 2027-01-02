@@ -43,6 +43,15 @@ class AndroidEglPreviewRendererTest {
                 decodedFrames = emptyMap()
             )
             assertTrue(surface.isValid)
+            // Re-attaching the same output ID (e.g. on surface change) should cleanly replace old surface without throwing.
+            renderer.attachOutput(
+                PreviewOutputHandle(
+                    id = output.id,
+                    widthPx = 1280,
+                    heightPx = 720
+                )
+            )
+            assertTrue(surface.isValid)
             renderer.detachOutput(output.id)
         } finally {
             renderer.release()

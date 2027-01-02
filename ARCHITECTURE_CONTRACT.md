@@ -1,7 +1,7 @@
 # VakEdit Offline KMP Video Editor — Architecture Contract
 
 > **Source of Truth:** This document governs all module boundaries, Kotlin Multiplatform `Port` contracts, bundled offline assets, and pixel-accurate Figma design tokens for Phases 2–6.
-> **Official Figma Design:** `Video-editor-app--Community-` (`fileKey = yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, Page `0:1 UI screens`, reference viewport `428 × 928 dp`).
+> **Official Figma Design:** `VakEdit — App Design - End-to-End Flow` (`fileKey = xzoaHTpDzLT5dDw0DNHg9B`, `node-id = 2:3`, Page `03 · VakEdit App Flow & Prototype`, reference viewport `393 × 852 dp`).
 
 ---
 
@@ -261,7 +261,7 @@ interface ProjectRepository {
 
 ## 4. Extracted Figma Design System Contract (`:core:designsystem`)
 
-All tokens below were extracted directly from the official VakEdit Figma file (`yl2nm92sudT1xJxSOIo9Gx`, `node-id = 502:10`, frames `1..15`) and serve as the **pixel-exact specification** for Phase 3 (`:core:designsystem`).
+All tokens below correspond to the official VakEdit Figma file (`xzoaHTpDzLT5dDw0DNHg9B`, pages `02 · Component Library` `2:2` and `03 · VakEdit App Flow & Prototype` `2:3`, `393 × 852` frames) and serve as the **pixel-exact specification** for `:core:designsystem`.
 
 ### 4.1 Color Palette (`VakEditColors.kt`)
 
@@ -456,14 +456,13 @@ composeResources/
 
 ---
 
-## 9. Optional Cloud-Sync Backend (`:server` — Kotlin Spring Boot)
+## 9. Optional Cloud-Sync Backend (`vakedit-server` — Kotlin Spring Boot, Standalone Repo)
 
-The `:server` module is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17) backend for multi-device JSON `VideoProject` backup and sync. Client modules (`:core:*`, `:feature:*`, `:preview-catalog`, `:composeApp`) remain 100% offline-first and have zero dependency on `:server`.
+The cloud-sync backend is an optional, standalone **Kotlin 2.2 + Spring Boot 3.4.3** (Java 17) service maintained in [`MrShashankBisht/vakedit-server`](https://github.com/MrShashankBisht/vakedit-server) for multi-device JSON `VideoProject` backup and sync. Client modules in this repository (`:core:*`, `:feature:*`, `:preview-catalog`, `:composeApp`) remain 100% offline-first and have zero dependency on the backend module.
 
 ### 9.1 Stack & Infrastructure
-- **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), isolated server builds via `settings.server.gradle.kts` / `-PserverOnly=true` + `infrastructure/docker/server.Dockerfile`, PostgreSQL 16 (`infrastructure/docker/docker-compose.server.yml` with `extra_hosts: ["host.docker.internal:host-gateway"]` and local `server/docker-compose.yml`), Flyway migrations (`V1__init.sql`, `V2__whisper_captions_and_styles.sql`), `100MB` Spring Boot multipart upload limit, SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/info`), and root discovery (`GET /` via `ServiceInfoController`).
-- **Configuration (`server/src/main/resources/application.yml` & `.env.server.example`):** Parameterized via `APP_ENV`, `SERVER_PORT`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `JWT_SECRET`, `JWT_ISSUER`, `DB_URL`, `DB_USER`, `DB_PASSWORD`, `CORS_ORIGINS`, `SWAGGER_ENABLED`, and Whisper Studio settings (`WHISPER_API_BASE_URL`, `WHISPER_API_KEY`, `WHISPER_SERVICE_EMAIL`, `WHISPER_SERVICE_PASSWORD`, `WHISPER_DEFAULT_MODEL`, `WHISPER_TIMEOUT_SECONDS`). Enables `server.forward-headers-strategy: framework` (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`), graceful shutdown, and Hikari pool limits.
-- **Nginx & 3-Environment GitFlow CI/CD:** `infrastructure/nginx/shashankbisht.com.nginx.conf` proxies `/vakedit-dev/` (`127.0.0.1:8301`), `/vakedit-staging/` (`127.0.0.1:8302`), and `/vakedit/` (`127.0.0.1:8303`) with `X-Forwarded-Prefix` and `client_max_body_size 128M`. GitHub Actions workflows (`.github/workflows/server-ci.yml`, `.github/workflows/server-cd.yml`, `.github/workflows/android-ci.yml`) validate server tests, live PostgreSQL 16 integration tests, Docker build, `nginx -t`, KMP tests, and 3-flavor Android APKs across `development` → `staging` → `main` and deploy via `scripts/deploy-server.sh`.
+- **Build & Runtime:** Gradle Kotlin DSL (`kotlin("jvm")`, `kotlinSpring`, `kotlinJpa`, `springBoot` `3.4.3`), PostgreSQL 16, Flyway migrations (`V1__init.sql`, `V2__whisper_captions_and_styles.sql`), `100MB` Spring Boot multipart upload limit, SpringDoc OpenAPI (`/swagger-ui.html`, `/v3/api-docs`), Actuator (`/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/info`), and root discovery (`GET /` via `ServiceInfoController`).
+- **Deployment & CI/CD:** Maintained in `vakedit-server` (OpenTofu AWS IaC, Docker, VPS Nginx configs, and backend CI/CD). This client repository owns KMP builds, Android APKs, and Kotlin/Wasm web deployments (`.github/workflows/_reusable-ci.yml`, `_reusable-deploy.yml`, `_reusable-aws-deploy.yml`).
 
 ### 9.2 Database Schema (`V1__init.sql` + `V2__whisper_captions_and_styles.sql`)
 - `users`: `id` (UUID PK), `email` (unique), `display_name`, `avatar_url`, `bio`, `created_at`, `updated_at`.

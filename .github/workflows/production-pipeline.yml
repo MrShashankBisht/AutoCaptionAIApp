@@ -1,4 +1,4 @@
-name: Production CI/CD
+name: Production CI & Web CD
 
 on:
   pull_request:
@@ -16,13 +16,14 @@ concurrency:
 
 jobs:
   ci:
+    if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, '[skip ci]')
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       target_env: production
 
-  deploy-vps:
+  deploy-web-vps:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_TARGET != 'aws' && vars.DEPLOY_TARGET_PROD != 'aws'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && vars.DEPLOY_TARGET != 'aws' && vars.DEPLOY_TARGET_PROD != 'aws'
     uses: ./.github/workflows/_reusable-deploy.yml
     with:
       deploy_env: prod
@@ -30,9 +31,9 @@ jobs:
       public_url: https://vakedit.com
     secrets: inherit
 
-  deploy-aws:
+  deploy-web-aws:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.DEPLOY_TARGET == 'aws' || vars.DEPLOY_TARGET_PROD == 'aws')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && (vars.DEPLOY_TARGET == 'aws' || vars.DEPLOY_TARGET_PROD == 'aws')
     uses: ./.github/workflows/_reusable-aws-deploy.yml
     with:
       deploy_env: prod

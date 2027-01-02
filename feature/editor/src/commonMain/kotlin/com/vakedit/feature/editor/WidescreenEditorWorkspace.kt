@@ -65,6 +65,7 @@ import com.vakedit.core.domain.model.EditorTool
 import com.vakedit.core.domain.model.TextSubTab
 import com.vakedit.core.domain.model.EvaluatedTransform
 import com.vakedit.core.domain.model.KeyframeTargetType
+import com.vakedit.core.domain.model.LayerMask
 import com.vakedit.core.domain.model.LutFilter
 import com.vakedit.core.domain.model.TextStylePreset
 import com.vakedit.core.domain.model.VideoProject
@@ -76,6 +77,7 @@ import com.vakedit.feature.editor.panel.AudioPanel
 import com.vakedit.feature.editor.panel.CanvasPanel
 import com.vakedit.feature.editor.panel.FilterPanel
 import com.vakedit.feature.editor.panel.KeyframePanel
+import com.vakedit.feature.editor.panel.MaskingPanel
 import com.vakedit.feature.editor.panel.SpeedPanel
 import com.vakedit.feature.editor.panel.TextPanel
 import com.vakedit.feature.editor.panel.VideoOverlayPanel
@@ -105,6 +107,8 @@ internal fun WidescreenEditorWorkspace(
     onAddClipFromPicker: (() -> Unit)?,
     previewViewport: @Composable (Modifier) -> Unit,
     transportBar: @Composable () -> Unit,
+    selectedCustomMaskPointIndex: Int = 0,
+    onSelectCustomMaskPoint: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = VakEditTheme.colors
@@ -576,6 +580,7 @@ internal fun WidescreenEditorWorkspace(
                             onUpdateKeyframeTransform = viewModel::updateKeyframePropertyAtPlayhead,
                             onApplyKeyframePreset = viewModel::applyKeyframePreset,
                             onToggleLock = viewModel::toggleOverlayLock,
+                            onOpenMask = { viewModel.openTool(EditorTool.Mask) },
                             onExtractOverlayAudio = viewModel::extractAudioFromSelectedVideo,
                             onPreviewSpeedCurve = viewModel::previewOverlaySpeedCurve,
                             onCommitSpeedCurve = viewModel::commitOverlaySpeedCurve,
@@ -608,6 +613,42 @@ internal fun WidescreenEditorWorkspace(
                                 onNextKeyframe = viewModel::jumpToNextKeyframe,
                                 onUpdateTransformAtPlayhead = viewModel::updateKeyframePropertyAtPlayhead,
                                 onApplyPreset = viewModel::applyKeyframePreset,
+                                enableVerticalScroll = false
+                            )
+                        }
+                        EditorTool.Mask -> {
+                            val maskOv = state.selectedOverlay
+                            val maskClip = if (maskOv == null) state.selectedClip else null
+                            val hasTarget = maskOv != null || maskClip != null
+                            val mask = maskOv?.mask ?: maskClip?.mask ?: LayerMask()
+                            val offsetMs = when {
+                                maskOv != null -> (playback.positionMs - maskOv.timelineStartMs)
+                                    .coerceIn(0L, viewModel.evaluateSpeedCurve.calculateEffectiveDurationMs(maskOv))
+                                maskClip != null -> (playback.positionMs - maskClip.timelineStartMs)
+                                    .coerceIn(0L, viewModel.evaluateSpeedCurve.calculateEffectiveDurationMs(maskClip))
+                                else -> 0L
+                            }
+                            val label = when {
+                                maskOv != null -> "Overlay • ${maskOv.title}"
+                                maskClip != null -> "Main Clip"
+                                else -> "Mask"
+                            }
+                            MaskingPanel(
+                                targetLabel = label,
+                                hasTarget = hasTarget,
+                                mask = mask,
+                                currentOffsetMs = offsetMs,
+                                selectedCustomPointIndex = selectedCustomMaskPointIndex,
+                                onSelectCustomPoint = onSelectCustomMaskPoint,
+                                onPreviewMask = viewModel::previewActiveMask,
+                                onCommitDragMask = viewModel::commitActiveMask,
+                                onSetMask = viewModel::setActiveMask,
+                                onToggleKeyframe = viewModel::toggleMaskKeyframeAtPlayhead,
+                                onPreviousKeyframe = viewModel::jumpToPreviousMaskKeyframe,
+                                onNextKeyframe = viewModel::jumpToNextMaskKeyframe,
+                                onCancel = viewModel::cancelSubPanel,
+                                onCommit = viewModel::commitSubPanel,
+                                evaluateMask = viewModel.evaluateMask,
                                 enableVerticalScroll = false
                             )
                         }
@@ -720,6 +761,7 @@ private fun InspectorToolTabs(
     val items: List<Pair<String, EditorTool>> = listOf(
         "Filter" to EditorTool.Filter,
         "Canvas" to EditorTool.Canvas,
+        "Mask" to EditorTool.Mask,
         "Speed" to EditorTool.Speed,
         "Text" to EditorTool.Text(),
         "Overlay" to EditorTool.Overlay(),

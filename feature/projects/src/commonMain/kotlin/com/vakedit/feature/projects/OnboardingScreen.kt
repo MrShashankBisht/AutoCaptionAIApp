@@ -27,9 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Cloud
@@ -37,6 +35,7 @@ import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.X
 import com.vakedit.core.designsystem.component.VakEditAppIcon
 import com.vakedit.core.designsystem.component.VakEditPillButton
 import com.vakedit.core.designsystem.component.VakEditPillSize
@@ -45,18 +44,20 @@ import com.vakedit.core.designsystem.theme.VakEditTheme
 import com.vakedit.core.designsystem.theme.rememberOverlayFontFamily
 
 /**
- * VakEdit Onboarding Welcome Screen matching Figma `02 · Onboarding Welcome` (`9:64`).
+ * VakEdit Onboarding Welcome Screen matching Figma `02 · Onboarding Welcome` (`9:64`)
+ * and `55 · First-Launch Onboarding Gate & Replay`.
  */
 @Composable
 fun OnboardingScreen(
     onStartCreating: () -> Unit,
     onSignInToCloud: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fromSettings: Boolean = false,
+    onClose: (() -> Unit)? = null
 ) {
     val colors = VakEditTheme.colors
     val shapes = VakEditTheme.shapes
     val typography = VakEditTheme.typography
-    val uriHandler = LocalUriHandler.current
     val bebasFont = rememberOverlayFontFamily("bebas_neue")
 
     Box(
@@ -78,21 +79,36 @@ fun OnboardingScreen(
             // BrandTop
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                VakEditAppIcon(size = 34.dp, cornerRadius = 8.dp)
-                Text(
-                    text = "VAKEDIT",
-                    style = typography.brandHeader,
-                    color = colors.textPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VakEditAppIcon(size = 34.dp, cornerRadius = 8.dp)
+                    Text(
+                        text = "VAKEDIT",
+                        style = typography.brandHeader,
+                        color = colors.textPrimary
+                    )
+                }
+                if (fromSettings && onClose != null) {
+                    VakEditPillButton(
+                        text = "Close",
+                        leadingIcon = Lucide.X,
+                        variant = VakEditPillVariant.Outline,
+                        size = VakEditPillSize.Compact,
+                        onClick = onClose
+                    )
+                }
             }
 
-            // HeroShowcaseCard
+            // HeroShowcaseCard (250dp matching Figma 9:64)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(236.dp)
+                    .height(250.dp)
                     .clip(shapes.dialog)
                     .background(
                         Brush.linearGradient(
@@ -203,69 +219,36 @@ fun OnboardingScreen(
 
             // Primary CTA
             VakEditPillButton(
-                text = "Start Creating",
+                text = if (fromSettings) "Done" else "Start Creating",
                 variant = VakEditPillVariant.Primary,
                 size = VakEditPillSize.Large,
-                onClick = onStartCreating,
+                onClick = if (fromSettings && onClose != null) onClose else onStartCreating,
                 modifier = Modifier.fillMaxWidth()
             )
 
             // CloudSignInLink
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shapes.pill)
-                    .clickable(onClick = onSignInToCloud)
-                    .padding(vertical = 8.dp)
-            ) {
-                Icon(
-                    imageVector = Lucide.Cloud,
-                    contentDescription = null,
-                    tint = colors.accentPurple,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "Sign in to VakEdit Cloud",
-                    style = typography.bodyMedium,
-                    color = colors.accentPurple
-                )
-            }
-
-            // PrivacyPolicyAndDeletionLinks
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Privacy Policy",
-                    style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
-                    color = colors.textSecondary,
+            if (!fromSettings) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     modifier = Modifier
+                        .fillMaxWidth()
                         .clip(shapes.pill)
-                        .clickable {
-                            runCatching { uriHandler.openUri("https://vakedit.com/privacy-policy") }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-                Text(
-                    text = "•",
-                    style = typography.microBadge,
-                    color = colors.textMuted
-                )
-                Text(
-                    text = "Delete Account",
-                    style = typography.microBadge.copy(textDecoration = TextDecoration.Underline),
-                    color = colors.textSecondary,
-                    modifier = Modifier
-                        .clip(shapes.pill)
-                        .clickable {
-                            runCatching { uriHandler.openUri("https://vakedit.com/delete-account.html") }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                        .clickable(onClick = onSignInToCloud)
+                        .padding(vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Lucide.Cloud,
+                        contentDescription = null,
+                        tint = colors.accentPurple,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Sign in to VakEdit Cloud",
+                        style = typography.bodyMedium,
+                        color = colors.accentPurple
+                    )
+                }
             }
         }
     }

@@ -11,7 +11,10 @@ class VakEditApplication : Application() {
         initVakEditKoin(
             environmentConfig = AppEnvironmentConfig(
                 apiBaseUrl = BuildConfig.API_BASE_URL,
-                envName = BuildConfig.ENV_NAME
+                envName = BuildConfig.ENV_NAME,
+                appVersionName = VakEditBuildVersion.NAME,
+                appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                platformTarget = "android"
             )
         ) {
             androidContext(this@VakEditApplication)

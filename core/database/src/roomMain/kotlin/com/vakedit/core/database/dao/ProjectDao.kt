@@ -11,13 +11,19 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface ProjectDao {
-    @Query("SELECT * FROM projects ORDER BY updatedAtEpochMs DESC")
+    @Query("SELECT * FROM projects WHERE deletedAtEpochMs IS NULL ORDER BY updatedAtEpochMs DESC")
     fun observeAll(): Flow<List<ProjectEntity>>
 
-    @Query("SELECT * FROM projects ORDER BY updatedAtEpochMs DESC")
+    @Query("SELECT * FROM projects WHERE deletedAtEpochMs IS NOT NULL ORDER BY deletedAtEpochMs DESC")
+    fun observeTrashed(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects WHERE deletedAtEpochMs IS NULL ORDER BY updatedAtEpochMs DESC")
     suspend fun getAll(): List<ProjectEntity>
 
-    @Query("SELECT * FROM projects WHERE isDirty = 1 ORDER BY updatedAtEpochMs ASC")
+    @Query("SELECT * FROM projects WHERE folderId = :folderId")
+    suspend fun getByFolderId(folderId: String): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects WHERE isDirty = 1 AND deletedAtEpochMs IS NULL ORDER BY updatedAtEpochMs ASC")
     suspend fun getDirty(): List<ProjectEntity>
 
     @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
@@ -31,4 +37,7 @@ interface ProjectDao {
 
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM projects WHERE deletedAtEpochMs IS NOT NULL")
+    suspend fun deleteAllTrashed()
 }

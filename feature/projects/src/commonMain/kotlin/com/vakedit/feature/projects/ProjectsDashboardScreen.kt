@@ -1,6 +1,5 @@
 package com.vakedit.feature.projects
 
-import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,36 +8,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,32 +36,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.Cloud
-import com.composables.icons.lucide.Copy
-import com.composables.icons.lucide.Ellipsis
-import com.composables.icons.lucide.Film
-import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Pencil
-import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Trash2
-import com.composables.icons.lucide.User
-import com.composables.icons.lucide.Video
-import com.vakedit.core.domain.model.AuthSession
-import com.vakedit.core.domain.port.AutoSyncStatus
 import com.vakedit.core.designsystem.adaptive.LocalVakEditWindowSizeClass
 import com.vakedit.core.designsystem.adaptive.VakEditWindowSizeClass
 import com.vakedit.core.designsystem.component.BlockingLoaderOverlay
@@ -81,26 +56,28 @@ import com.vakedit.core.designsystem.component.VakEditConfirmDialog
 import com.vakedit.core.designsystem.component.VakEditPillButton
 import com.vakedit.core.designsystem.component.VakEditPillSize
 import com.vakedit.core.designsystem.component.VakEditPillVariant
-import com.vakedit.core.designsystem.component.vakeditInteractiveHover
 import com.vakedit.core.designsystem.component.vakeditModalBlurBackdrop
-import com.vakedit.core.designsystem.component.vakeditSecondaryClick
 import com.vakedit.core.designsystem.theme.VakEditTheme
-import com.vakedit.core.designsystem.util.toImageBitmapOrNull
+import com.vakedit.core.domain.model.AuthSession
+import com.vakedit.core.domain.model.ProjectFolder
+import com.vakedit.core.domain.port.AutoSyncStatus
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
- * Offline VakEdit Projects Dashboard matching Figma Frame 4.
- *
- * Displays saved Room KMP draft cards with cover thumbnails, `...` context actions
- * (Rename, Duplicate, Delete), a bottom floating blurred dock with `+` FAB, and
- * `VakEditConfirmDialog` delete confirmation.
+ * Main VakEdit Dashboard Hub matching Figma Stages 12 & 13 (`48`–`54`):
+ * 4-tab Bottom Navigation (`Home`, `Search`, `Tutorials`, `Profile`), folder-wise project
+ * handling, multi-select, template discovery, tutorials, trash, and settings.
  */
 @Composable
 fun ProjectsDashboardScreen(
     onOpenProject: (String) -> Unit,
-    onCreateNewProject: () -> Unit,
+    onCreateNewProject: (folderId: String, templateId: String?) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {},
     onOpenPreviewCatalog: (() -> Unit)? = null,
+    initialTab: DashboardTab = DashboardTab.HOME,
     initialOpenAccountDialog: Boolean = false,
     viewModel: ProjectsViewModel = koinViewModel()
 ) {
@@ -108,8 +85,21 @@ fun ProjectsDashboardScreen(
     val colors = VakEditTheme.colors
     val spacing = VakEditTheme.spacing
     val typography = VakEditTheme.typography
+    val windowSizeClass = LocalVakEditWindowSizeClass.current
+    val uriHandler = LocalUriHandler.current
 
-    androidx.compose.runtime.LaunchedEffect(initialOpenAccountDialog) {
+    val baseWebUrl = remember(state.apiBaseUrl) {
+        state.apiBaseUrl.trim().trimEnd('/').ifEmpty { "https://vakedit.com" }
+    }
+    val privacyPolicyUrl = "$baseWebUrl/privacy-policy"
+
+    LaunchedEffect(initialTab) {
+        if (initialTab != DashboardTab.HOME) {
+            viewModel.selectTab(initialTab)
+        }
+    }
+
+    LaunchedEffect(initialOpenAccountDialog) {
         if (initialOpenAccountDialog) {
             viewModel.openAccountDialog()
         }
@@ -117,148 +107,196 @@ fun ProjectsDashboardScreen(
 
     val hasModalOpen = state.pendingDeleteProject != null ||
         state.pendingRenameProject != null ||
+        state.pendingMoveProjectIds != null ||
+        state.showNewFolderDialog ||
+        state.pendingRenameFolder != null ||
+        state.pendingDeleteFolder != null ||
+        state.activeTutorial != null ||
         state.showAccountDialog ||
-        state.showDeleteAccountConfirm
+        state.showDeleteAccountConfirm ||
+        state.showHelpCenterDialog ||
+        state.showPrivacyPolicyDialog ||
+        state.updateState.isModalVisible
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .vakeditModalBlurBackdrop(isModalVisible = hasModalOpen)
-                .statusBarsPadding()
-        ) {
-            DashboardTopBar(
-                session = state.session,
-                isOnline = state.isOnline,
-                pendingSyncCount = state.pendingSyncCount,
-                isSyncing = state.isSyncing,
-                onAccountClick = viewModel::openAccountDialog,
-                onSyncClick = viewModel::syncNow,
-                onCreateClick = onCreateNewProject
-            )
+        val mainShell: @Composable ColumnScope.() -> Unit = {
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                when (state.activeTab) {
+                    DashboardTab.HOME -> {
+                        HomeProjectsTab(
+                            state = state,
+                            onOpenProject = onOpenProject,
+                            onCreateNewProject = { folderId -> onCreateNewProject(folderId, null) },
+                            onAccountClick = viewModel::openAccountDialog,
+                            onSyncClick = viewModel::syncNow,
+                            onSearchChange = viewModel::updateSearchQuery,
+                            onSelectFilter = viewModel::selectHomeFilter,
+                            onDismissBanner = viewModel::dismissHomeBanner,
+                            onBannerAction = { viewModel.selectTab(DashboardTab.TUTORIALS) },
+                            onSelectFolder = viewModel::selectFolder,
+                            onOpenNewFolder = viewModel::openNewFolderDialog,
+                            onRenameFolder = viewModel::requestRenameFolder,
+                            onDeleteFolder = viewModel::requestDeleteFolder,
+                            onToggleMultiSelect = viewModel::toggleMultiSelectMode,
+                            onToggleProjectSelect = viewModel::toggleProjectSelection,
+                            onMoveSelectedToFolder = {
+                                viewModel.requestMoveProjectsToFolder(state.selectedProjectIds.toList())
+                            },
+                            onTrashSelected = viewModel::trashSelectedProjects,
+                            onToggleGridMode = viewModel::toggleGridMode,
+                            onMoveSingleToFolder = { project ->
+                                viewModel.requestMoveProjectsToFolder(listOf(project.id))
+                            },
+                            onRenameProject = viewModel::requestRename,
+                            onDuplicateProject = viewModel::duplicateProject,
+                            onDeleteProject = viewModel::requestDelete
+                        )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                when {
-                    state.isLoading -> {
+                        // Floating + FAB on Home tab (matches Screenshot 1 & Figma 48)
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            CircularProgressIndicator(color = colors.accentPurple)
-                        }
-                    }
-                    state.projects.isEmpty() -> {
-                        EmptyProjectsState(
-                            onCreateClick = onCreateNewProject,
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = spacing.screenHorizontal)
-                        )
-                    }
-                    else -> {
-                        val windowSizeClass = LocalVakEditWindowSizeClass.current
-                        if (windowSizeClass == VakEditWindowSizeClass.Compact) {
-                            LazyColumn(
-                                contentPadding = PaddingValues(
-                                    start = spacing.screenHorizontal,
-                                    end = spacing.screenHorizontal,
-                                    top = spacing.md,
-                                    bottom = 140.dp
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(spacing.lg),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(
-                                    items = state.projects,
-                                    key = { it.id }
-                                ) { project ->
-                                    val thumbBytes = state.thumbnails[project.id]
-                                    val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
-                                    ProjectDraftCard(
-                                        project = project,
-                                        thumbnail = bitmap,
-                                        onOpen = { onOpenProject(project.id) },
-                                        onRename = { viewModel.requestRename(project) },
-                                        onDuplicate = { viewModel.duplicateProject(project.id) },
-                                        onDelete = { viewModel.requestDelete(project) }
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 20.dp, bottom = 20.dp)
+                                .size(56.dp)
+                                .shadow(
+                                    elevation = 14.dp,
+                                    shape = CircleShape,
+                                    ambientColor = colors.accentPurple,
+                                    spotColor = colors.accentPurple
+                                )
+                                .clip(CircleShape)
+                                .background(colors.accentPurple)
+                                .clickable {
+                                    onCreateNewProject(
+                                        state.selectedFolderId ?: ProjectFolder.DEFAULT_ID,
+                                        null
                                     )
                                 }
-                            }
-                        } else {
-                            Box(
-                                contentAlignment = Alignment.TopCenter,
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(minSize = 300.dp),
-                                    contentPadding = PaddingValues(
-                                        start = spacing.screenHorizontal,
-                                        end = spacing.screenHorizontal,
-                                        top = spacing.md,
-                                        bottom = 140.dp
-                                    ),
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.lg),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.lg),
-                                    modifier = Modifier
-                                        .widthIn(max = 1360.dp)
-                                        .fillMaxSize()
-                                ) {
-                                    gridItems(
-                                        items = state.projects,
-                                        key = { it.id }
-                                    ) { project ->
-                                        val thumbBytes = state.thumbnails[project.id]
-                                        val bitmap = remember(thumbBytes) { thumbBytes?.toImageBitmapOrNull() }
-                                        ProjectDraftCard(
-                                            project = project,
-                                            thumbnail = bitmap,
-                                            onOpen = { onOpenProject(project.id) },
-                                            onRename = { viewModel.requestRename(project) },
-                                            onDuplicate = { viewModel.duplicateProject(project.id) },
-                                            onDelete = { viewModel.requestDelete(project) }
-                                        )
-                                    }
-                                }
-                            }
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Plus,
+                                contentDescription = "Create New Project",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
+                    }
+
+                    DashboardTab.SEARCH -> {
+                        SearchDiscoverTab(
+                            state = state,
+                            onQueryChange = viewModel::updateDiscoverSearchQuery,
+                            onSelectCategory = viewModel::selectDiscoverCategory,
+                            onUseTemplate = { templateId ->
+                                onCreateNewProject(
+                                    state.selectedFolderId ?: ProjectFolder.DEFAULT_ID,
+                                    templateId
+                                )
+                            },
+                            onCreateBlankProject = {
+                                onCreateNewProject(ProjectFolder.IMPORTED_ID, null)
+                            },
+                            onOpenProject = onOpenProject,
+                            onOpenFolder = { folderId ->
+                                viewModel.selectFolder(folderId)
+                                viewModel.selectTab(DashboardTab.HOME)
+                            },
+                            onTryWhisperStudio = {
+                                val demo = state.projects.firstOrNull()
+                                if (demo != null) onOpenProject(demo.id)
+                                else onCreateNewProject(ProjectFolder.DEFAULT_ID, "tpl_podcast_hook")
+                            }
+                        )
+                    }
+
+                    DashboardTab.TUTORIALS -> {
+                        TutorialsTab(
+                            state = state,
+                            onSelectCategory = viewModel::selectTutorialCategory,
+                            onOpenTutorial = viewModel::openTutorial,
+                            onOpenHelpCenter = viewModel::openHelpCenter,
+                            onTryInDemoProject = {
+                                val demo = state.projects.firstOrNull()
+                                if (demo != null) onOpenProject(demo.id)
+                                else onCreateNewProject(ProjectFolder.DEFAULT_ID, null)
+                            }
+                        )
+                    }
+
+                    DashboardTab.PROFILE -> {
+                        ProfileTab(
+                            state = state,
+                            onOpenAccountDialog = viewModel::openAccountDialog,
+                            onSyncNow = viewModel::syncNow,
+                            onOpenTrash = onOpenTrash,
+                            onOpenTemplates = { viewModel.selectTab(DashboardTab.SEARCH) },
+                            onOpenHelpCenter = viewModel::openHelpCenter,
+                            onOpenSettings = onOpenSettings
+                        )
                     }
                 }
             }
         }
 
-        // Bottom scroll fade overlay (#121317 edge gradient)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(120.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            colors.backgroundFadeEdge.copy(alpha = 0.85f),
-                            colors.backgroundPrimary
-                        )
-                    )
+        if (windowSizeClass == VakEditWindowSizeClass.Compact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .vakeditModalBlurBackdrop(isModalVisible = hasModalOpen)
+                    .statusBarsPadding()
+            ) {
+                mainShell()
+                FlexibleUpdateBanner(
+                    state = state.updateState,
+                    onAction = {
+                        if (state.updateState.status is com.vakedit.core.domain.model.AppUpdateStatus.ReadyToInstall) {
+                            viewModel.completeAppUpdate()
+                        } else {
+                            viewModel.openUpdateDialog()
+                        }
+                    },
+                    onDismiss = { viewModel.dismissUpdateDialog(skipThisVersion = false) }
                 )
-        )
-
-        // Floating blurred dock (269 x 87 dp, 43.5 dp radius, 60 dp #7A78FF + FAB)
-        FloatingDashboardDock(
-            onCreateClick = onCreateNewProject,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = spacing.xl)
-        )
+                VakEditBottomNavBar(
+                    activeTab = state.activeTab,
+                    onSelectTab = viewModel::selectTab
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .vakeditModalBlurBackdrop(isModalVisible = hasModalOpen)
+                    .statusBarsPadding()
+            ) {
+                VakEditNavigationRail(
+                    activeTab = state.activeTab,
+                    onSelectTab = viewModel::selectTab,
+                    onCreateNewProject = {
+                        onCreateNewProject(state.selectedFolderId ?: ProjectFolder.DEFAULT_ID, null)
+                    }
+                )
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    mainShell()
+                    FlexibleUpdateBanner(
+                        state = state.updateState,
+                        onAction = {
+                            if (state.updateState.status is com.vakedit.core.domain.model.AppUpdateStatus.ReadyToInstall) {
+                                viewModel.completeAppUpdate()
+                            } else {
+                                viewModel.openUpdateDialog()
+                            }
+                        },
+                        onDismiss = { viewModel.dismissUpdateDialog(skipThisVersion = false) }
+                    )
+                }
+            }
+        }
 
         if (!state.showAccountDialog) {
             state.syncStatusMessage?.let { message ->
@@ -266,7 +304,7 @@ fun ProjectsDashboardScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 64.dp, start = spacing.lg, end = spacing.lg)
+                        .padding(top = 60.dp, start = spacing.lg, end = spacing.lg)
                         .clip(VakEditTheme.shapes.md)
                         .background(colors.surfaceCard)
                         .border(1.dp, colors.accentPurple, VakEditTheme.shapes.md)
@@ -286,7 +324,7 @@ fun ProjectsDashboardScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 64.dp, start = spacing.lg, end = spacing.lg)
+                        .padding(top = 60.dp, start = spacing.lg, end = spacing.lg)
                         .clip(VakEditTheme.shapes.md)
                         .background(colors.destructiveTint)
                         .clickable { viewModel.clearError() }
@@ -301,7 +339,7 @@ fun ProjectsDashboardScreen(
             }
         }
 
-        // Account & Cloud Sync modal
+        // Modals
         if (state.showAccountDialog) {
             AccountAndSyncDialog(
                 session = state.session,
@@ -324,7 +362,6 @@ fun ProjectsDashboardScreen(
             )
         }
 
-        // Account deletion confirmation modal
         VakEditConfirmDialog(
             visible = state.showDeleteAccountConfirm,
             title = "Delete cloud account?",
@@ -335,7 +372,6 @@ fun ProjectsDashboardScreen(
             onDismiss = viewModel::dismissDeleteAccount
         )
 
-        // Rename modal
         state.pendingRenameProject?.let { target ->
             RenameProjectDialog(
                 initialTitle = target.title,
@@ -344,465 +380,111 @@ fun ProjectsDashboardScreen(
             )
         }
 
-        // Delete confirmation modal
+        if (state.showNewFolderDialog) {
+            FolderNameModal(
+                title = "Create New Folder",
+                confirmLabel = "Create",
+                onConfirm = viewModel::createFolder,
+                onDismiss = viewModel::dismissNewFolderDialog
+            )
+        }
+
+        state.pendingRenameFolder?.let { folder ->
+            FolderNameModal(
+                title = "Rename Folder",
+                confirmLabel = "Save",
+                initialValue = folder.name,
+                onConfirm = viewModel::confirmRenameFolder,
+                onDismiss = viewModel::dismissRenameFolder
+            )
+        }
+
+        VakEditConfirmDialog(
+            visible = state.pendingDeleteFolder != null,
+            title = "Delete folder?",
+            message = "Delete \"${state.pendingDeleteFolder?.name.orEmpty()}\"? Projects inside will stay safe and move to Default.",
+            confirmLabel = "Delete",
+            cancelLabel = "Cancel",
+            onConfirm = viewModel::confirmDeleteFolder,
+            onDismiss = viewModel::dismissDeleteFolder
+        )
+
+        state.pendingMoveProjectIds?.let { ids ->
+            MoveToFolderModal(
+                projectCount = ids.size,
+                folders = state.folders,
+                onSelectFolder = viewModel::confirmMoveProjectsToFolder,
+                onCreateNewFolder = {
+                    viewModel.dismissMoveProjectsDialog()
+                    viewModel.openNewFolderDialog()
+                },
+                onDismiss = viewModel::dismissMoveProjectsDialog
+            )
+        }
+
         VakEditConfirmDialog(
             visible = state.pendingDeleteProject != null,
-            title = "Are you sure?",
-            message = "Delete \"${state.pendingDeleteProject?.title.orEmpty()}\"? This project draft will be permanently removed.",
-            confirmLabel = "I'm sure",
+            title = "Move to Project Trash?",
+            message = "Move \"${state.pendingDeleteProject?.title.orEmpty()}\" to Trash? You can restore it anytime from Profile > Project Trash.",
+            confirmLabel = "Move to Trash",
             cancelLabel = "Cancel",
             onConfirm = viewModel::confirmDelete,
             onDismiss = viewModel::dismissDelete
         )
 
+        AppUpdatePromptDialog(
+            state = state.updateState,
+            onStartUpdate = viewModel::startOrContinueUpdate,
+            onCompleteUpdate = viewModel::completeAppUpdate,
+            onOpenPermissionSettings = viewModel::openUpdatePermissionSettings,
+            onSkipVersion = { viewModel.dismissUpdateDialog(skipThisVersion = true) },
+            onDismissLater = {
+                if (state.updateState.status is com.vakedit.core.domain.model.AppUpdateStatus.Failed) {
+                    viewModel.clearUpdateError()
+                } else {
+                    viewModel.dismissUpdateDialog(skipThisVersion = false)
+                }
+            }
+        )
+
+        state.activeTutorial?.let { tutorial ->
+            TutorialDetailDialog(
+                tutorial = tutorial,
+                onTryInEditor = {
+                    viewModel.dismissTutorial()
+                    val demo = state.projects.firstOrNull()
+                    if (demo != null) onOpenProject(demo.id)
+                    else onCreateNewProject(ProjectFolder.DEFAULT_ID, null)
+                },
+                onDismiss = viewModel::dismissTutorial
+            )
+        }
+
+        if (state.showHelpCenterDialog) {
+            HelpCenterDialog(
+                onOpenOnboarding = {
+                    viewModel.dismissHelpCenter()
+                    onOpenOnboarding()
+                },
+                onOpenPrivacyPolicy = {
+                    viewModel.dismissHelpCenter()
+                    viewModel.openPrivacyPolicyDialog()
+                },
+                onDismiss = viewModel::dismissHelpCenter
+            )
+        }
+
+        if (state.showPrivacyPolicyDialog) {
+            PrivacyPolicySummaryDialog(
+                privacyUrl = privacyPolicyUrl,
+                onOpenInBrowser = { runCatching { uriHandler.openUri(privacyPolicyUrl) } },
+                onDismiss = viewModel::dismissPrivacyPolicyDialog
+            )
+        }
+
         BlockingLoaderOverlay(
             visible = state.isLoading,
             message = "Loading projects..."
-        )
-    }
-}
-
-@Composable
-private fun DashboardTopBar(
-    session: AuthSession?,
-    isOnline: Boolean,
-    pendingSyncCount: Int,
-    isSyncing: Boolean,
-    onAccountClick: () -> Unit,
-    onSyncClick: () -> Unit,
-    onCreateClick: () -> Unit
-) {
-    val colors = VakEditTheme.colors
-    val spacing = VakEditTheme.spacing
-    val shapes = VakEditTheme.shapes
-    val typography = VakEditTheme.typography
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(spacing.topBarHeight)
-            .padding(horizontal = spacing.screenHorizontal)
-    ) {
-        // Profile / Cloud Account badge + status dot (Figma 05 · Projects Dashboard)
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clickable(onClick = onAccountClick)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(shapes.circle)
-                    .background(colors.surfaceCard)
-                    .border(
-                        width = 1.dp,
-                        color = if (session != null) colors.accentPurple else colors.borderSubtle,
-                        shape = shapes.circle
-                    )
-            ) {
-                Icon(
-                    imageVector = if (session != null) Lucide.User else Lucide.Film,
-                    contentDescription = "Cloud Account",
-                    tint = colors.accentPurple,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(12.dp)
-                    .clip(shapes.circle)
-                    .background(colors.backgroundPrimary)
-                    .padding(2.dp)
-                    .clip(shapes.circle)
-                    .background(
-                        when {
-                            !isOnline -> Color(0xFFFFB020)
-                            session != null -> colors.statusIndicatorGreen
-                            else -> colors.textMuted
-                        }
-                    )
-            )
-        }
-
-        // Studio header brand lockup (Figma 05 · Projects Dashboard)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(horizontal = spacing.sm)
-        ) {
-            VakEditAppIcon(size = 26.dp, cornerRadius = 6.dp)
-            Text(
-                text = "VAKEDIT",
-                style = typography.brandHeader,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        // Right quick actions (Sync + New Project, matching Figma 05 · Projects Dashboard)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(
-                onClick = if (session != null) onSyncClick else onAccountClick,
-                enabled = !isSyncing,
-                modifier = Modifier.size(34.dp)
-            ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(
-                        color = colors.accentPurple,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (session != null) Lucide.RefreshCw else Lucide.Cloud,
-                        contentDescription = when {
-                            !isOnline -> "Offline ($pendingSyncCount queued)"
-                            session != null -> "Sync Cloud"
-                            else -> "Cloud Sign In"
-                        },
-                        tint = when {
-                            !isOnline -> Color(0xFFFFB020)
-                            session != null -> colors.accentPurple
-                            else -> colors.textSecondary
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            IconButton(
-                onClick = onCreateClick,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Lucide.Plus,
-                    contentDescription = "New Project",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProjectDraftCard(
-    project: ProjectCardUiModel,
-    thumbnail: ImageBitmap?,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val colors = VakEditTheme.colors
-    val spacing = VakEditTheme.spacing
-    val shapes = VakEditTheme.shapes
-    val typography = VakEditTheme.typography
-
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(216.dp)
-            .clip(shapes.lg)
-            .background(colors.surfaceCard)
-            .border(1.dp, colors.borderSubtle.copy(alpha = 0.7f), shapes.lg)
-            .vakeditInteractiveHover(shapes.lg)
-            .vakeditSecondaryClick(project.id) { menuExpanded = true }
-            .clickable(onClick = onOpen)
-    ) {
-        if (thumbnail != null) {
-            ComposeImage(
-                bitmap = thumbnail,
-                contentDescription = project.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Color(0xFF1F223D),
-                                Color(0xFF141524),
-                                Color(0xFF0B0B0F)
-                            )
-                        )
-                    )
-            )
-        }
-
-        // Bottom #0B0B0B gradient scrim
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.12f),
-                        0.45f to Color.Transparent,
-                        1.0f to colors.backgroundScrimDark.copy(alpha = 0.94f)
-                    )
-                )
-        )
-
-        // Centered 42dp translucent play icon
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(42.dp)
-                .clip(shapes.circle)
-                .background(colors.badgeScrim)
-                .border(1.dp, colors.borderWhite.copy(alpha = 0.35f), shapes.circle)
-        ) {
-            Icon(
-                imageVector = Lucide.Play,
-                contentDescription = "Open ${project.title}",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        // Top-right 27dp "..." context menu trigger + white 8dp-radius popover
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(spacing.md)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(27.dp)
-                    .clip(shapes.circle)
-                    .background(colors.badgeScrim)
-                    .clickable { menuExpanded = true }
-            ) {
-                Icon(
-                    imageVector = Lucide.Ellipsis,
-                    contentDescription = "Project options",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                containerColor = colors.surfaceLightModal,
-                shape = shapes.sm
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "Rename",
-                            style = typography.labelMedium,
-                            color = colors.textOnLight
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Lucide.Pencil,
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onRename()
-                    }
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "Duplicate",
-                            style = typography.labelMedium,
-                            color = colors.textOnLight
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Lucide.Copy,
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onDuplicate()
-                    }
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "Delete",
-                            style = typography.labelMedium,
-                            color = colors.destructiveRed
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Lucide.Trash2,
-                            contentDescription = null,
-                            tint = colors.destructiveRed,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onDelete()
-                    }
-                )
-            }
-        }
-
-        // Bottom metadata: 30sp Bold title + Date + Duration pill
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(spacing.lg)
-        ) {
-            Text(
-                text = project.title,
-                style = typography.projectCardTitle,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(spacing.xs))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "${project.formattedDate} • ${project.clipCount} clip${if (project.clipCount == 1) "" else "s"}",
-                    style = typography.bodyMedium,
-                    color = colors.textSecondary
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(shapes.lg)
-                        .background(colors.badgeScrim)
-                        .padding(horizontal = spacing.sm, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = project.formattedDuration,
-                        style = typography.microBadge,
-                        color = colors.textPrimary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingDashboardDock(
-    onCreateClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = VakEditTheme.colors
-    val spacing = VakEditTheme.spacing
-    val shapes = VakEditTheme.shapes
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        modifier = modifier
-            .size(width = spacing.floatingDockWidth, height = spacing.floatingDockHeight)
-            .clip(shapes.dock)
-            .background(colors.surfaceElevated.copy(alpha = 0.88f))
-            .border(1.dp, colors.borderSubtle, shapes.dock)
-            .padding(horizontal = spacing.lg)
-    ) {
-        IconButton(
-            onClick = onCreateClick,
-            modifier = Modifier.size(44.dp)
-        ) {
-            Icon(
-                imageVector = Lucide.Video,
-                contentDescription = "Import Video",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(spacing.dockIconSize)
-            )
-        }
-
-        // Center 60dp #7A78FF + FAB
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(spacing.floatingDockFabSize)
-                .clip(CircleShape)
-                .background(colors.accentPurple)
-                .clickable(onClick = onCreateClick)
-        ) {
-            Icon(
-                imageVector = Lucide.Plus,
-                contentDescription = "Create New Project",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-
-        IconButton(
-            onClick = onCreateClick,
-            modifier = Modifier.size(44.dp)
-        ) {
-            Icon(
-                imageVector = Lucide.Image,
-                contentDescription = "Import Photo",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(spacing.dockIconSize)
-            )
-        }
-    }
-}
-
-@Composable
-private fun EmptyProjectsState(
-    onCreateClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = VakEditTheme.colors
-    val spacing = VakEditTheme.spacing
-    val typography = VakEditTheme.typography
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-    ) {
-        Text(
-            text = "No Offline Drafts Yet",
-            style = typography.heroTitle,
-            color = colors.textPrimary
-        )
-        Spacer(modifier = Modifier.height(spacing.sm))
-        Text(
-            text = "Pick videos or photos from your device storage to start editing 100% offline.",
-            style = typography.bodyRegular,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(spacing.xl))
-        VakEditPillButton(
-            text = "New Project",
-            leadingIcon = Lucide.Plus,
-            onClick = onCreateClick
         )
     }
 }
@@ -889,7 +571,7 @@ private fun RenameProjectDialog(
 }
 
 @Composable
-private fun AccountAndSyncDialog(
+internal fun AccountAndSyncDialog(
     session: AuthSession?,
     isOnline: Boolean,
     autoSyncStatus: AutoSyncStatus,
@@ -983,7 +665,7 @@ private fun AccountAndSyncDialog(
                     else -> "Online • Local and cloud data are in sync"
                 },
                 style = typography.microBadge,
-                color = if (isOnline) colors.accentPurple else Color(0xFFB45309)
+                color = if (isOnline) colors.accentPurple else colors.statusIndicatorAmber
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,

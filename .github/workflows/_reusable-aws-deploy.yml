@@ -63,7 +63,7 @@ jobs:
             --delete \
             --cache-control "public, max-age=31536000, immutable"
 
-          for f in index.html sw.js manifest.json delete-account.html delete-account/index.html; do
+          for f in index.html sw.js manifest.json app-update.json delete-account.html delete-account/index.html; do
             if [[ -f "web-dist/${f}" ]]; then
               CONTENT_TYPE="application/octet-stream"
               case "${f}" in
@@ -107,6 +107,8 @@ jobs:
           grep -qi "VakEdit" <<<"${HOME_HTML}"
           SW_JS="$(curl -fsS --max-time 15 "${TARGET_URL}/sw.js")"
           grep -q "whisper" <<<"${SW_JS}"
+          UPDATE_JSON="$(curl -fsS --max-time 15 "${TARGET_URL}/app-update.json")"
+          grep -q '"schemaVersion"' <<<"${UPDATE_JSON}"
           DELETE_HTML="$(curl -fsS --max-time 15 "${TARGET_URL}/delete-account.html")"
           grep -q "Delete Your VakEdit Account" <<<"${DELETE_HTML}"
           INFO_JSON="$(curl -fsS --max-time 15 "${TARGET_URL}/api/v1/info")"

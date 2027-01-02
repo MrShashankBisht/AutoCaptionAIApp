@@ -254,15 +254,18 @@ class AndroidVideoPlayer(
 
             withContext(Dispatchers.Main.immediate) {
                 if (isReleased) return@withContext
-                val prevFilterOnly = activeClip()?.lutFilter
+                val prevClip = activeClip()
                 currentProject = project.copy(clips = syncedClips)
                 normalizedClips = syncedClips
                 resolvedOverlayUris = overlayUris
                 _cropModeFlow.value = project.cropMode
 
                 val currentClip = activeClip() ?: syncedClips.firstOrNull()
-                val sameFilterEnum = prevFilterOnly == currentClip?.lutFilter
-                applyEffectsForCurrentClip(force = false, debounceIntensity = sameFilterEnum)
+                val onlyLutIntensityChanged = prevClip != null &&
+                    currentClip != null &&
+                    prevClip.lutFilter == currentClip.lutFilter &&
+                    prevClip.lutIntensity != currentClip.lutIntensity
+                applyEffectsForCurrentClip(force = false, debounceIntensity = onlyLutIntensityChanged)
                 applyClipAudioAndSpeed()
                 syncCompanionAudioPlayers(project.audioClips, audioUris)
                 syncOverlayVideoPlayers(project.videoOverlays)
@@ -422,11 +425,17 @@ class AndroidVideoPlayer(
 
         mainEffectsJob?.cancel()
         val generation = ++effectsGeneration
-        _isApplyingVideoEffects.value = true
+        val needsInitialSinkAttach = !mainPlayerHasVideoSink
+        if (needsInitialSinkAttach || debounceIntensity) {
+            _isApplyingVideoEffects.value = true
+        }
         mainEffectsJob = scope.launch {
             try {
                 if (debounceIntensity) {
                     delay(LUT_SLIDER_DEBOUNCE_MS)
+                } else if (!needsInitialSinkAttach) {
+                    // Coalesce rapid live drag updates (mask handles, sliders) to ~60fps
+                    delay(16L)
                 }
                 if (isReleased) return@launch
 
@@ -441,10 +450,35 @@ class AndroidVideoPlayer(
                     return@launch
                 }
 
-                // Media3 supports updating video effects after the player is prepared.
-                // Do not stop, prepare, or seek the player for a live filter change.
-                mainPlayerHasVideoSink = true
-                exoPlayer.setVideoEffects(targetEffects)
+                if (!mainPlayerHasVideoSink) {
+                    // First effect attachment: Media3 requires re-preparing so the VideoSink /
+                    // DefaultVideoFrameProcessor pipeline is inserted before MediaCodec renders.
+                    mainPlayerHasVideoSink = true
+                    val savedIndex = exoPlayer.currentMediaItemIndex
+                    val savedPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = exoPlayer.isPlaying
+                    exoPlayer.stop()
+                    exoPlayer.setVideoEffects(targetEffects)
+                    exoPlayer.prepare()
+                    if (savedIndex != C.INDEX_UNSET) {
+                        exoPlayer.seekTo(savedIndex, savedPos)
+                    } else {
+                        exoPlayer.seekTo(savedPos)
+                    }
+                    exoPlayer.playWhenReady = wasPlaying
+                } else {
+                    exoPlayer.setVideoEffects(targetEffects)
+                    if (!exoPlayer.isPlaying) {
+                        // Force Media3 VideoFrameProcessor to re-render the paused frame with new uniforms.
+                        val savedIndex = exoPlayer.currentMediaItemIndex
+                        val savedPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        if (savedIndex != C.INDEX_UNSET) {
+                            exoPlayer.seekTo(savedIndex, savedPos)
+                        } else {
+                            exoPlayer.seekTo(savedPos)
+                        }
+                    }
+                }
             } finally {
                 if (generation == effectsGeneration) {
                     _isApplyingVideoEffects.value = false
@@ -581,7 +615,10 @@ class AndroidVideoPlayer(
             if (inWindow) {
                 val uri = resolvedOverlayUris[overlay.id] ?: overlay.sourceUri
                 val sig = "$uri|${overlay.trimStartMs}|${overlay.trimEndMs}"
-                val filterKey = "${overlay.lutFilter.name}_${((overlay.lutIntensity) * 100f).toInt()}"
+                val filterKey = "${overlay.lutFilter.name}_${(overlay.lutIntensity * 100f).toInt()}_" +
+                    "${overlay.colorGrade.hashCode()}_${overlay.effects.hashCode()}_" +
+                    "${overlay.mask.hashCode()}_${overlay.chromaKey.hashCode()}_" +
+                    "${(overlay.opacity * 100f).toInt()}_${overlay.isHidden}"
                 val mediaChanged = overlayPreparedSignatures[overlay.id] != sig
                 val filterChanged = overlayFilterKeys[overlay.id] != filterKey
 

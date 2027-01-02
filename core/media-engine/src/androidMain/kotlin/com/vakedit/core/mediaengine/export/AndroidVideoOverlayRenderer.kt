@@ -19,8 +19,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import com.vakedit.core.domain.model.LutFilter
+import com.vakedit.core.domain.model.MaskShape
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
+import com.vakedit.core.domain.usecase.EvaluateMaskUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import java.io.File
 import kotlin.math.roundToInt
@@ -34,7 +36,8 @@ import kotlin.math.roundToInt
 internal class AndroidVideoOverlayRenderer(
     private val context: Context,
     private val evaluateKeyframes: EvaluateKeyframesUseCase = EvaluateKeyframesUseCase(),
-    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase()
+    private val evaluateSpeedCurve: EvaluateSpeedCurveUseCase = EvaluateSpeedCurveUseCase(),
+    private val evaluateMask: EvaluateMaskUseCase = EvaluateMaskUseCase()
 ) {
     private val transparentOneByOne: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
@@ -55,6 +58,7 @@ internal class AndroidVideoOverlayRenderer(
 
         val retriever = openRetriever(resolvedUri)
         var lastBucketMs = Long.MIN_VALUE
+        var lastMaskBucketMs = Long.MIN_VALUE
         var cachedFrame: Bitmap? = null
 
         val hiddenSettings = OverlaySettings.Builder()
@@ -72,12 +76,18 @@ internal class AndroidVideoOverlayRenderer(
                 val sourceMs = (overlay.trimStartMs + sourceOffsetMs)
                     .coerceIn(overlay.trimStartMs, overlay.trimEndMs)
                 val bucketMs = (sourceMs / FRAME_STEP_MS) * FRAME_STEP_MS
+                val maskBucketMs = if (overlay.mask.keyframes.isNotEmpty()) {
+                    (timeOffsetMs / FRAME_STEP_MS) * FRAME_STEP_MS
+                } else {
+                    0L
+                }
 
-                if (bucketMs != lastBucketMs || cachedFrame == null) {
+                if (bucketMs != lastBucketMs || maskBucketMs != lastMaskBucketMs || cachedFrame == null) {
                     lastBucketMs = bucketMs
+                    lastMaskBucketMs = maskBucketMs
                     val raw = extractScaledFrame(retriever, bucketMs * 1_000L, maxFrameDim)
                     if (raw != null) {
-                        val processed = styleOverlayBitmap(raw, overlay)
+                        val processed = styleOverlayBitmap(raw, overlay, timeOffsetMs)
                         if (processed !== raw && !raw.isRecycled) {
                             raw.recycle()
                         }
@@ -159,10 +169,12 @@ internal class AndroidVideoOverlayRenderer(
         }
     }.getOrNull()
 
-    private fun styleOverlayBitmap(source: Bitmap, overlay: VideoOverlay): Bitmap {
+    private fun styleOverlayBitmap(source: Bitmap, overlay: VideoOverlay, timeOffsetMs: Long): Bitmap {
+        val evaluatedMask = evaluateMask.evaluate(overlay.mask, timeOffsetMs)
+        val needsMask = evaluatedMask.shape != MaskShape.NONE
         val needsCorner = overlay.cornerRadiusNorm > 0.005f
         val needsFilter = overlay.lutFilter != LutFilter.NONE && overlay.lutIntensity > 0.01f
-        if (!needsCorner && !needsFilter) return source
+        if (!needsCorner && !needsFilter && !needsMask) return source
 
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
@@ -182,7 +194,40 @@ internal class AndroidVideoOverlayRenderer(
         }
 
         canvas.drawBitmap(source, 0f, 0f, paint)
+        if (needsMask) {
+            applyMaskToBitmap(out, evaluatedMask)
+        }
         return out
+    }
+
+    private fun applyMaskToBitmap(bitmap: Bitmap, mask: com.vakedit.core.domain.model.LayerMask) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val aspect = w.toFloat() / h.toFloat()
+        val invW = 1f / w.toFloat()
+        val invH = 1f / h.toFloat()
+        for (y in 0 until h) {
+            val v = (y + 0.5f) * invH
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                val u = (x + 0.5f) * invW
+                val maskAlpha = evaluateMask.evaluateMaskAlpha(mask, u, v, aspect)
+                if (maskAlpha >= 0.999f) continue
+                val idx = rowOffset + x
+                if (maskAlpha <= 0.001f) {
+                    pixels[idx] = 0
+                } else {
+                    val c = pixels[idx]
+                    val a = ((c ushr 24) and 0xFF)
+                    val newA = (a * maskAlpha).roundToInt().coerceIn(0, 255)
+                    pixels[idx] = (newA shl 24) or (c and 0x00FFFFFF)
+                }
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 
     private fun buildFilterColorMatrix(filter: LutFilter, intensity: Float): ColorMatrix {

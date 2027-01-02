@@ -4,6 +4,8 @@ import com.vakedit.core.domain.port.GoogleSignInPort
 import com.vakedit.core.domain.port.NetworkConnectivityPort
 import com.vakedit.core.network.auth.GoogleOAuthCallbackBus
 import com.vakedit.core.network.auth.TokenStorage
+import com.vakedit.core.network.update.PlatformUpdateDelegate
+import com.vakedit.core.network.update.WebPlatformUpdateDelegate
 import kotlinx.browser.window
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,4 +76,5 @@ actual val platformNetworkModule: Module = module {
     single<TokenStorage> { WebLocalStorageTokenStorage() }
     single<GoogleSignInPort> { WebGoogleSignInLauncher(get()) }
     single<NetworkConnectivityPort> { WebNetworkConnectivityMonitor() }
+    single<PlatformUpdateDelegate> { WebPlatformUpdateDelegate() }
 }

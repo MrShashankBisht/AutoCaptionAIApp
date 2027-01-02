@@ -4,14 +4,26 @@ import com.vakedit.core.domain.engine.EngineApplyMode
 import com.vakedit.core.domain.model.ProjectSyncMetadata
 import com.vakedit.core.domain.model.VideoProject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface ProjectRepository {
     fun observeAllProjects(): Flow<List<VideoProject>>
+    fun observeTrashedProjects(): Flow<List<VideoProject>> = flowOf(emptyList())
     suspend fun getProjectById(id: String): VideoProject?
     suspend fun saveProject(project: VideoProject)
     suspend fun duplicateProject(id: String): VideoProject?
     suspend fun renameProject(id: String, newTitle: String)
     suspend fun deleteProject(id: String)
+    suspend fun moveToTrash(id: String) = deleteProject(id)
+    suspend fun moveProjectsToTrash(ids: List<String>) {
+        ids.forEach { moveToTrash(it) }
+    }
+    suspend fun restoreFromTrash(id: String) = Unit
+    suspend fun emptyTrash() = Unit
+    suspend fun moveProjectToFolder(id: String, folderId: String) = Unit
+    suspend fun moveProjectsToFolder(ids: List<String>, folderId: String) {
+        ids.forEach { moveProjectToFolder(it, folderId) }
+    }
     suspend fun seedDemoProjectIfEmpty()
 
     /**
