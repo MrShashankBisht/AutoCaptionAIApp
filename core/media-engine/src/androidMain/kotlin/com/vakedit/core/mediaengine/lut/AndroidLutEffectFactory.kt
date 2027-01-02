@@ -70,13 +70,12 @@ class AndroidLutEffectFactory(
         return Presentation.createForAspectRatio(ratio, layout)
     }
 
-    fun createExportPresentationEffect(
+    fun resolveExportDimensions(
         targetShortEdgePx: Int,
-        aspectRatio: AspectRatio,
-        cropMode: CropMode
-    ): Effect {
+        aspectRatio: AspectRatio
+    ): Pair<Int, Int> {
         val ratio = aspectRatio.ratioValue ?: (9f / 16f)
-        val (width, height) = if (ratio <= 1f) {
+        return if (ratio <= 1f) {
             val w = makeEven(targetShortEdgePx)
             val h = makeEven((w / ratio).roundToInt())
             w to h
@@ -85,6 +84,14 @@ class AndroidLutEffectFactory(
             val w = makeEven((h * ratio).roundToInt())
             w to h
         }
+    }
+
+    fun createExportPresentationEffect(
+        targetShortEdgePx: Int,
+        aspectRatio: AspectRatio,
+        cropMode: CropMode
+    ): Effect {
+        val (width, height) = resolveExportDimensions(targetShortEdgePx, aspectRatio)
         val layout = when (cropMode) {
             CropMode.CROP -> Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
             CropMode.FIT -> Presentation.LAYOUT_SCALE_TO_FIT

@@ -5,14 +5,19 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.vakedit.core.domain.model.AudioClip
 import com.vakedit.core.domain.model.CropMode
 import com.vakedit.core.domain.model.LayerMask
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.PlaybackState
 import com.vakedit.core.domain.port.VideoPlayerPort
+import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.DesktopLutProcessor
+import com.vakedit.core.mediaengine.lut.DesktopTransitionCompositor
+import com.vakedit.core.mediaengine.timeline.TimelineScheduler
+import com.vakedit.core.mediaengine.timeline.TransitionTimelineMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +34,9 @@ import kotlinx.coroutines.sync.withLock
 import org.bytedeco.ffmpeg.global.avutil
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.Frame
+import org.jetbrains.skia.Color
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Surface
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ShortBuffer
@@ -298,21 +305,68 @@ class DesktopVideoPlayer(
 
     private suspend fun renderAtPosition(positionMs: Long) {
         val project = currentProject ?: return
-        val activeClip = findActiveClip(positionMs)
-        if (activeClip != null) {
-            val offsetInClip = (positionMs - activeClip.timelineStartMs).coerceAtLeast(0L)
-            val sourceOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(activeClip, offsetInClip)
-            val sourceMs = (activeClip.trimStartMs + sourceOffsetMs)
-                .coerceIn(activeClip.trimStartMs, activeClip.trimEndMs)
+        val scheduler = TimelineScheduler(evaluateSpeedCurve)
+        val evaluateKeyframes = EvaluateKeyframesUseCase()
+        val plan = scheduler.evaluate(project, positionMs)
+        val primary = plan.primaryVideo
+
+        if (primary != null) {
+            val activeClip = primary.clip
+            val transition = plan.activeTransition
+            val incoming = plan.transitionIncomingVideo
 
             val bitmap = grabberMutex.withLock {
-                val file = clipFiles[activeClip.id] ?: return@withLock null
-                val handle = getOrOpenGrabber(mainGrabbers, activeClip.id, file) ?: return@withLock null
-                val rawFrame = grabFrameNearTimestamp(handle, sourceMs) ?: return@withLock null
-                val lut = lutProcessor.getLut(activeClip.lutFilter, activeClip.lutIntensity)
-                val img = frameToImage(rawFrame, lut, activeClip.mask, offsetInClip) ?: return@withLock null
-                _videoSizeFlow.value = img.width to img.height
-                img.toComposeImageBitmap()
+                val fileA = clipFiles[activeClip.id] ?: return@withLock null
+                val handleA = getOrOpenGrabber(mainGrabbers, activeClip.id, fileA) ?: return@withLock null
+                val rawA = grabFrameNearTimestamp(handleA, primary.sourcePositionMs) ?: return@withLock null
+                val lutA = lutProcessor.getLut(activeClip.lutFilter, activeClip.lutIntensity)
+                val imgA = frameToImage(rawA, lutA, activeClip.mask, primary.timelineOffsetMs) ?: return@withLock null
+                _videoSizeFlow.value = imgA.width to imgA.height
+
+                if (transition != null &&
+                    transition.type != TransitionType.NONE &&
+                    plan.easedTransitionProgress > 0.0005f
+                ) {
+                    val imgB = incoming?.let { inc ->
+                        val fileB = clipFiles[inc.clip.id] ?: return@let null
+                        val handleB = getOrOpenGrabber(mainGrabbers, inc.clip.id, fileB) ?: return@let null
+                        val rawB = grabFrameNearTimestamp(handleB, inc.sourcePositionMs) ?: return@let null
+                        val lutB = lutProcessor.getLut(inc.clip.lutFilter, inc.clip.lutIntensity)
+                        frameToImage(rawB, lutB, inc.clip.mask, inc.timelineOffsetMs)
+                    }
+                    val outW = imgA.width.coerceAtLeast(2)
+                    val outH = imgA.height.coerceAtLeast(2)
+                    val surface = Surface.makeRasterN32Premul(outW, outH)
+                    val canvas = surface.canvas
+                    canvas.clear(Color.BLACK)
+                    val tfA = evaluateKeyframes.evaluate(activeClip.keyframes, primary.timelineOffsetMs, activeClip.baseTransform())
+                    val tfB = incoming?.let { inc ->
+                        evaluateKeyframes.evaluate(inc.clip.keyframes, inc.timelineOffsetMs, inc.clip.baseTransform())
+                    } ?: tfA
+                    DesktopTransitionCompositor.drawTransition(
+                        canvas = canvas,
+                        outgoing = imgA,
+                        incoming = imgB,
+                        outW = outW.toFloat(),
+                        outH = outH.toFloat(),
+                        cropMode = project.cropMode,
+                        outTransform = tfA,
+                        inTransform = tfB,
+                        transition = transition,
+                        easedProgress = plan.easedTransitionProgress
+                    )
+                    val composite = surface.makeImageSnapshot()
+                    val resultBmp = composite.toComposeImageBitmap()
+                    composite.close()
+                    surface.close()
+                    imgB?.close()
+                    imgA.close()
+                    resultBmp
+                } else {
+                    val resultBmp = imgA.toComposeImageBitmap()
+                    imgA.close()
+                    resultBmp
+                }
             }
             if (bitmap != null) {
                 _currentFrameFlow.value = bitmap
@@ -428,18 +482,31 @@ class DesktopVideoPlayer(
         if (isGloballyMuted) return outBytes
 
         val mixFloat = FloatArray(sampleCount * 2)
+        val transitionWindows = TransitionTimelineMath.computeTransitionWindows(normalizedClips, evaluateSpeedCurve)
+        val lastVisibleIdx = normalizedClips.indexOfLast { !it.isHidden }
         val activeClip = findActiveClip(startMs)
+        val activeClipIdx = activeClip?.let { normalizedClips.indexOf(it) } ?: -1
 
-        // 1. Main clip audio
-        if (activeClip != null && !activeClip.isMuted && activeClip.volume > 0.001f) {
+        // 1. Main clip audio (with crossfade envelope over transition cuts)
+        if (activeClip != null && activeClipIdx >= 0 && !activeClip.isMuted && activeClip.volume > 0.001f) {
             val pcm = audioPcmCache[activeClip.sourceUri]
             if (pcm != null && pcm.isNotEmpty()) {
                 val clipOffsetMs = (startMs - activeClip.timelineStartMs).coerceAtLeast(0L)
+                val effDur = evaluateSpeedCurve.calculateEffectiveDurationMs(activeClip)
+                val transGain = DesktopTransitionCompositor.clipCrossfadeGain(
+                    clipIndex = activeClipIdx,
+                    clipTimelineStartMs = activeClip.timelineStartMs,
+                    clipEffectiveDurationMs = effDur,
+                    timelinePosMs = startMs,
+                    windows = transitionWindows,
+                    isLastVisible = activeClipIdx == lastVisibleIdx,
+                    clip = activeClip
+                )
                 val srcOffsetMs = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(activeClip, clipOffsetMs)
                 val sourceMs = activeClip.trimStartMs + srcOffsetMs
                 val normU = (srcOffsetMs.toFloat() / activeClip.sourceTrimmedDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
                 val speed = evaluateSpeedCurve.interpolateSpeed(activeClip.speedCurve, normU)
-                addPcmSlice(mixFloat, pcm, sourceMs, speed, activeClip.volume, sampleCount)
+                addPcmSlice(mixFloat, pcm, sourceMs, speed, activeClip.volume * transGain, sampleCount)
             }
         }
 

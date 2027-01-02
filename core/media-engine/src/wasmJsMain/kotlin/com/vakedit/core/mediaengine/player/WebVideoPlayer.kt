@@ -2,6 +2,7 @@ package com.vakedit.core.mediaengine.player
 
 import androidx.compose.ui.graphics.ImageBitmap
 import com.vakedit.core.domain.model.CropMode
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.port.PlaybackState
@@ -9,6 +10,9 @@ import com.vakedit.core.domain.port.VideoPlayerPort
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.WebGl2LutRenderer
+import com.vakedit.core.mediaengine.lut.WebTransitionCompositor
+import com.vakedit.core.mediaengine.timeline.TimelineScheduler
+import com.vakedit.core.mediaengine.timeline.TransitionTimelineMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +57,8 @@ class WebVideoPlayer(
     private val videoElements = mutableMapOf<String, JsAny>()
     private val overlayVideoElements = mutableMapOf<String, JsAny>()
     private val companionAudioElements = mutableMapOf<String, JsAny>()
+    private var transitionOutScratchCanvas: JsAny? = null
+    private var transitionDestCanvas: JsAny? = null
 
     private var currentProject: VideoProject? = null
     private var normalizedClips: List<VideoClip> = emptyList()
@@ -224,14 +230,13 @@ class WebVideoPlayer(
                             updateElementPlaybackJs(el, srcSec, rate.toDouble(), isGloballyMuted || activeClip.isMuted, activeClip.volume.toDouble())
                         }
                         val (w, h) = previewSizeFor(project)
-                        lutRenderer.renderVideoToBitmap(
-                            videoElement = el,
-                            filter = activeClip.lutFilter,
-                            intensity = activeClip.lutIntensity,
-                            cropModeIsCrop = project.cropMode == CropMode.CROP,
-                            targetW = w,
-                            targetH = h
-                        )?.let { _currentFrameFlow.value = it }
+                        renderWebFrameWithTransition(
+                            project = project,
+                            positionMs = posMs,
+                            outW = w,
+                            outH = h,
+                            seekPrimary = false
+                        )
                     }
                 }
 
@@ -254,26 +259,87 @@ class WebVideoPlayer(
 
     private suspend fun renderSnapshotAt(positionMs: Long) {
         val project = currentProject ?: return
-        val activeClip = findActiveClip(positionMs)
-        if (activeClip != null) {
-            val el = videoElements[activeClip.id]
-            if (el != null) {
-                val rel = (positionMs - activeClip.timelineStartMs).coerceAtLeast(0L)
-                val srcOff = evaluateSpeedCurve.mapEffectiveOffsetToSourceOffsetMs(activeClip, rel)
-                val srcSec = (activeClip.trimStartMs + srcOff) / 1000.0
-                seekVideoElementJs(el, srcSec).await<JsAny?>()
-                val (w, h) = previewSizeFor(project)
-                lutRenderer.renderVideoToBitmap(
-                    videoElement = el,
-                    filter = activeClip.lutFilter,
-                    intensity = activeClip.lutIntensity,
-                    cropModeIsCrop = project.cropMode == CropMode.CROP,
-                    targetW = w,
-                    targetH = h
-                )?.let { _currentFrameFlow.value = it }
-            }
-        }
+        val (w, h) = previewSizeFor(project)
+        renderWebFrameWithTransition(
+            project = project,
+            positionMs = positionMs,
+            outW = w,
+            outH = h,
+            seekPrimary = true
+        )
         syncActiveOverlays(project, positionMs, playing = false)
+    }
+
+    private suspend fun renderWebFrameWithTransition(
+        project: VideoProject,
+        positionMs: Long,
+        outW: Int,
+        outH: Int,
+        seekPrimary: Boolean
+    ) {
+        val scheduler = TimelineScheduler(evaluateSpeedCurve)
+        val plan = scheduler.evaluate(project, positionMs)
+        val primary = plan.primaryVideo ?: return
+        val activeClip = primary.clip
+        val elA = videoElements[activeClip.id] ?: return
+
+        if (seekPrimary) {
+            val srcSecA = primary.sourcePositionMs / 1000.0
+            seekVideoElementJs(elA, srcSecA).await<JsAny?>()
+        }
+
+        val transition = plan.activeTransition
+        val incoming = plan.transitionIncomingVideo
+        if (transition != null &&
+            transition.type != TransitionType.NONE &&
+            plan.easedTransitionProgress > 0.0005f
+        ) {
+            val renderedOut = lutRenderer.renderVideoToCanvas(
+                videoElement = elA,
+                filter = activeClip.lutFilter,
+                intensity = activeClip.lutIntensity,
+                cropModeIsCrop = project.cropMode == CropMode.CROP,
+                targetW = outW,
+                targetH = outH
+            ) ?: return
+            val outScratch = transitionOutScratchCanvas
+                ?: WebTransitionCompositor.createScratchCanvas(outW, outH).also { transitionOutScratchCanvas = it }
+            WebTransitionCompositor.copyCanvas(renderedOut, outScratch, outW, outH)
+
+            val renderedIn = incoming?.let { inc ->
+                val elB = videoElements[inc.clip.id] ?: return@let null
+                seekVideoElementJs(elB, inc.sourcePositionMs / 1000.0).await<JsAny?>()
+                lutRenderer.renderVideoToCanvas(
+                    videoElement = elB,
+                    filter = inc.clip.lutFilter,
+                    intensity = inc.clip.lutIntensity,
+                    cropModeIsCrop = project.cropMode == CropMode.CROP,
+                    targetW = outW,
+                    targetH = outH
+                )
+            }
+            val dest = transitionDestCanvas
+                ?: WebTransitionCompositor.createScratchCanvas(outW, outH).also { transitionDestCanvas = it }
+            WebTransitionCompositor.composite(
+                dest = dest,
+                outCanvas = outScratch,
+                inCanvas = renderedIn,
+                width = outW,
+                height = outH,
+                transId = transition.type.shaderId,
+                easedProgress = plan.easedTransitionProgress
+            )
+            lutRenderer.canvasToImageBitmap(dest, outW, outH)?.let { _currentFrameFlow.value = it }
+        } else {
+            lutRenderer.renderVideoToBitmap(
+                videoElement = elA,
+                filter = activeClip.lutFilter,
+                intensity = activeClip.lutIntensity,
+                cropModeIsCrop = project.cropMode == CropMode.CROP,
+                targetW = outW,
+                targetH = outH
+            )?.let { _currentFrameFlow.value = it }
+        }
     }
 
     private suspend fun syncActiveOverlays(project: VideoProject, positionMs: Long, playing: Boolean) {

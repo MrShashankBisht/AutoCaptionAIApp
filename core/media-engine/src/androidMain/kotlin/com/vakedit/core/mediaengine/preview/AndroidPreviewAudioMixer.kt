@@ -14,6 +14,7 @@ import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.audio.AndroidPcmDecoder
+import com.vakedit.core.mediaengine.timeline.TransitionTimelineMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,9 +95,11 @@ class AndroidPreviewAudioMixer(
         }
 
         val normalizedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
-        normalizedClips.forEach { clip ->
-            if (clip.isHidden || clip.isMuted || clip.isFreezeFrame) return@forEach
-            if (clip.isReversed && clip.reverseAudioMode == ReverseAudioMode.MUTE) return@forEach
+        val transitionWindows = TransitionTimelineMath.computeTransitionWindows(normalizedClips, evaluateSpeedCurve)
+        val lastVisibleIndex = normalizedClips.indexOfLast { !it.isHidden }
+        normalizedClips.forEachIndexed { index, clip ->
+            if (clip.isHidden || clip.isMuted || clip.isFreezeFrame) return@forEachIndexed
+            if (clip.isReversed && clip.reverseAudioMode == ReverseAudioMode.MUTE) return@forEachIndexed
 
             val useReversedCache = clip.isReversed && !clip.reversedCacheUri.isNullOrBlank()
             val sourceUri = if (useReversedCache) clip.reversedCacheUri!! else clip.sourceUri
@@ -106,12 +109,24 @@ class AndroidPreviewAudioMixer(
                 sourceUri = sourceUri,
                 startMs = sourceStartMs,
                 durationMs = sourceDurationMs
-            ).getOrNull() ?: return@forEach
+            ).getOrNull() ?: return@forEachIndexed
             val samples = decoded.samples
             if (clip.isReversed && !useReversedCache && clip.reverseAudioMode == ReverseAudioMode.REVERSE_AUDIO) {
                 samples.reverse()
             }
             val effectiveDurationMs = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+            val incomingWindow = transitionWindows.firstOrNull { it.rightIndex == index }
+            val outgoingWindow = transitionWindows.firstOrNull { it.leftIndex == index }
+            val fadeInMs = incomingWindow?.let { win ->
+                maxOf(25L, (win.windowEndMs - win.cutPositionMs).coerceAtMost(effectiveDurationMs))
+            } ?: 0L
+            val fadeOutMs = when {
+                outgoingWindow != null ->
+                    maxOf(25L, (outgoingWindow.cutPositionMs - outgoingWindow.windowStartMs).coerceAtMost(effectiveDurationMs))
+                index == lastVisibleIndex && clip.transitionOut.type != TransitionType.NONE ->
+                    clip.transitionOut.durationMs.coerceAtMost(effectiveDurationMs)
+                else -> 0L
+            }
             prepared += PreparedAudioTrack(
                 id = clip.id,
                 timelineStartMs = clip.timelineStartMs,
@@ -130,12 +145,8 @@ class AndroidPreviewAudioMixer(
                     )
                 },
                 volumeAtTimelineMs = { clip.volume },
-                fadeInMs = 0L,
-                fadeOutMs = if (clip.transitionOut.type == TransitionType.FADE) {
-                    clip.transitionOut.durationMs
-                } else {
-                    0L
-                },
+                fadeInMs = fadeInMs,
+                fadeOutMs = fadeOutMs,
                 isVoiceover = false,
                 duckingTarget = true,
                 fxConfig = AudioFxConfig()

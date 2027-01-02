@@ -2,7 +2,10 @@ package com.vakedit.core.mediaengine.export
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Looper
@@ -36,7 +39,10 @@ import com.vakedit.core.domain.port.VideoExporterPort
 import com.vakedit.core.domain.usecase.EvaluateKeyframesUseCase
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
+import com.vakedit.core.mediaengine.lut.AndroidExportTransitionGlEffect
 import com.vakedit.core.mediaengine.lut.AndroidLutEffectFactory
+import com.vakedit.core.mediaengine.lut.ExportTransitionCut
+import com.vakedit.core.mediaengine.timeline.TransitionTimelineMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -172,14 +178,20 @@ class AndroidVideoExporter(
         config: ExportConfig
     ): Composition {
         val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(project.clips)
+        val transitionWindows = TransitionTimelineMath.computeTransitionWindows(syncedClips, evaluateSpeedCurve)
+        val lastVisibleIndex = syncedClips.indexOfLast { !it.isHidden }
         val targetShortEdge = config.resolution.width
+        val (outWidth, outHeight) = lutEffectFactory.resolveExportDimensions(
+            targetShortEdgePx = targetShortEdge,
+            aspectRatio = project.aspectRatio
+        )
         val presentationEffect = lutEffectFactory.createExportPresentationEffect(
             targetShortEdgePx = targetShortEdge,
             aspectRatio = project.aspectRatio,
             cropMode = project.cropMode
         )
 
-        val videoEditedItems = syncedClips.map { clip ->
+        val videoEditedItems = syncedClips.mapIndexed { index, clip ->
             val effectiveSource = when {
                 clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
                 clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
@@ -195,18 +207,42 @@ class AndroidVideoExporter(
                 )
             val mediaItem = mediaItemBuilder.build()
 
+            val hasInteriorTransition = transitionWindows.any { it.leftIndex == index }
+            val isTrailingFade = index == lastVisibleIndex && !hasInteriorTransition &&
+                clip.transitionOut.type != com.vakedit.core.domain.model.TransitionType.NONE
             val videoEffects = buildList<Effect> {
                 if (!clip.isFreezeFrame && hasNonDefaultSpeed(clip.speedCurve)) {
                     add(SpeedChangeEffect(CurveSpeedProvider(clip.sourceTrimmedDurationMs, clip.speedCurve)))
                 }
-                addAll(lutEffectFactory.createClipEffects(clip))
+                addAll(lutEffectFactory.createClipEffects(clip, includeTransition = isTrailingFade))
                 add(presentationEffect)
+            }
+
+            val incomingWindow = transitionWindows.firstOrNull { it.rightIndex == index }
+            val outgoingWindow = transitionWindows.firstOrNull { it.leftIndex == index }
+            val effectiveClipDurMs = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+            val fadeInMs = incomingWindow?.let { win ->
+                maxOf(25L, (win.windowEndMs - win.cutPositionMs).coerceAtMost(effectiveClipDurMs))
+            } ?: 0L
+            val fadeOutMs = when {
+                outgoingWindow != null ->
+                    maxOf(25L, (outgoingWindow.cutPositionMs - outgoingWindow.windowStartMs).coerceAtMost(effectiveClipDurMs))
+                isTrailingFade ->
+                    clip.transitionOut.durationMs.coerceAtMost(effectiveClipDurMs)
+                else -> 0L
             }
 
             val audioProcessors = buildList<AudioProcessor> {
                 val vol = if (clip.isMuted || clip.isFreezeFrame) 0f else clip.volume
-                if (vol < 0.999f) {
-                    add(GainAndFadeAudioProcessor(baseVolume = vol, durationMs = clip.sourceTrimmedDurationMs))
+                if (vol < 0.999f || fadeInMs > 0L || fadeOutMs > 0L) {
+                    add(
+                        GainAndFadeAudioProcessor(
+                            baseVolume = vol,
+                            durationMs = effectiveClipDurMs,
+                            fadeInMs = fadeInMs,
+                            fadeOutMs = fadeOutMs
+                        )
+                    )
                 }
             }
 
@@ -217,6 +253,25 @@ class AndroidVideoExporter(
                 itemBuilder.setRemoveAudio(true)
             }
             itemBuilder.build()
+        }
+
+        val exportTransitionCuts = withContext(Dispatchers.IO) {
+            transitionWindows.map { win ->
+                val rightClip = win.rightClip
+                val startBitmap = extractIncomingStartFrame(
+                    clip = rightClip,
+                    targetWidth = outWidth,
+                    targetHeight = outHeight,
+                    cropMode = project.cropMode
+                )
+                ExportTransitionCut(
+                    windowStartUs = win.windowStartMs * 1_000L,
+                    cutUs = win.cutPositionMs * 1_000L,
+                    windowEndUs = win.windowEndMs * 1_000L,
+                    transition = win.transition,
+                    incomingStartBitmap = startBitmap
+                )
+            }
         }
 
         val sequences = ArrayList<EditedMediaItemSequence>()
@@ -322,8 +377,16 @@ class AndroidVideoExporter(
             }
         }
 
-        val globalEffects = if (allOverlays.isNotEmpty()) {
-            Effects(emptyList(), listOf(OverlayEffect(allOverlays)))
+        val globalVideoEffects = buildList<Effect> {
+            if (exportTransitionCuts.isNotEmpty()) {
+                add(AndroidExportTransitionGlEffect(exportTransitionCuts))
+            }
+            if (allOverlays.isNotEmpty()) {
+                add(OverlayEffect(allOverlays))
+            }
+        }
+        val globalEffects = if (globalVideoEffects.isNotEmpty()) {
+            Effects(emptyList(), globalVideoEffects)
         } else {
             Effects.EMPTY
         }
@@ -331,6 +394,47 @@ class AndroidVideoExporter(
         return Composition.Builder(sequences)
             .setEffects(globalEffects)
             .build()
+    }
+
+    private suspend fun extractIncomingStartFrame(
+        clip: VideoClip,
+        targetWidth: Int,
+        targetHeight: Int,
+        cropMode: com.vakedit.core.domain.model.CropMode
+    ): Bitmap? {
+        val effectiveSource = when {
+            clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank() -> clip.freezeFrameUri!!
+            clip.isReversed && !clip.reversedCacheUri.isNullOrBlank() -> clip.reversedCacheUri!!
+            else -> clip.sourceUri
+        }
+        val resolved = assetResolver.resolveLocalFileUri(effectiveSource) ?: effectiveSource
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val file = File(resolved)
+            when {
+                resolved.startsWith("content://") -> retriever.setDataSource(context, Uri.parse(resolved))
+                file.isFile -> retriever.setDataSource(resolved)
+                else -> retriever.setDataSource(resolved)
+            }
+            val raw = retriever.getFrameAtTime(
+                clip.trimStartMs * 1_000L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            ) ?: retriever.getFrameAtTime(0L)
+            raw?.let { frame ->
+                val framed = AndroidExportTransitionGlEffect.frameBitmapToExportCanvas(
+                    source = frame,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight,
+                    cropMode = cropMode
+                )
+                if (framed !== frame && !frame.isRecycled) frame.recycle()
+                framed
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun hasNonDefaultSpeed(curve: List<SpeedPoint>): Boolean =

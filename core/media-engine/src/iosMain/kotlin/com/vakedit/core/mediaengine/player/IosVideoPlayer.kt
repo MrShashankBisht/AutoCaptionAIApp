@@ -1,6 +1,7 @@
 package com.vakedit.core.mediaengine.player
 
 import com.vakedit.core.domain.model.AudioClip
+import com.vakedit.core.domain.model.TransitionType
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
@@ -9,6 +10,8 @@ import com.vakedit.core.domain.port.VideoPlayerPort
 import com.vakedit.core.domain.usecase.EvaluateSpeedCurveUseCase
 import com.vakedit.core.mediaengine.asset.OfflineAssetResolver
 import com.vakedit.core.mediaengine.lut.IosCubeLutBuilder
+import com.vakedit.core.mediaengine.lut.IosTransitionCompositor
+import com.vakedit.core.mediaengine.timeline.TransitionTimelineMath
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.interpretObjCPointer
 import kotlinx.cinterop.objcPtr
@@ -26,6 +29,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.AVFoundation.AVAsset
+import platform.AVFoundation.AVAssetImageGenerator
 import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMediaTypeVideo
@@ -166,13 +170,54 @@ class IosVideoPlayer(
         }
 
         val projectSnapshot = project.copy(clips = syncedClips)
-        val videoComposition = buildVideoComposition(composition, projectSnapshot, sourceRanges, lutFilters)
+        val transitionWindows = TransitionTimelineMath.computeTransitionWindows(syncedClips, evaluateSpeedCurve)
+        val incomingFrameGenerators = transitionWindows.associate { win ->
+            win.leftIndex to resolvedAssets.getOrNull(win.rightIndex)?.let { asset ->
+                AVAssetImageGenerator(asset = asset).apply {
+                    appliesPreferredTrackTransform = true
+                    requestedTimeToleranceBefore = kCMTimeZero.readValue()
+                    requestedTimeToleranceAfter = kCMTimeZero.readValue()
+                }
+            }
+        }
+        val videoComposition = buildVideoComposition(
+            asset = composition,
+            project = projectSnapshot,
+            sourceRanges = sourceRanges,
+            lutFilters = lutFilters,
+            transitionWindows = transitionWindows,
+            incomingFrameGenerators = incomingFrameGenerators
+        )
 
         val audioMix = if (audioTrack != null) {
             val params = AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack(audioTrack)
             val firstClip = syncedClips.firstOrNull()
             val vol = if (isGloballyMuted || firstClip?.isMuted == true) 0f else (firstClip?.volume ?: 1f)
             params.setVolume(vol, atTime = kCMTimeZero.readValue())
+            transitionWindows.forEach { win ->
+                val outClip = syncedClips.getOrNull(win.leftIndex)
+                val inClip = syncedClips.getOrNull(win.rightIndex)
+                val leftRange = sourceRanges.getOrNull(win.leftIndex)
+                val rightRange = sourceRanges.getOrNull(win.rightIndex)
+                if (outClip != null && leftRange != null && !isGloballyMuted && !outClip.isMuted) {
+                    val cutCompMs = leftRange.second
+                    val fadeOutDur = (win.cutPositionMs - win.windowStartMs).coerceIn(25L, leftRange.second - leftRange.first)
+                    params.setVolumeRampFromStartVolume(
+                        startVolume = outClip.volume,
+                        toEndVolume = 0f,
+                        timeRange = CMTimeRangeMake(CMTimeMake((cutCompMs - fadeOutDur).coerceAtLeast(0L), 1000), CMTimeMake(fadeOutDur, 1000))
+                    )
+                }
+                if (inClip != null && rightRange != null && !isGloballyMuted && !inClip.isMuted) {
+                    val cutCompMs = rightRange.first
+                    val fadeInDur = (win.windowEndMs - win.cutPositionMs).coerceIn(25L, rightRange.second - rightRange.first)
+                    params.setVolumeRampFromStartVolume(
+                        startVolume = 0f,
+                        toEndVolume = inClip.volume,
+                        timeRange = CMTimeRangeMake(CMTimeMake(cutCompMs, 1000), CMTimeMake(fadeInDur, 1000))
+                    )
+                }
+            }
             AVMutableAudioMix().apply {
                 setInputParameters(listOf(params))
             }
@@ -331,8 +376,11 @@ class IosVideoPlayer(
         asset: AVAsset,
         project: VideoProject,
         sourceRanges: List<Pair<Long, Long>>,
-        lutFilters: List<CIFilter?>
+        lutFilters: List<CIFilter?>,
+        transitionWindows: List<com.vakedit.core.mediaengine.timeline.TransitionWindow> = emptyList(),
+        incomingFrameGenerators: Map<Int, AVAssetImageGenerator?> = emptyMap()
     ): AVVideoComposition {
+        var lastOutgoingFrame: CIImage? = null
         return AVVideoComposition.videoCompositionWithAsset(asset) { request ->
             val req = request ?: return@videoCompositionWithAsset
             val compTimeSec = CMTimeGetSeconds(req.compositionTime)
@@ -348,6 +396,46 @@ class IosVideoPlayer(
                 if (filtered != null) image = filtered
             }
             image = lutBuilder.applyAspectRatioTransform(image, project.aspectRatio, project.cropMode)
+
+            val clip = project.clips.getOrNull(clipIndex)
+            val range = sourceRanges.getOrNull(clipIndex)
+            val timelinePosMs = if (clip != null && range != null) {
+                val srcOff = (compTimeMs - range.first).coerceIn(0L, clip.sourceTrimmedDurationMs)
+                clip.timelineStartMs + evaluateSpeedCurve.mapSourceOffsetToEffectiveOffsetMs(clip, srcOff)
+            } else {
+                compTimeMs
+            }
+            val activeWin = TransitionTimelineMath.findActiveWindow(transitionWindows, timelinePosMs)
+            if (activeWin != null && activeWin.transition.type != TransitionType.NONE) {
+                val rawProgress = activeWin.rawProgressAt(timelinePosMs)
+                val eased = activeWin.transition.easedProgress(rawProgress)
+                val outImage: CIImage
+                val inImage: CIImage?
+                if (timelinePosMs < activeWin.cutPositionMs) {
+                    outImage = image
+                    lastOutgoingFrame = image
+                    val cgB = incomingFrameGenerators[activeWin.leftIndex]?.copyCGImageAtTime(
+                        CMTimeMake(activeWin.rightClip.trimStartMs, 1000),
+                        actualTime = null,
+                        error = null
+                    )
+                    inImage = cgB?.let {
+                        var ciB = CIImage.imageWithCGImage(it)
+                        lutFilters.getOrNull(activeWin.rightIndex)?.let { flt ->
+                            flt.setValue(ciB, forKey = "inputImage")
+                            flt.outputImage?.let { out -> ciB = out }
+                        }
+                        lutBuilder.applyAspectRatioTransform(ciB, project.aspectRatio, project.cropMode)
+                    }
+                } else {
+                    outImage = lastOutgoingFrame ?: image
+                    inImage = image
+                }
+                image = IosTransitionCompositor.composite(outImage, inImage, activeWin.transition, eased)
+            } else {
+                lastOutgoingFrame = image
+            }
+
             req.finishWithImage(
                 interpretObjCPointer<objcnames.classes.CIImage>(image.objcPtr()),
                 context = null

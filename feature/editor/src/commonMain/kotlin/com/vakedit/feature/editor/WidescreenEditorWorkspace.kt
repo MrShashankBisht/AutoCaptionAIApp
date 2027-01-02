@@ -79,7 +79,9 @@ import com.vakedit.feature.editor.panel.FilterPanel
 import com.vakedit.feature.editor.panel.KeyframePanel
 import com.vakedit.feature.editor.panel.MaskingPanel
 import com.vakedit.feature.editor.panel.SpeedPanel
+import com.vakedit.feature.editor.panel.StickersAndTtsPanel
 import com.vakedit.feature.editor.panel.TextPanel
+import com.vakedit.feature.editor.panel.TransitionsPanel
 import com.vakedit.feature.editor.panel.VideoOverlayPanel
 
 private enum class WidescreenBinSection(val label: String) {
@@ -405,6 +407,7 @@ internal fun WidescreenEditorWorkspace(
                     when {
                         state.selectedOverlay != null -> EditorTool.Overlay()
                         state.selectedTextLayer != null -> EditorTool.Text()
+                        state.selectedStickerLayer != null -> EditorTool.Stickers
                         state.selectedAudioClip != null -> EditorTool.Audio()
                         else -> EditorTool.Filter
                     }
@@ -652,6 +655,28 @@ internal fun WidescreenEditorWorkspace(
                                 enableVerticalScroll = false
                             )
                         }
+                        EditorTool.Transition -> TransitionsPanel(
+                            clip = state.selectedClip,
+                            cutContext = state.activeTransitionCut,
+                            onPreviewTransition = { clipId, trans, playCut ->
+                                viewModel.previewClipTransition(clipId, trans, playCut)
+                            },
+                            onApplyToAllCuts = { trans ->
+                                viewModel.applyTransitionToAllCuts(trans)
+                            },
+                            onCancel = viewModel::cancelSubPanel,
+                            onCommit = viewModel::commitSubPanel,
+                            enableVerticalScroll = false
+                        )
+                        EditorTool.Stickers -> StickersAndTtsPanel(
+                            onAddSticker = viewModel::addStickerLayer,
+                            onGenerateTts = { text -> viewModel.generateTtsAudio(text) },
+                            onDone = { viewModel.openTool(EditorTool.None) },
+                            selectedSticker = state.selectedStickerLayer,
+                            onToggleStickerLock = viewModel::toggleStickerLock,
+                            onDuplicateSticker = viewModel::duplicateStickerLayer,
+                            onDeleteSticker = viewModel::deleteStickerLayer
+                        )
                         else -> Unit
                     }
                 }
@@ -701,6 +726,7 @@ internal fun WidescreenEditorWorkspace(
                 selectedClipId = state.selectedClipId,
                 selectedOverlayId = state.selectedOverlayId,
                 selectedTextLayerId = state.selectedTextLayerId,
+                selectedStickerLayerId = state.selectedStickerLayerId,
                 selectedAudioClipId = state.selectedAudioClipId,
                 onSelectClip = viewModel::selectClip,
                 onSelectOverlay = { id ->
@@ -710,6 +736,10 @@ internal fun WidescreenEditorWorkspace(
                 onSelectTextLayer = { id ->
                     viewModel.selectTextLayer(id)
                     if (id != null) viewModel.openTool(EditorTool.Text())
+                },
+                onSelectStickerLayer = { id ->
+                    viewModel.selectStickerLayer(id)
+                    if (id != null) viewModel.openTool(EditorTool.Stickers)
                 },
                 onSelectAudioClip = { id ->
                     viewModel.selectAudioClip(id)
@@ -721,6 +751,8 @@ internal fun WidescreenEditorWorkspace(
                 onTrimOverlayCommit = { viewModel.commitOverlayTrim() },
                 onTrimTextLayerPreview = viewModel::previewTextTiming,
                 onTrimTextLayerCommit = { viewModel.commitTextTransform() },
+                onTrimStickerLayerPreview = viewModel::previewStickerTiming,
+                onTrimStickerLayerCommit = { viewModel.commitStickerTransform() },
                 onTrimAudioPreview = viewModel::previewAudioTrim,
                 onTrimAudioCommit = { viewModel.commitAudioClipChange() },
                 onMoveClip = viewModel::moveMainClip,
@@ -728,9 +760,19 @@ internal fun WidescreenEditorWorkspace(
                 onMoveOverlayCommit = { viewModel.commitMoveVideoOverlay() },
                 onMoveTextLayerPreview = viewModel::previewMoveTextLayer,
                 onMoveTextLayerCommit = { viewModel.commitMoveTextLayer() },
+                onMoveStickerLayerPreview = viewModel::previewMoveStickerLayer,
+                onMoveStickerLayerCommit = { viewModel.commitMoveStickerLayer() },
                 onMoveAudioPreview = viewModel::previewMoveAudioClip,
                 onMoveAudioCommit = { viewModel.commitMoveAudioClip() },
                 onAddClipClick = onAddClipFromPicker,
+                onAddOverlayClick = viewModel::openOverlayPickerModal,
+                onAddTextClick = {
+                    viewModel.addDefaultTextLayer()
+                    viewModel.openTool(EditorTool.Text(TextSubTab.TEXT))
+                },
+                onAddStickerClick = { viewModel.openTool(EditorTool.Stickers) },
+                onAddAudioClick = { viewModel.openTool(EditorTool.Audio()) },
+                onTransitionClick = viewModel::openTransitionForCut,
                 onContextSplit = viewModel::splitSelectedOrPlayheadClip,
                 onContextDuplicate = viewModel::duplicateSelectedItem,
                 onContextResetSpeed = viewModel::resetSelectedSpeed,
@@ -763,7 +805,9 @@ private fun InspectorToolTabs(
         "Canvas" to EditorTool.Canvas,
         "Mask" to EditorTool.Mask,
         "Speed" to EditorTool.Speed,
+        "Transition" to EditorTool.Transition,
         "Text" to EditorTool.Text(),
+        "Stickers" to EditorTool.Stickers,
         "Overlay" to EditorTool.Overlay(),
         "Audio" to EditorTool.Audio(),
         "Animate" to EditorTool.Keyframe

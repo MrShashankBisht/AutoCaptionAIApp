@@ -180,7 +180,8 @@
 - [x] Keep export on the existing Media3 Transformer path during preview-engine development.
 - [x] Add common timeline tests and Android preview instrumentation coverage.
 - [x] Add `docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md` and link it from the README.
-- [ ] Complete the latest KMP/Android CI run and resolve every remaining failure.
+- [x] Complete the multi-layer timeline upgrade (`Text`, `Sticker`, `Overlay`, `Video`, `Audio` tracks always visible with trailing `+` tiles, left `+` badges, `TimelineStickerPill`, and elevated between-clip `[+]` cut transition buttons).
+- [x] Implement 36 categorized offline GPU shader transitions (`Base` × 12, `Matte` × 12, `Effect` × 12) + VN-style `TransitionsPanel`, `SplitVideoClipUseCase` cut reset (`NONE`), and true A → B cross-clip preview/export across Android (`AndroidTransitionGlsl` + `AndroidExportTransitionGlEffect`), Desktop (`DesktopTransitionCompositor`), Web (`WebTransitionCompositor`), and iOS (`IosTransitionCompositor`).
 - [ ] Run Android instrumentation tests on a supported emulator and physical devices.
 - [ ] Measure dropped frames, memory, thermal behavior, decoder limits, and audio/video drift.
-- [ ] Implement remaining gaps documented in `docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md` before enabling the feature by default.
+- [ ] Implement remaining stabilization, full HSL curve preview, and thermal benchmark hardening documented in `docs/ANDROID_ADVANCED_PREVIEW_ENGINE.md`.

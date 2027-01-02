@@ -1,5 +1,6 @@
 package com.vakedit.core.domain.usecase
 
+import com.vakedit.core.domain.model.ClipTransition
 import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoProject
 
@@ -59,7 +60,8 @@ class SplitVideoClipUseCase(
 
         val leftClip = target.copy(
             trimEndMs = splitSourceMs,
-            speedCurve = leftCurve
+            speedCurve = leftCurve,
+            transitionOut = ClipTransition()
         )
         val rightClip = target.copy(
             id = idGenerator(),

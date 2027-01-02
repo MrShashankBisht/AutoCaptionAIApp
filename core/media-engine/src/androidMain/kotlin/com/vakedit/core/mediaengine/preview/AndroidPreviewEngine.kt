@@ -97,8 +97,11 @@ class AndroidPreviewEngine(
         val durationUs = projectDurationUs(project)
         positionUs = positionUs.coerceAtMost(durationUs)
         val structureChanged = previousProject == null ||
-            previousProject.clips.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } !=
-            project.clips.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } ||
+            previousProject.clips.map {
+                Triple(it.id, it.sourceUri to (it.trimStartMs to it.trimEndMs), it.transitionOut)
+            } != project.clips.map {
+                Triple(it.id, it.sourceUri to (it.trimStartMs to it.trimEndMs), it.transitionOut)
+            } ||
             previousProject.videoOverlays.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) } !=
             project.videoOverlays.map { it.id to (it.sourceUri to (it.trimStartMs to it.trimEndMs)) }
         renderAt(positionUs, forceSeek = structureChanged)
@@ -287,6 +290,9 @@ class AndroidPreviewEngine(
         val requests = buildList {
             plan.primaryVideo?.let { active ->
                 val clip = active.clip
+                val effDurMs = evaluateSpeedCurve.calculateEffectiveDurationMs(clip)
+                val holdOutgoingAtCut = plan.transitionIncomingVideo != null &&
+                    plan.positionMs >= (clip.timelineStartMs + effDurMs)
                 add(
                     DecoderRequest(
                         id = clip.id,
@@ -295,12 +301,31 @@ class AndroidPreviewEngine(
                         trimEndMs = clip.trimEndMs,
                         sourcePositionMs = active.sourcePositionMs,
                         speed = speedFor(clip, active.sourcePositionMs),
-                        isStillImage = clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank()
+                        isStillImage = clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank(),
+                        holdPlayback = holdOutgoingAtCut
                     )
                 )
             }
-            val overlayCapacity = (MAX_ACTIVE_VIDEO_DECODERS - if (plan.primaryVideo != null) 1 else 0)
-                .coerceAtLeast(0)
+            plan.transitionIncomingVideo?.let { incoming ->
+                val clip = incoming.clip
+                val holdIncomingPreCut = plan.positionMs < clip.timelineStartMs
+                add(
+                    DecoderRequest(
+                        id = clip.id,
+                        sourceUri = resolveClipSourceUri(clip),
+                        trimStartMs = clip.trimStartMs,
+                        trimEndMs = clip.trimEndMs,
+                        sourcePositionMs = incoming.sourcePositionMs,
+                        speed = speedFor(clip, incoming.sourcePositionMs),
+                        isStillImage = clip.isFreezeFrame && !clip.freezeFrameUri.isNullOrBlank(),
+                        holdPlayback = holdIncomingPreCut
+                    )
+                )
+            }
+            val reservedMainDecoders =
+                (if (plan.primaryVideo != null) 1 else 0) +
+                    (if (plan.transitionIncomingVideo != null) 1 else 0)
+            val overlayCapacity = (MAX_ACTIVE_VIDEO_DECODERS - reservedMainDecoders).coerceAtLeast(0)
             plan.videoOverlays.take(overlayCapacity).forEach { active ->
                 val overlay = active.overlay
                 add(
@@ -323,6 +348,7 @@ class AndroidPreviewEngine(
 
         requests.forEach { request ->
             val existing = decoders[request.id]
+            val shouldRun = isPlaying && !request.holdPlayback
             if (existing == null || !existing.matches(request)) {
                 existing?.session?.release()
                 val resolvedSourceUri = assetResolver.resolveLocalFileUri(request.sourceUri)
@@ -347,9 +373,10 @@ class AndroidPreviewEngine(
                     trimEndMs = request.trimEndMs,
                     speed = request.speed,
                     session = session,
-                    isStillImage = request.isStillImage
+                    isStillImage = request.isStillImage,
+                    isRunning = shouldRun
                 )
-                if (isPlaying) {
+                if (shouldRun) {
                     session.start()
                 } else {
                     primePausedFrame(session)
@@ -363,10 +390,21 @@ class AndroidPreviewEngine(
                     existing.session.seekTo(
                         (request.sourcePositionMs - request.trimStartMs).coerceAtLeast(0L) * 1_000L
                     )
-                    if (isPlaying) {
+                    existing.isRunning = shouldRun
+                    if (shouldRun) {
                         existing.session.start()
                     } else {
                         primePausedFrame(existing.session)
+                    }
+                } else if (existing.isRunning != shouldRun) {
+                    existing.isRunning = shouldRun
+                    if (shouldRun) {
+                        existing.session.seekTo(
+                            (request.sourcePositionMs - request.trimStartMs).coerceAtLeast(0L) * 1_000L
+                        )
+                        existing.session.start()
+                    } else {
+                        existing.session.stop()
                     }
                 }
             }
@@ -507,6 +545,7 @@ class AndroidPreviewEngine(
             activeClipIds = plan?.let { active ->
                 buildList {
                     active.primaryVideo?.clip?.id?.let(::add)
+                    active.transitionIncomingVideo?.clip?.id?.let(::add)
                     active.videoOverlays.forEach { add(it.overlay.id) }
                 }
             } ?: decoders.keys.toList(),
@@ -572,7 +611,8 @@ class AndroidPreviewEngine(
         val trimEndMs: Long,
         val sourcePositionMs: Long,
         val speed: Float,
-        val isStillImage: Boolean = false
+        val isStillImage: Boolean = false,
+        val holdPlayback: Boolean = false
     )
 
     private class DecoderEntry(
@@ -581,7 +621,8 @@ class AndroidPreviewEngine(
         val trimEndMs: Long,
         var speed: Float,
         val session: VideoDecoderSession,
-        val isStillImage: Boolean = false
+        val isStillImage: Boolean = false,
+        var isRunning: Boolean = false
     ) {
         fun matches(request: DecoderRequest): Boolean =
             sourceUri == request.sourceUri &&
@@ -594,6 +635,6 @@ class AndroidPreviewEngine(
         const val FRAME_INTERVAL_MS = 16L
         const val FIRST_FRAME_TIMEOUT_MS = 1_500L
         const val SPEED_CHANGE_EPSILON = 0.02f
-        const val MAX_ACTIVE_VIDEO_DECODERS = 3
+        const val MAX_ACTIVE_VIDEO_DECODERS = 4
     }
 }

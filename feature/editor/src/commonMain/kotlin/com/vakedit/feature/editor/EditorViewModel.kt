@@ -111,6 +111,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 
+data class TransitionCutContext(
+    val leftClipId: String,
+    val rightClipId: String,
+    val cutPositionMs: Long,
+    val leftClipLabel: String = "Clip A",
+    val rightClipLabel: String = "Clip B"
+)
+
 data class EditorUiState(
     val isLoading: Boolean = true,
     val busyMessage: String? = null,
@@ -120,7 +128,9 @@ data class EditorUiState(
     val selectedOverlayId: String? = null,
     val selectedTextLayerId: String? = null,
     val selectedTextLayerIds: Set<String> = emptySet(),
+    val selectedStickerLayerId: String? = null,
     val selectedAudioClipId: String? = null,
+    val activeTransitionCut: TransitionCutContext? = null,
     val keyframeTargetType: KeyframeTargetType = KeyframeTargetType.TEXT,
     val selectedKeyframeEasing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT,
     val timelinePixelsPerMs: Float = TimelineDefaults.DEFAULT_PIXELS_PER_MS,
@@ -177,10 +187,14 @@ data class EditorUiState(
     val selectedAudioClip: AudioClip?
         get() = project?.audioClips?.firstOrNull { it.id == selectedAudioClipId }
 
+    val selectedStickerLayer: StickerLayer?
+        get() = project?.stickerLayers?.firstOrNull { it.id == selectedStickerLayerId }
+
     val isSelectedItemLocked: Boolean
         get() = when {
             selectedOverlayId != null -> selectedOverlay?.isLocked == true
             selectedTextLayerId != null -> selectedTextLayer?.isLocked == true
+            selectedStickerLayerId != null -> selectedStickerLayer?.isLocked == true
             selectedAudioClipId != null -> selectedAudioClip?.isLocked == true
             selectedClipId != null -> project?.clips?.firstOrNull { it.id == selectedClipId }?.isLocked == true
             else -> false
@@ -189,6 +203,7 @@ data class EditorUiState(
     val hasSelectedTimelineItem: Boolean
         get() = selectedOverlayId != null ||
             selectedTextLayerId != null ||
+            selectedStickerLayerId != null ||
             selectedAudioClipId != null ||
             selectedClipId != null
 
@@ -197,6 +212,7 @@ data class EditorUiState(
             isSelectedItemLocked -> false
             selectedOverlayId != null -> true
             selectedTextLayerId != null -> true
+            selectedStickerLayerId != null -> true
             selectedAudioClipId != null -> true
             selectedClipId != null -> (project?.clips?.size ?: 0) > 1
             else -> false
@@ -255,6 +271,7 @@ class EditorViewModel(
 
     private var autoSaveJob: Job? = null
     private var playerSyncJob: Job? = null
+    private var transitionPreviewJob: Job? = null
     private var exportJob: Job? = null
     private var deviceMediaJob: Job? = null
     private var deviceAudioJob: Job? = null
@@ -553,6 +570,7 @@ class EditorViewModel(
                     selectedClipId = clipId,
                     selectedOverlayId = null,
                     selectedTextLayerId = null,
+                    selectedStickerLayerId = null,
                     selectedAudioClipId = null,
                     keyframeTargetType = KeyframeTargetType.MAIN_CLIP
                 )
@@ -569,6 +587,7 @@ class EditorViewModel(
                     selectedClipId = null,
                     selectedOverlayId = overlayId,
                     selectedTextLayerId = null,
+                    selectedStickerLayerId = null,
                     selectedAudioClipId = null,
                     keyframeTargetType = KeyframeTargetType.VIDEO_OVERLAY
                 )
@@ -591,6 +610,7 @@ class EditorViewModel(
                     selectedOverlayId = null,
                     selectedTextLayerId = layerId,
                     selectedTextLayerIds = setOf(layerId),
+                    selectedStickerLayerId = null,
                     selectedAudioClipId = null,
                     keyframeTargetType = KeyframeTargetType.TEXT
                 )
@@ -605,6 +625,34 @@ class EditorViewModel(
             val pos = playbackState.value.positionMs
             if (pos !in layer.startMs..layer.endMs) {
                 seekTo(layer.startMs)
+            }
+        }
+    }
+
+    fun selectStickerLayer(stickerId: String?) {
+        val sticker = if (stickerId != null) {
+            historyStore?.currentProject?.stickerLayers?.firstOrNull { it.id == stickerId }
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            if (stickerId != null) {
+                state.copy(
+                    selectedClipId = null,
+                    selectedOverlayId = null,
+                    selectedTextLayerId = null,
+                    selectedTextLayerIds = emptySet(),
+                    selectedStickerLayerId = stickerId,
+                    selectedAudioClipId = null
+                )
+            } else {
+                state.copy(selectedStickerLayerId = null)
+            }
+        }
+        if (sticker != null) {
+            val pos = playbackState.value.positionMs
+            if (pos !in sticker.startMs..sticker.endMs) {
+                seekTo(sticker.startMs)
             }
         }
     }
@@ -700,6 +748,7 @@ class EditorViewModel(
                     selectedClipId = null,
                     selectedOverlayId = null,
                     selectedTextLayerId = null,
+                    selectedStickerLayerId = null,
                     selectedAudioClipId = audioId
                 )
             } else {
@@ -713,6 +762,9 @@ class EditorViewModel(
     // region Tool Lifecycle & Undo/Redo
 
     fun openTool(tool: EditorTool) {
+        if (tool != EditorTool.Transition) {
+            transitionPreviewJob?.cancel()
+        }
         val currentProject = historyStore?.currentProject
         if (_uiState.value.activeTool == EditorTool.None && currentProject != null) {
             subPanelEntryProject = currentProject
@@ -730,6 +782,7 @@ class EditorViewModel(
                                 selectedClipId = null,
                                 selectedOverlayId = null,
                                 selectedTextLayerId = activeLayerId,
+                                selectedStickerLayerId = null,
                                 selectedAudioClipId = null,
                                 keyframeTargetType = KeyframeTargetType.TEXT
                             )
@@ -748,6 +801,7 @@ class EditorViewModel(
                                 selectedClipId = null,
                                 selectedOverlayId = activeOverlayId,
                                 selectedTextLayerId = null,
+                                selectedStickerLayerId = null,
                                 selectedAudioClipId = null,
                                 keyframeTargetType = KeyframeTargetType.VIDEO_OVERLAY
                             )
@@ -765,12 +819,77 @@ class EditorViewModel(
                                 selectedClipId = null,
                                 selectedOverlayId = null,
                                 selectedTextLayerId = null,
+                                selectedStickerLayerId = null,
                                 selectedAudioClipId = firstAudioId
                             )
                         }
                     }
                 }
                 tool
+            }
+            EditorTool.Stickers -> {
+                if (currentProject != null && _uiState.value.selectedStickerLayerId == null) {
+                    val firstStickerId = currentProject.stickerLayers.firstOrNull()?.id
+                    if (firstStickerId != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedClipId = null,
+                                selectedOverlayId = null,
+                                selectedTextLayerId = null,
+                                selectedStickerLayerId = firstStickerId,
+                                selectedAudioClipId = null
+                            )
+                        }
+                    }
+                }
+                tool
+            }
+            EditorTool.Transition -> {
+                val syncedClips = currentProject?.let { evaluateSpeedCurve.recalculateTimelineOffsets(it.clips) }.orEmpty()
+                if (syncedClips.size < 2) {
+                    subPanelEntryProject = null
+                    _uiState.update {
+                        it.copy(
+                            activeTransitionCut = null,
+                            statusMessage = "Add or split a clip to add a transition"
+                        )
+                    }
+                    EditorTool.None
+                } else {
+                    val existingCut = _uiState.value.activeTransitionCut
+                    val hasValidExisting = existingCut != null &&
+                        syncedClips.any { it.id == existingCut.leftClipId } &&
+                        syncedClips.any { it.id == existingCut.rightClipId }
+                    if (!hasValidExisting) {
+                        val selectedIdx = syncedClips.indexOfFirst { it.id == _uiState.value.selectedClipId }
+                        val leftIdx = when {
+                            selectedIdx in 0 until syncedClips.lastIndex -> selectedIdx
+                            else -> (syncedClips.lastIndex - 1).coerceAtLeast(0)
+                        }
+                        val rightIdx = (leftIdx + 1).coerceAtMost(syncedClips.lastIndex)
+                        val leftClip = syncedClips[leftIdx]
+                        val rightClip = syncedClips[rightIdx]
+                        val cutPos = leftClip.timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(leftClip)
+                        _uiState.update {
+                            it.copy(
+                                selectedClipId = leftClip.id,
+                                selectedOverlayId = null,
+                                selectedTextLayerId = null,
+                                selectedStickerLayerId = null,
+                                selectedAudioClipId = null,
+                                activeTransitionCut = TransitionCutContext(
+                                    leftClipId = leftClip.id,
+                                    rightClipId = rightClip.id,
+                                    cutPositionMs = cutPos,
+                                    leftClipLabel = "Clip ${leftIdx + 1}",
+                                    rightClipLabel = "Clip ${rightIdx + 1}"
+                                )
+                            )
+                        }
+                        seekTo((cutPos - 100L).coerceAtLeast(0L))
+                    }
+                    tool
+                }
             }
             EditorTool.Keyframe -> {
                 val target = resolveBestKeyframeTarget(currentProject)
@@ -779,7 +898,12 @@ class EditorViewModel(
             }
             else -> tool
         }
-        _uiState.update { it.copy(activeTool = resolvedTool) }
+        _uiState.update {
+            it.copy(
+                activeTool = resolvedTool,
+                activeTransitionCut = if (resolvedTool == EditorTool.Transition) it.activeTransitionCut else null
+            )
+        }
     }
 
     private fun resolveBestKeyframeTarget(project: VideoProject?): KeyframeTargetType {
@@ -820,13 +944,23 @@ class EditorViewModel(
     }
 
     fun commitSubPanel() {
-        val current = historyStore?.currentProject ?: return
+        transitionPreviewJob?.cancel()
+        val store = historyStore ?: return
+        val current = store.currentProject
+        val entrySnapshot = subPanelEntryProject
         subPanelEntryProject = null
-        _uiState.update { it.copy(activeTool = EditorTool.None) }
+        if (entrySnapshot != null && current != entrySnapshot) {
+            store.commit(current)
+            syncSnapshotFromStore()
+        } else {
+            store.discardPreview()
+        }
+        _uiState.update { it.copy(activeTool = EditorTool.None, activeTransitionCut = null) }
         flushSave(current, markConfirmed = false)
     }
 
     fun cancelSubPanel() {
+        transitionPreviewJob?.cancel()
         val store = historyStore ?: return
         val revertTarget = subPanelEntryProject
         subPanelEntryProject = null
@@ -839,7 +973,7 @@ class EditorViewModel(
             syncSnapshotFromStore()
             syncPlayerAndScheduleSave(store.currentProject, busyLabel = null)
         }
-        _uiState.update { it.copy(activeTool = EditorTool.None) }
+        _uiState.update { it.copy(activeTool = EditorTool.None, activeTransitionCut = null) }
     }
 
     fun undo() {
@@ -905,6 +1039,7 @@ class EditorViewModel(
         when {
             state.selectedOverlayId != null -> duplicateVideoOverlay(state.selectedOverlayId)
             state.selectedTextLayerId != null -> duplicateTextLayer(state.selectedTextLayerId)
+            state.selectedStickerLayerId != null -> duplicateStickerLayer(state.selectedStickerLayerId)
             state.selectedAudioClipId != null -> duplicateAudioClip(state.selectedAudioClipId)
             else -> duplicateSelectedClip()
         }
@@ -919,6 +1054,7 @@ class EditorViewModel(
         when {
             state.selectedOverlayId != null -> deleteVideoOverlay(state.selectedOverlayId)
             state.selectedTextLayerId != null -> deleteTextLayer(state.selectedTextLayerId)
+            state.selectedStickerLayerId != null -> deleteStickerLayer(state.selectedStickerLayerId)
             state.selectedAudioClipId != null -> deleteAudioClip(state.selectedAudioClipId)
             else -> deleteSelectedClip()
         }
@@ -929,6 +1065,7 @@ class EditorViewModel(
         when {
             state.selectedOverlayId != null -> toggleOverlayLock(state.selectedOverlayId)
             state.selectedTextLayerId != null -> toggleTextLock(state.selectedTextLayerId)
+            state.selectedStickerLayerId != null -> toggleStickerLock(state.selectedStickerLayerId)
             state.selectedAudioClipId != null -> toggleAudioLock(state.selectedAudioClipId)
             else -> {
                 val clipId = state.selectedClip?.id ?: return
@@ -3622,6 +3759,7 @@ class EditorViewModel(
     override fun onCleared() {
         autoSaveJob?.cancel()
         playerSyncJob?.cancel()
+        transitionPreviewJob?.cancel()
         exportJob?.cancel()
         deviceMediaJob?.cancel()
         deviceAudioJob?.cancel()
@@ -3932,6 +4070,97 @@ class EditorViewModel(
             )
         }
         return srt
+    }
+
+    fun openTransitionForCut(leftClipId: String, rightClipId: String) {
+        val store = historyStore ?: return
+        val proj = store.currentProject
+        if (_uiState.value.activeTool == EditorTool.None) {
+            subPanelEntryProject = proj
+        }
+        val syncedClips = evaluateSpeedCurve.recalculateTimelineOffsets(proj.clips)
+        val leftIdx = syncedClips.indexOfFirst { it.id == leftClipId }
+        val rightIdx = syncedClips.indexOfFirst { it.id == rightClipId }
+        if (leftIdx < 0 || rightIdx < 0) return
+
+        val leftClip = syncedClips[leftIdx]
+        val cutPositionMs = leftClip.timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(leftClip)
+        _uiState.update {
+            it.copy(
+                selectedClipId = leftClipId,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedTextLayerIds = emptySet(),
+                selectedStickerLayerId = null,
+                selectedAudioClipId = null,
+                activeTransitionCut = TransitionCutContext(
+                    leftClipId = leftClipId,
+                    rightClipId = rightClipId,
+                    cutPositionMs = cutPositionMs,
+                    leftClipLabel = "Clip ${leftIdx + 1}",
+                    rightClipLabel = "Clip ${rightIdx + 1}"
+                ),
+                activeTool = EditorTool.Transition
+            )
+        }
+        seekTo((cutPositionMs - 100L).coerceAtLeast(0L))
+    }
+
+    fun previewClipTransition(
+        clipId: String,
+        transition: ClipTransition,
+        playCutPreview: Boolean = true
+    ) {
+        val proj = historyStore?.currentProject ?: return
+        val updatedClips = proj.clips.map { clip ->
+            if (clip.id == clipId) clip.copy(transitionOut = transition) else clip
+        }
+        val previewProj = proj.copy(clips = updatedClips, updatedAtEpochMs = nowEpochMs())
+        previewAndSync(previewProj)
+
+        transitionPreviewJob?.cancel()
+        if (playCutPreview && transition.type != com.vakedit.core.domain.model.TransitionType.NONE) {
+            val synced = evaluateSpeedCurve.recalculateTimelineOffsets(updatedClips)
+            val idx = synced.indexOfFirst { it.id == clipId }
+            if (idx in 0 until synced.lastIndex) {
+                val cutPos = synced[idx].timelineStartMs + evaluateSpeedCurve.calculateEffectiveDurationMs(synced[idx])
+                val halfSpan = (transition.durationMs / 2L).coerceAtLeast(150L)
+                val scrubStart = (cutPos - halfSpan).coerceAtLeast(0L)
+                val scrubEnd = (cutPos + halfSpan).coerceAtMost(evaluateSpeedCurve.totalProjectDurationMs(previewProj))
+                transitionPreviewJob = viewModelScope.launch {
+                    val steps = 5
+                    for (i in 0..steps) {
+                        val t = if (steps == 0) 0.5f else i.toFloat() / steps.toFloat()
+                        val pos = (scrubStart + ((scrubEnd - scrubStart) * t).toLong())
+                        videoPlayer.seekTo(pos)
+                        delay(75L)
+                    }
+                    videoPlayer.seekTo(cutPos)
+                }
+            }
+        }
+    }
+
+    fun applyTransitionToAllCuts(transition: ClipTransition) {
+        transitionPreviewJob?.cancel()
+        val store = historyStore ?: return
+        val proj = store.currentProject
+        subPanelEntryProject = null
+        val updatedClips = proj.clips.mapIndexed { idx, clip ->
+            if (idx == proj.clips.lastIndex) clip else clip.copy(transitionOut = transition)
+        }
+        commitAndSync(proj.copy(clips = updatedClips, updatedAtEpochMs = nowEpochMs()))
+        _uiState.update {
+            it.copy(
+                activeTool = EditorTool.None,
+                activeTransitionCut = null,
+                statusMessage = if (transition.type == com.vakedit.core.domain.model.TransitionType.NONE) {
+                    "Removed transitions from all cuts"
+                } else {
+                    "Applied ${transition.type.displayName} to all cuts"
+                }
+            )
+        }
     }
 
     fun setClipTransition(clipId: String, transition: ClipTransition, applyToAll: Boolean = false) {
@@ -4424,16 +4653,172 @@ class EditorViewModel(
         val proj = historyStore?.currentProject ?: return
         val now = nowEpochMs()
         val startMs = playbackState.value.positionMs.coerceAtLeast(0L)
+        val endMs = startMs + 3_000L
+        val lane = nextAvailableLane(
+            items = proj.stickerLayers,
+            startMs = startMs,
+            endMs = endMs,
+            laneOf = { it.trackLane },
+            rangeOf = { it.startMs to it.endMs }
+        )
+        val stickerId = nextId("stk")
         val sticker = StickerLayer(
-            id = "stk_$now",
+            id = stickerId,
             assetId = assetId,
             label = label,
             kind = kind,
             startMs = startMs,
-            endMs = startMs + 3_000L
+            endMs = endMs,
+            trackLane = lane
         )
         commitProjectMutation(proj.copy(stickerLayers = proj.stickerLayers + sticker, updatedAtEpochMs = now))
-        _uiState.update { it.copy(statusMessage = "Added $label") }
+        _uiState.update {
+            it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedTextLayerIds = emptySet(),
+                selectedStickerLayerId = stickerId,
+                selectedAudioClipId = null,
+                statusMessage = "Added $label"
+            )
+        }
+    }
+
+    fun previewStickerTiming(stickerId: String, newStartMs: Long?, newEndMs: Long?) {
+        val store = historyStore ?: return
+        val current = store.currentProject.stickerLayers.firstOrNull { it.id == stickerId } ?: return
+        if (current.isLocked) return
+        val updated = store.currentProject.stickerLayers.map { sticker ->
+            if (sticker.id != stickerId) sticker else {
+                val start = (newStartMs ?: sticker.startMs)
+                    .coerceIn(0L, (newEndMs ?: sticker.endMs) - StickerLayer.MIN_DURATION_MS)
+                val end = (newEndMs ?: sticker.endMs)
+                    .coerceAtLeast(start + StickerLayer.MIN_DURATION_MS)
+                sticker.copy(startMs = start, endMs = end)
+            }
+        }
+        store.preview(store.currentProject.copy(stickerLayers = updated, updatedAtEpochMs = nowEpochMs()))
+        syncSnapshotFromStore()
+    }
+
+    fun commitStickerTransform() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        store.commit(current)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(current, busyLabel = null)
+    }
+
+    fun previewMoveStickerLayer(stickerId: String, newStartMs: Long, laneDirection: Int = 0) {
+        val store = historyStore ?: return
+        val project = store.currentProject
+        val target = project.stickerLayers.firstOrNull { it.id == stickerId } ?: return
+        if (target.isLocked) return
+        val clampedStart = newStartMs.coerceAtLeast(0L)
+        val withHorizontalMove = project.stickerLayers.map { sticker ->
+            if (sticker.id == stickerId) {
+                val dur = sticker.durationMs
+                sticker.copy(startMs = clampedStart, endMs = clampedStart + dur)
+            } else {
+                sticker
+            }
+        }
+        val movedList = if (laneDirection != 0) {
+            shiftItemLane(
+                items = withHorizontalMove,
+                targetId = stickerId,
+                direction = laneDirection,
+                idOf = { it.id },
+                laneOf = { it.trackLane },
+                rangeOf = { it.startMs to it.endMs },
+                withLane = { sticker, lane, _, _ -> sticker.copy(trackLane = lane) }
+            )
+        } else {
+            withHorizontalMove
+        }
+        store.preview(project.copy(stickerLayers = movedList, updatedAtEpochMs = nowEpochMs()))
+        syncSnapshotFromStore()
+    }
+
+    fun commitMoveStickerLayer() {
+        val store = historyStore ?: return
+        val current = store.currentProject
+        val compacted = current.copy(
+            stickerLayers = compactTrackLanes(
+                items = current.stickerLayers,
+                laneOf = { it.trackLane },
+                withLane = { sticker, lane -> sticker.copy(trackLane = lane) }
+            )
+        )
+        store.commit(compacted)
+        syncSnapshotFromStore()
+        syncPlayerAndScheduleSave(compacted, busyLabel = null)
+    }
+
+    fun duplicateStickerLayer(stickerId: String) {
+        val store = historyStore ?: return
+        val project = store.currentProject
+        val source = project.stickerLayers.firstOrNull { it.id == stickerId } ?: return
+        val copyId = nextId("stk")
+        val newStart = source.endMs
+        val newEnd = newStart + source.durationMs
+        val lane = nextAvailableLane(
+            items = project.stickerLayers,
+            startMs = newStart,
+            endMs = newEnd,
+            laneOf = { it.trackLane },
+            rangeOf = { it.startMs to it.endMs }
+        )
+        val duplicated = source.copy(
+            id = copyId,
+            startMs = newStart,
+            endMs = newEnd,
+            trackLane = lane,
+            isLocked = false
+        )
+        val updated = project.copy(
+            stickerLayers = project.stickerLayers + duplicated,
+            updatedAtEpochMs = nowEpochMs()
+        )
+        _uiState.update {
+            it.copy(
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedTextLayerId = null,
+                selectedStickerLayerId = copyId,
+                selectedAudioClipId = null
+            )
+        }
+        commitAndSync(updated)
+    }
+
+    fun deleteStickerLayer(stickerId: String) {
+        val store = historyStore ?: return
+        val sticker = store.currentProject.stickerLayers.firstOrNull { it.id == stickerId } ?: return
+        if (sticker.isLocked) {
+            _uiState.update { it.copy(errorMessage = "Sticker is locked. Unlock it to delete.") }
+            return
+        }
+        val remaining = store.currentProject.stickerLayers.filterNot { it.id == stickerId }
+        val updated = store.currentProject.copy(
+            stickerLayers = remaining,
+            updatedAtEpochMs = nowEpochMs()
+        )
+        if (_uiState.value.selectedStickerLayerId == stickerId) {
+            _uiState.update { it.copy(selectedStickerLayerId = null) }
+        }
+        commitAndSync(updated)
+    }
+
+    fun toggleStickerLock(stickerId: String) {
+        val store = historyStore ?: return
+        val updatedStickers = store.currentProject.stickerLayers.map {
+            if (it.id == stickerId) it.copy(isLocked = !it.isLocked) else it
+        }
+        val nowLocked = updatedStickers.firstOrNull { it.id == stickerId }?.isLocked == true
+        commitAndSync(store.currentProject.copy(stickerLayers = updatedStickers, updatedAtEpochMs = nowEpochMs()))
+        _uiState.update { it.copy(statusMessage = if (nowLocked) "Sticker locked" else "Sticker unlocked") }
     }
 
     fun generateTtsAudio(text: String, pitch: Float = 1.0f, rate: Float = 1.0f) {

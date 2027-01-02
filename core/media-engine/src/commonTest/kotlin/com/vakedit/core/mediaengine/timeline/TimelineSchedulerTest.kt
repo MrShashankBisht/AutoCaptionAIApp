@@ -6,9 +6,11 @@ import com.vakedit.core.domain.model.VideoClip
 import com.vakedit.core.domain.model.VideoOverlay
 import com.vakedit.core.domain.model.VideoProject
 import com.vakedit.core.domain.model.ClipTransition
-import com.vakedit.core.domain.model.TransitionType
-import com.vakedit.core.domain.model.TextLayer
 import com.vakedit.core.domain.model.SpeedPoint
+import com.vakedit.core.domain.model.StickerLayer
+import com.vakedit.core.domain.model.TextLayer
+import com.vakedit.core.domain.model.TransitionAlignment
+import com.vakedit.core.domain.model.TransitionType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -188,6 +190,105 @@ class TimelineSchedulerTest {
         assertNull(plan.primaryVideo)
         assertEquals(emptyList(), plan.videoOverlays)
         assertEquals(emptyList(), plan.audioClips)
+    }
+
+    @Test
+    fun `resolves outgoing and incoming clips across CENTER_AT_CUT START and END transition windows`() {
+        val clipA = VideoClip(
+            id = "clip-a",
+            sourceUri = "a.mp4",
+            sourceDurationMs = 2_000L,
+            transitionOut = ClipTransition(
+                type = TransitionType.MATTE_CIRCLE,
+                durationMs = 800L,
+                alignment = TransitionAlignment.CENTER_AT_CUT
+            )
+        )
+        val clipB = VideoClip(
+            id = "clip-b",
+            sourceUri = "b.mp4",
+            sourceDurationMs = 2_000L
+        )
+        val centerProj = project(clips = listOf(clipA, clipB))
+
+        // Before transition window (1600ms) -> only clipA
+        val beforePlan = scheduler.evaluate(centerProj, positionMs = 1_500L)
+        assertEquals("clip-a", beforePlan.primaryVideo?.clip?.id)
+        assertNull(beforePlan.transitionIncomingVideo)
+        assertEquals(0f, beforePlan.transitionProgress)
+
+        // First half of CENTER_AT_CUT (1800ms -> progress 0.25): clipA advancing, clipB primed at start
+        val earlyPlan = scheduler.evaluate(centerProj, positionMs = 1_800L)
+        assertEquals("clip-a", earlyPlan.primaryVideo?.clip?.id)
+        assertEquals("clip-b", earlyPlan.transitionIncomingVideo?.clip?.id)
+        assertEquals(1_800L, earlyPlan.primaryVideo?.sourcePositionMs)
+        assertEquals(0L, earlyPlan.transitionIncomingVideo?.sourcePositionMs)
+        assertEquals(TransitionType.MATTE_CIRCLE, earlyPlan.activeTransition?.type)
+        assertEquals(0.25f, earlyPlan.transitionProgress, 0.001f)
+
+        // Second half of CENTER_AT_CUT (2200ms -> progress 0.75): clipA held at tail, clipB advancing
+        val latePlan = scheduler.evaluate(centerProj, positionMs = 2_200L)
+        assertEquals("clip-a", latePlan.primaryVideo?.clip?.id)
+        assertEquals("clip-b", latePlan.transitionIncomingVideo?.clip?.id)
+        assertEquals(1_999L, latePlan.primaryVideo?.sourcePositionMs)
+        assertEquals(200L, latePlan.transitionIncomingVideo?.sourcePositionMs)
+        assertEquals(0.75f, latePlan.transitionProgress, 0.001f)
+
+        // After transition window (2500ms) -> only clipB
+        val afterPlan = scheduler.evaluate(centerProj, positionMs = 2_500L)
+        assertEquals("clip-b", afterPlan.primaryVideo?.clip?.id)
+        assertNull(afterPlan.transitionIncomingVideo)
+
+        // START alignment: window [2000ms, 2600ms)
+        val startProj = project(
+            clips = listOf(
+                clipA.copy(
+                    transitionOut = ClipTransition(
+                        type = TransitionType.FX_RGB_SPLIT,
+                        durationMs = 600L,
+                        alignment = TransitionAlignment.START
+                    )
+                ),
+                clipB
+            )
+        )
+        assertNull(scheduler.evaluate(startProj, 1_900L).transitionIncomingVideo)
+        val startMid = scheduler.evaluate(startProj, 2_300L)
+        assertEquals("clip-a", startMid.primaryVideo?.clip?.id)
+        assertEquals("clip-b", startMid.transitionIncomingVideo?.clip?.id)
+        assertEquals(0.5f, startMid.transitionProgress, 0.001f)
+
+        // END alignment: window [1400ms, 2000ms)
+        val endProj = project(
+            clips = listOf(
+                clipA.copy(
+                    transitionOut = ClipTransition(
+                        type = TransitionType.SLIDE,
+                        durationMs = 600L,
+                        alignment = TransitionAlignment.END
+                    )
+                ),
+                clipB
+            )
+        )
+        val endMid = scheduler.evaluate(endProj, 1_700L)
+        assertEquals("clip-a", endMid.primaryVideo?.clip?.id)
+        assertEquals("clip-b", endMid.transitionIncomingVideo?.clip?.id)
+        assertEquals(0.5f, endMid.transitionProgress, 0.001f)
+        assertNull(scheduler.evaluate(endProj, 2_050L).transitionIncomingVideo)
+    }
+
+    @Test
+    fun `filters hidden stickers and sorts visible stickers by track lane`() {
+        val proj = project().copy(
+            stickerLayers = listOf(
+                StickerLayer(id = "s2", assetId = "a2", label = "Lane 2", startMs = 0L, endMs = 1_000L, trackLane = 2),
+                StickerLayer(id = "s1", assetId = "a1", label = "Lane 0", startMs = 0L, endMs = 1_000L, trackLane = 0),
+                StickerLayer(id = "s_hidden", assetId = "a3", label = "Hidden", startMs = 0L, endMs = 1_000L, isHidden = true)
+            )
+        )
+        val plan = scheduler.evaluate(proj, 500L)
+        assertEquals(listOf("s1", "s2"), plan.stickerLayers.map { it.layer.id })
     }
 
     private fun project(

@@ -367,6 +367,12 @@ fun InteractiveWidescreenEditorShowcase(
                     onPixelsPerMsChange = { pixelsPerMs = it },
                     onSeek = { fakePlayer.seekTo(it) },
                     selectedClipId = project.clips.firstOrNull()?.id,
+                    onAddClipClick = {},
+                    onAddOverlayClick = {},
+                    onAddTextClick = {},
+                    onAddStickerClick = {},
+                    onAddAudioClick = {},
+                    onTransitionClick = { _, _ -> },
                     frameExtractor = fakeExtractor,
                     modifier = Modifier.fillMaxSize()
                 )

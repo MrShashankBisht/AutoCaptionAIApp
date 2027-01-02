@@ -77,6 +77,15 @@ class WebGl2LutRenderer(
         if (!ok) return null
 
         val rgbaUint8 = readCanvasRgbaJs(handle, targetW, targetH) ?: return null
+        return rgbaBytesToImageBitmap(rgbaUint8, targetW, targetH)
+    }
+
+    fun canvasToImageBitmap(canvas: JsAny, targetW: Int, targetH: Int): ImageBitmap? {
+        val rgbaUint8 = readDomCanvasRgbaJs(canvas, targetW, targetH) ?: return null
+        return rgbaBytesToImageBitmap(rgbaUint8, targetW, targetH)
+    }
+
+    private fun rgbaBytesToImageBitmap(rgbaUint8: JsAny, targetW: Int, targetH: Int): ImageBitmap? {
         val rgbaBytes = uint8ToByteArray(rgbaUint8)
         if (rgbaBytes.size < targetW * targetH * 4) return null
 
@@ -346,6 +355,16 @@ private fun readCanvasRgbaJs(handle: JsAny, width: Int, height: Int): JsAny? = j
             return handle.pixelBuf;
         }
         const ctx = handle.ctx2d;
+        if (!ctx) return null;
+        return new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
+    })()
+    """
+)
+
+private fun readDomCanvasRgbaJs(canvas: JsAny, width: Int, height: Int): JsAny? = js(
+    """
+    (() => {
+        const ctx = canvas.getContext('2d');
         if (!ctx) return null;
         return new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
     })()
